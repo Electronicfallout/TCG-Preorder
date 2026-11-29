@@ -931,7 +931,7 @@ const EW_ACTIONS = {
     const net=num(b.ek)!=null?num(b.ek):(num(b.ekList)!=null?Math.round(num(b.ekList)*(100-(num(b.disc)||0)))/100:null); if(net!=null&&!t.standard_price){ v.standard_price=net; ch.push("Kosten"); }
     if(id(b.categ)&&(empty(t.categ_id)||/^(all|alle)$/i.test(String(Array.isArray(t.categ_id)?t.categ_id[1]:"").trim()))){ v.categ_id=id(b.categ); ch.push("Produktkategorie"); }
     if(fn(M.herst)&&ewStr(b.supcode)) set(fn(M.herst),ewStr(b.supcode,60),"Herstellercode");
-    if(fn(M.resp)&&id(b.supplier)) set(fn(M.resp),id(b.supplier),"Verantwortliche Person");
+    if(fn(M.resp)&&(id(b.resp)||id(b.supplier))) set(fn(M.resp),id(b.resp)||id(b.supplier),"Verantwortliche Person");
     const skip=[];
     if(!fn(M.pub)) skip.push("Onlineshop-Kategorie: Feld in etron nicht erkannt"); else if(!id(b.pub)) skip.push("Onlineshop-Kategorie: keine gewählt"); else if(!empty(t[fn(M.pub)])) skip.push("Onlineshop-Kategorie: schon eingetragen"); else { v[fn(M.pub)]=[[6,0,[id(b.pub)]]]; ch.push("Onlineshop-Kategorie"); }
     if(!empty(t.image_128)&&!b.imgReplace) skip.push("Bild: schon vorhanden (Haken „Vorhandene Bilder ersetzen“)"); else if(!b.hasImg&&!b.image) skip.push("Bild: auf der Lieferantenseite keins gefunden"); else if(!b.dry&&!b.image) skip.push("Bild: nicht ladbar");
@@ -958,7 +958,9 @@ const EW_ACTIONS = {
     const disc=num(b.disc)!=null&&b.disc<100?num(b.disc):null, ekl=num(b.ekList);
     if(id(b.supplier)){ const line={partner_id:id(b.supplier),min_qty:1,...(ewStr(b.supcode)?{product_code:ewStr(b.supcode,60)}:{})};
       if(M.disc&&ekl!=null){ line.price=ekl; if(disc!=null) line.discount=disc; } else if(num(b.ek)!=null) line.price=num(b.ek);
-      v.seller_ids=[[0,0,line]]; if(fn(M.resp)) v[fn(M.resp)]=id(b.supplier); }
+      v.seller_ids=[[0,0,line]]; }
+    // Verantwortliche Person (GPSR): eigene Auswahl (z. B. Wizards of the Coast), sonst der Lieferant (Tommy, 29.11.)
+    if(fn(M.resp)&&(id(b.resp)||id(b.supplier))) v[fn(M.resp)]=id(b.resp)||id(b.supplier);
     if(fn(M.herst)&&ewStr(b.supcode)) v[fn(M.herst)]=ewStr(b.supcode,60);
     if(id(b.pub)&&fn(M.pub)) v[fn(M.pub)]=[[6,0,[id(b.pub)]]];
     if(ewStr(b.desc)){ const d=ewStr(b.desc,4000); if(fn(M.desc)) v[fn(M.desc)]=/<[a-z]/i.test(d)?d:d.split(/\n{2,}/).map(x=>"<p>"+x.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch])).replace(/\n/g,"<br>")+"</p>").join(""); else v.description_sale=d.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,2000); }
@@ -2083,7 +2085,7 @@ function bindBeta(){ const b=$("#beta-on"); if(b) b.onchange=()=>{ store("vb.bet
 const ART = { pid:undefined, f:{}, lists:null, loading:false, supX:[], dup:null, force:false, busy:false, res:"", scrSt:"", L:null };
 const artDef = () => { try{ return JSON.parse(store("vb.artdef")||"{}")||{}; }catch(e){ return {}; } };
 const artDefSave = o => store("vb.artdef", JSON.stringify({...artDef(),...o}));
-const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl"];
+const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl","resp","respName"];
 const artMapStored = () => { try{ return JSON.parse(store("vb.artmap")||"{}")||{}; }catch(e){ return {}; } };
 // Erkannte Felder; fehlt etwas, gilt was etron von sich aus hat (z. B. Herstellercode = manufacturer_pref)
 const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:M.desc||A.desc||"", resp:M.resp||A.resp||"", disc:!!(M.disc||A.disc)}; };
@@ -2106,6 +2108,18 @@ function artWpnEans(o){ const T=String(o.text||""), out=[]; const re=/\b(\d{12,1
   while((m=re.exec(T))&&out.length<40){ const ctx=T.slice(Math.max(0,m.index-120),m.index).split(/\n/).filter(x=>x.trim()).slice(-3).join(" · ").trim(); if(!out.some(x=>x.ean===m[1])) out.push({ean:m[1],ctx:ctx.slice(-140)}); }
   for(const [k,v] of o.pairs||[]) for(const e of String(v).match(/\b\d{12,13}\b/g)||[]) if(!out.some(x=>x.ean===e)) out.push({ean:e,ctx:k});
   return out; }
+// Ganzes Set von der WPN-Seite (Tommy, 29.11.): jede EAN mit dem Produkt davor; DE und EN vorausgewählt
+const WPN_TYPE=/(booster|display|bundle|deck|box|kit|case|starter|collection|commander|prerelease|gift|collector|jumpstart|scene|sleeve|playmat|spindown)/i;
+function artWpnSet(o){ const set=String(o.h1||o.title||"").replace(/\s*[|–-]\s*(WPN|Wizards).*$/i,"").trim(); const lines=String(o.text||"").split(/\n/).map(x=>x.trim()).filter(Boolean);
+  const out=[], seen=new Set(); let from=0;
+  lines.forEach((l,i)=>{ const eans=l.match(/\b\d{12,13}\b/g); if(!eans) return; const blk=lines.slice(Math.max(from,i-8),i+1); from=i+1;
+    for(const ean of eans){
+      const all=blk.join(" · "), lg=/\b(german|deutsch|de)\b/i.test(all)?"DE":/\b(english|englisch|en)\b/i.test(all)?"EN":/\b(french|français|fr)\b/i.test(all)?"FR":/\b(italian|italiano|it)\b/i.test(all)?"IT":/\b(spanish|español|es)\b/i.test(all)?"ES":/\b(japanese|jp|ja)\b/i.test(all)?"JP":/\b(portuguese|pt)\b/i.test(all)?"PT":/\b(chinese|korean|russian)\b/i.test(all)?"XX":"";
+      const tl=blk.filter(x=>WPN_TYPE.test(x)&&!/^(upc|ean|gtin|sku|language|sprache)\b/i.test(x)&&x.length<90); let type=tl.find(x=>!/^\d+\s/.test(x))||tl[0]||""; type=type.replace(/\b(upc|ean|gtin)\b.*$/i,"").replace(set,"").replace(/^[\s:–-]+|[\s:–-]+$/g,"").trim();
+      const nm=String(set+" "+type).replace(/\s{2,}/g," ").trim(), n=(all.match(/(\d{1,3})\s*(?:play |collector |set |draft |jumpstart )?(?:boosters?|packs?)\b/i)||[])[1];
+      const img=(o.imgs||[]).find(x=>type.length>4&&norm(x.alt||"").includes(norm(type).slice(0,20)))?.u||"";
+      const nmF=`MTG - ${nm}${lg?" - "+lg:""}`; if(seen.has(ean+"|"+nmF)) continue; seen.add(ean+"|"+nmF); out.push({name:nmF,ean:artNoEan(nmF)?"":ean,wotcEan:ean,lang:lg,type,ctx:all.slice(-160),dispN:/display/i.test(type)&&n?String(n):(/display/i.test(type)?"":undefined),img,on:lg==="DE"||lg==="EN",wpn:true}); } });
+  return {set,rows:out}; }
 function artWpnBest(list, bname){ const w=norm(bname||"").split(/\s+/).filter(x=>x.length>2&&!/^(mtg|magic|the|gathering)$/.test(x)); const de=/\b(de|deutsch|german)\b/i.test(bname||""), en=/\b(en|englisch|english)\b/i.test(bname||"");
   let best=null, bs=-1; for(const x of list){ const c=norm(x.ctx); let s=w.filter(t=>c.includes(t)).length+(/booster/.test(c)?2:0)-(/display|box|case|bundle/.test(c)?2:0)+(de&&/german|deutsch|\bde\b/.test(c)?2:0)+(en&&/english|\ben\b/.test(c)?2:0); if(s>bs){ bs=s; best=x; } } return best?.ean||""; }
 
@@ -2176,6 +2190,7 @@ function renderArtikel(pid){ pid=pid||null;
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
       <label>Lieferant${artSel("supplier",sup,"– kein Lieferant –")}<span class="row" style="gap:6px;flex-wrap:nowrap"><input id="art-sq" placeholder="anderen Lieferanten suchen" style="flex:1"><button type="button" class="sm" id="art-sqb">Suchen</button></span><span id="art-sqr" class="muted"></span></label>
+      <label>Verantwortliche Person (GPSR)<span class="row" style="gap:6px;flex-wrap:nowrap"><select data-af="resp"><option value="">wie Lieferant</option>${f.resp?`<option value="${esc(f.resp)}" selected>${esc(f.respName||"Firma "+f.resp)}</option>`:""}</select><input id="art-rq" placeholder="Hersteller suchen, z. B. Wizards" style="flex:1"><button type="button" class="sm" id="art-rqb">Suchen</button></span><span id="art-rqr" class="muted"></span></label>
       <label>Kategorie${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke (z. B. Zubehör / Ultimate Guard)"},...Ls.cat]:null,"– Standard von etron –")}</label>
       <label>Steuer (Verkauf)${artSel("tax",Ls.tax,"– Standard von etron –")}</label>
       <label>Kassenkategorie${artSel("pos",Ls.pos,"– keine –")}</label>
@@ -2209,6 +2224,8 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row"><input type="file" id="art-file" accept=".xlsx,.xls,.csv,.txt,.pdf"></div>
     <textarea id="art-paste" rows="5" style="width:100%;margin-top:8px" placeholder="Bestellung hier einfügen (Strg+V)"></textarea>
     <div class="row"><button type="button" id="art-pok">Eingefügten Text einlesen</button></div>
+    <div class="row" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
+    <p class="muted" id="art-wpnst">${ART.wpnSt||""}</p>
     <div id="art-list">${artListHtml()}</div></div>`}`;
   bindArtikel(); }
 
@@ -2262,12 +2279,16 @@ async function artDupes(rows){ const up=x=>String(x||"").trim().toUpperCase(); c
   const out=rows.map(r=>{ const hit=new Map(); const add=(x,why)=>{ const h=hit.get(x.id)||{...x,why:""}; h.why=h.why?h.why+", "+why:why; hit.set(x.id,h); };
     for(const x of items){ if(r.code&&up(x.code)===up(r.code)) add(x,"Art.-Nr."); else if(r.supcode&&up(x.code)===up(r.supcode)) add(x,"Art.-Nr. = Lief.-Nr."); if(r.ean&&String(x.barcode)===String(r.ean)) add(x,"EAN"); }
     for(const s of sup) if(r.supcode&&up(s.supcode)===up(r.supcode)) add({id:s.id,name:s.name,code:s.code||"",barcode:s.barcode||""},s.herst?"Herstellercode":"Lieferanten-Nr.");
-    return [...hit.values()]; });
+    // Magic (Tommy, 29.11.): Display und Booster haben dieselbe Art.-Nr., die Commander-Decks eines Sets dieselbe SKU → nur Hinweis, keine Dublette
+    return [...hit.values()].map(x=>/EAN/.test(x.why)||artSameKind(r.name,x.name)?x:{...x,hint:true,why:x.why+", aber anderes Produkt (Display/Booster bzw. anderes Commander-Deck)"}); });
   // Keine Nummer gefunden: nach ähnlichem Namen suchen (die wichtigsten Wörter müssen alle im etron-Namen vorkommen)
   const idx=[];
   // Namensabgleich aus (Tommy, 28.11.: zu viele ähnliche Artikel). Geprüft wird nur EAN, Lieferanten-Art.-Nr. und Herstellercode.
   if(false&&idx.length){ const nr=await etronCall("art_names",{names:idx.map(i=>artWords(rows[i].name))}); (nr.items||[]).forEach((list,j)=>{ for(const x of list||[]) out[idx[j]].push({...x,why:"ähnlicher Name",hint:true}); }); }
   return out; }
+function artSameKind(a,b){ a=String(a||""); b=String(b||""); if(!b) return true; if(/display/i.test(a)!==/display/i.test(b)) return false; if(/commander/i.test(a)||/commander/i.test(b)) return norm(a)===norm(b); return true; }
+// Magic-Commander-Decks haben alle dieselbe WotC-EAN: keine EAN übernehmen, etron vergibt eine eigene (Tommy, 29.11.)
+const artNoEan = name => /commander/i.test(name||"")&&/\b(mtg|magic)\b/i.test(name||"");
 const ART_STOP = new Set("ultimate guard pokemon pokémon magic gathering the of and und der die das mit for von deutsche deutsch version englisch english german edition standard size sleeves tcg".split(" "));
 function artWords(name){ const w=[...new Set(String(name).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").split(/[^a-z0-9+]+/).filter(x=>x.length>=3&&!ART_STOP.has(x)))];
   return w.sort((a,b)=>b.length-a.length).slice(0,4); }
@@ -2277,11 +2298,11 @@ function artAutoCateg(name){ const n=" "+String(name).toLowerCase()+" "; let bes
     const sc=seg.length*10+(/zubeh/i.test(x.name)?5:0); if(sc>bl){ bl=sc; best=x; } }
   return best?String(best.id):""; }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
-function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
+function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
 function artVals(f){ const vk=priceOf(f.vk), ekList=priceOf(f.ekList), disc=priceOf(f.disc); let ek=priceOf(f.ek); if(ek==null&&ekList!=null) ek=r2(ekList*(1-(disc||0)/100));
   return { name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
-  imgReplace:!!ART.f.imgRepl, supplier:ART.f.supplier||"", categ:ART.f.categ==="auto"?artAutoCateg(f.name||""):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:ART.f.pub||"", type:ART.f.type||"product", map:artMap() }; }
+  imgReplace:!!ART.f.imgRepl, supplier:ART.f.supplier||"", resp:ART.f.resp||"", categ:ART.f.categ==="auto"?artAutoCateg(f.name||""):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:ART.f.pub||"", type:ART.f.type||"product", map:artMap() }; }
 function artMapHtml(){ const M=artMap(), R=ART.ref;
   return `<details class="fold" ${M.herst&&M.pub&&M.desc&&M.resp?"":"open"} style="margin-top:10px"><summary><b>Feld-Erkennung</b> <span class="muted">${["herst","pub","desc","resp"].filter(k=>M[k]).length} von 4 Feldern zugeordnet</span></summary>
     <p class="muted">Einmalig: die etron-Artikel-ID oder Lieferanten-Nr. eines fertig angelegten heo-Artikels eintragen (z. B. PCI14745). Die App liest diesen Artikel und erkennt, in welchen etron-Feldern Herstellercode, Onlineshop-Kategorie, Langtext, verantwortliche Person und Rabatt stehen.</p>
@@ -2304,18 +2325,18 @@ async function artSetRead(q){ try{ const r=await etronCall("art_bom_ref",{q}); c
     return `<span class="bad">Stücklisten nicht lesbar: ${esc(r.err)}</span>${r.set?.length?` Mögliche Set-Felder: ${esc(r.set.join("; "))}`:""} Bitte „Diagnose kopieren“ und mir schicken.`; }
   catch(e){ return `<span class="bad">✗ ${esc(e.message||e)}</span>`; } }
 // Booster zum Display anlegen (oder vorhandenen per EAN nehmen) und das Display als Set daraus aufbauen
-async function artBoosterSet(vals, disp, img){ const f=ART.f, n=parseInt(f.dispN,10); if(!(n>1)) return " Booster nicht angelegt: Anzahl Booster fehlt.";
-  const bv={...vals, name:String(f.bName||"").trim()||artBoosterName(vals.name), ean:String(f.bEan||"").replace(/\D/g,""), supcode:"", code:"", ekList:null, disc:null,
-    ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), supplier:"" };
-  let bid=null, msg="";
-  try{ if(bv.ean){ const [d]=await artDupes([bv]); const h=artHard(d)[0]; if(h){ bid=h.id; msg=` Booster gab es schon (${esc(h.name)}, ID ${h.id}${artLink(h.id)}).`; } }
+async function artBoosterSet(vals, disp, img, o){ const f=ART.f; o=o||{n:f.dispN,name:f.bName,ean:f.bEan,vk:f.bVk}; const n=parseInt(o.n,10); if(!(n>1)) return " Booster nicht angelegt: Anzahl Booster fehlt.";
+  const bv={...vals, name:String(o.name||"").trim()||artBoosterName(vals.name), ean:String(o.ean||"").replace(/\D/g,""), supcode:"", code:"", ekList:null, disc:null,
+    ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(o.vk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), supplier:"" };
+  let bid=o.id||null, msg=o.id?` Booster: ${esc(bv.name)} (ID ${o.id}).`:"";
+  try{ if(!bid&&bv.ean){ const [d]=await artDupes([bv]); const h=artHard(d)[0]; if(h){ bid=h.id; msg=` Booster gab es schon (${esc(h.name)}, ID ${h.id}${artLink(h.id)}).`; } }
     if(!bid){ const b=await artCreate(bv,null); bid=b.id; msg=` Booster angelegt: <a href="${esc(b.link||"")}" target="_blank" rel="noopener">„${esc(bv.name)}“</a> (ID ${b.id}, EK ${bv.ek??"-"}, VK ${bv.vk??"-"}${bv.ean?", EAN "+bv.ean:", ohne EAN"}).`; } }
   catch(e){ return ` <span class="bad">Booster nicht angelegt: ${esc(e.message||e)}</span>`; }
   let R=artSetRef(); if(!R?.type){ await artSetRead(String(R?.q||"2113000084647")); R=artSetRef(); }
   if(!R?.type) return msg+` <span class="bad">Set nicht angelegt: Der Set-Aufbau konnte nicht aus etron gelesen werden. Bitte das Display in etron von Hand als Set aus ${n} Boostern einrichten und mir „Diagnose kopieren“ schicken.</span>`;
   try{ const s=await etronCall("art_bom",{tmpl:disp.tmpl,comp:bid,qty:n,type:R.type}); return msg+(s.existed?` Das Display hatte schon eine Stückliste, nichts geändert.`:` ✓ Display ist jetzt ein Set aus ${n} × Booster.`); }
   catch(e){ return msg+` <span class="bad">Set nicht angelegt: ${esc(e.message||e)}</span>`; } }
-async function artCreate(vals, img){ if(!vals.name) throw new Error("Name fehlt"); return await etronCall("art_create",{...vals,...(img?{image:img}:{})}); }
+async function artCreate(vals, img){ if(!vals.name) throw new Error("Name fehlt"); if(artNoEan(vals.name)) vals={...vals,ean:""}; return await etronCall("art_create",{...vals,...(img?{image:img}:{})}); }
 
 function bindArtikel(){ const f=ART.f;
   app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
@@ -2329,6 +2350,11 @@ function bindArtikel(){ const f=ART.f;
   sqb.onclick=async()=>{ const q=sq.value.trim(); if(q.length<2) return toast("Bitte mindestens 2 Zeichen eingeben."); const out=$("#art-sqr"); out.textContent="… suche";
     try{ const r=await etronCall("art_sup_search",{q}); out.innerHTML=(r.items||[]).length?r.items.map(x=>`<button type="button" class="sm" data-sup="${x.id}" data-n="${esc(x.name)}">${esc(x.name)}</button>`).join(" "):"Keine Firma mit diesem Namen gefunden.";
       out.querySelectorAll("[data-sup]").forEach(b=>b.onclick=()=>{ const x={id:+b.dataset.sup,name:b.dataset.n}; if(!ART.supX.some(y=>y.id===x.id)) ART.supX.push(x); f.supplier=String(x.id); artDefSave({supplier:f.supplier}); render(); }); }
+    catch(e){ out.innerHTML=`<span class="bad">${esc(e.message||e)}</span>`; } };
+  const rq=$("#art-rq"), rqb=$("#art-rqb"); rq.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); rqb.click(); } };
+  rqb.onclick=async()=>{ const q=rq.value.trim(); if(q.length<2) return toast("Bitte mindestens 2 Zeichen eingeben."); const out=$("#art-rqr"); out.textContent="… suche";
+    try{ const r=await etronCall("art_sup_search",{q}); out.innerHTML=(r.items||[]).length?r.items.map(x=>`<button type="button" class="sm" data-resp="${x.id}" data-n="${esc(x.name)}">${esc(x.name)}</button>`).join(" "):"Keine Firma mit diesem Namen gefunden.";
+      out.querySelectorAll("[data-resp]").forEach(b=>b.onclick=()=>{ f.resp=String(b.dataset.resp); f.respName=b.dataset.n; artDefSave({resp:f.resp,respName:f.respName}); render(); }); }
     catch(e){ out.innerHTML=`<span class="bad">${esc(e.message||e)}</span>`; } };
   $("#art-clr").onclick=()=>{ const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; ART.wpn=null; ART.setRef=""; const p=S.products[ART.pid]; if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||""}); render(); };
   $("#art-url").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); $("#art-scr").click(); } };
@@ -2362,6 +2388,7 @@ function bindArtikel(){ const f=ART.f;
       `Auswahl: Onlineshop-Kategorie=${ART.f.pub||"-"} (${(ART.lists?.pub||[]).length} in etron), Kategorie=${ART.f.categ||"-"}, Bild-Haken=${ART.f.imgOn}`,
       `Bild gewählt: ${ART.f.img||"-"}`, `Bild-Fehler: ${ART.imgErr||"-"}, Format: ${ART.imgType||"-"}`, `Bildkandidaten: ${JSON.stringify(ART.lastPick||{})} / ${(ART.lastImgs||[]).join(" | ")||"keine"}`,
       `Display: ${f.dispN||"-"}, Set-Vorlage: ${JSON.stringify(artSetRef())}, Set-Lesen: ${String(ART.setRef||"-").replace(/<[^>]+>/g,"")}, WPN: ${ART.wpn?JSON.stringify({u:ART.wpn.url,e:ART.wpn.err,n:ART.wpn.list.length,c:ART.wpn.list.slice(0,8)}):"-"}`,
+      `WPN-Set: ${ART.wpnRaw?JSON.stringify(ART.wpnRaw):"-"}`,
       `Letztes Ergänzen: ${ART.upd?JSON.stringify({c:ART.upd.changes||ART.upd.done,s:ART.upd.skip,e:ART.upd.err}):"-"}`, `Listen-Fehler: ${ART.lists?.err||"-"}`].join("\n");
     try{ await navigator.clipboard.writeText(t); toast("Diagnose kopiert. Bitte im Chat einfügen."); }catch(e){ ART.res=`<pre style="white-space:pre-wrap">${esc(t)}</pre>`; render(); } };
   app.querySelectorAll("[data-artupd]").forEach(b=>b.onclick=async()=>{ const id=+b.dataset.artupd; ART.upd={id,busy:"prüfe, was fehlt"}; render();
@@ -2395,6 +2422,12 @@ function bindArtikel(){ const f=ART.f;
       if(/\.pdf$/i.test(file.name)){ const t=artTextRows((await pdfLines(await file.arrayBuffer())).join("\n")); if(!t) return toast("In diesem PDF wurden keine Rechnungs- oder Bestellzeilen erkannt."); return artListSet(t.rows,t.kind,file.name); }
       if(/\.(csv|txt)$/i.test(file.name)) rows=parseCsv(await file.text()); else { await loadXlsx(); const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true}); rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
+  const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
+    ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
+    try{ const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,n:String(o.text||"").length,head:String(o.text||"").slice(0,3000),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};
+      const W=artWpnSet(o); ART.wpnSt=W.rows.length?`<span class="ok">✓ ${W.rows.length} Produkte mit EAN gefunden (${esc(W.set)}).</span> DE und EN sind vorausgewählt. Bitte Namen, EK und VK prüfen, dann „Mit etron abgleichen“.`:`<span class="bad">Auf der WPN-Seite wurden keine EAN gefunden.</span> Bitte „Diagnose kopieren“ und mir schicken.`;
+      if(W.rows.length){ if(!artPickSup(/cube\s*golem/i)) {} artListSet(W.rows,"WPN-Set",W.set); ART.L.wpn=true; return render(); } }
+    catch(e){ ART.wpnSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } render(); };
   const pk=$("#art-pok"); if(pk) pk.onclick=()=>{ const t=$("#art-paste").value; if(!t.trim()) return toast("Bitte zuerst die Bestellung in das Feld einfügen.");
     const x=artTextRows(t); if(x) artListSet(x.rows,x.kind,"eingefügter Text"); else artListLoad(parseCsv(t),"eingefügter Text"); $("#art-paste").value=""; };
   bindArtList(); }
@@ -2448,15 +2481,15 @@ function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; const rows=L.r
   const mapUi=L.raw?`<details ${L.checked?"":"open"}><summary>Spalten zuordnen (${esc(L.src)})</summary><div class="form"><label class="row" style="gap:8px"><input type="checkbox" id="artl-head" ${L.hasHead?"checked":""}> Erste Zeile sind Überschriften</label>
     ${ART_COLS.map(([k,lab])=>`<label>${lab}<select data-artmap="${k}"><option value="">– nicht vorhanden –</option>${L.raw[0].map((h,i)=>`<option value="${i}" ${L.map[k]===i?"selected":""}>${esc(L.hasHead?h||"Spalte "+(i+1):"Spalte "+(i+1)+": "+String(h).slice(0,25))}</option>`).join("")}</select></label>`).join("")}</div></details>`:"";
   return `${mapUi}<p><b>${rows.length} Zeilen</b> aus ${esc(L.src)}${L.more?`, ${L.more} weitere nicht übernommen (höchstens 300 auf einmal)`:""}. ${L.heo?"Die Namen in der heo-Bestellung sind gekürzt. „Details von heo holen“ liest für jede Zeile die heo-Seite (voller Name, EAN, UVP, Bild).":""}</p>
-    <div class="row">${L.heo||rows.some(r=>r.url)?`<button type="button" id="artl-det" ${busy?"disabled":""}>Details von heo holen</button>`:""}<button type="button" id="artl-chk" ${busy?"disabled":""}>Mit etron abgleichen</button>
+    <div class="row">${L.heo||rows.some(r=>r.url)?`<button type="button" id="artl-det" ${busy?"disabled":""}>Details von ${L.wpn?"Cubegolem":"heo"} holen</button>`:""}<button type="button" id="artl-chk" ${busy?"disabled":""}>Mit etron abgleichen</button>
       <button type="button" class="pri" id="artl-go" ${!L.checked||!n||busy?"disabled":""} title="${L.checked?"":"Bitte zuerst mit etron abgleichen"}">Ausgewählte anlegen (${n})</button>${busy?`<button type="button" id="artl-stop">Anhalten</button>`:""}${L.checked&&rows.some(r=>artHard(r.dup).length&&!r.upDone)?`<button type="button" id="artl-upd" ${busy?"disabled":""}>${L.updReady?`Vorschau übernehmen: ${rows.filter(r=>r.upd?.length&&!r.upDone).length} vorhandene ergänzen`:`Vorhandene ergänzen (${rows.filter(r=>artHard(r.dup).length&&!r.upDone).length}): Vorschau`}</button>`:""}<button type="button" id="artl-x" ${busy?"disabled":""}>Liste verwerfen</button></div>
     <p class="muted">${L.checked?"Abgeglichen. Zeilen, die es in etron schon gibt, sind abgewählt.":"Noch nicht abgeglichen."} Neue Verkaufspreise ohne UVP bitte in der Tabelle eintragen. Lieferant, Kategorie, Steuer und Typ kommen aus „Gemeinsame Einstellungen“ oben.</p>
     ${artMap().pub&&ART.lists?.pub?`<p class="row" style="gap:6px">Onlineshop-Kategorie für alle ausgewählten Zeilen: <select id="artl-puball"><option value="">– wählen –</option>${ART.lists.pub.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></p>`:""}
     <div class="tablebox"><table><thead><tr><th><input type="checkbox" id="artl-all" ${rows.every(r=>r.on)?"checked":""}></th><th>Name</th>${artMap().pub?`<th>Onlineshop-Kategorie</th>`:""}<th>Lief.-Nr.</th><th>EAN</th><th>EK</th><th>VK</th><th>Menge</th><th>Status</th></tr></thead><tbody>
     ${rows.map((r,i)=>`<tr${artHard(r.dup).length?' class="dim"':""}><td><input type="checkbox" data-artr="${i}" ${r.on?"checked":""} ${r.done?"disabled":""}></td>
-      <td><input data-artc="${i}" data-k="name" value="${esc(r.name)}" style="min-width:260px">${r.short&&!r.full?' <span class="muted" title="In der Bestellung gekürzt">gekürzt</span>':""}</td>${artMap().pub?`<td><select data-artpub="${i}"><option value="">– bitte wählen –</option>${(ART.lists?.pub||[]).map(x=>`<option value="${x.id}" ${String(x.id)===String(r.pub||"")?"selected":""}>${esc(x.name)}</option>`).join("")}</select></td>`:""}
-      <td class="mono">${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.supcode)}</a>`:esc(r.supcode)}</td><td><input data-artc="${i}" data-k="ean" value="${esc(r.ean)}" style="width:130px" placeholder="${L.heo?"kommt von heo":""}"></td>
-      <td>${r.ekList!=null?esc(fmtPrice(r.ekList))+(r.disc?` <span class="muted">− ${esc(String(r.disc).replace(".",","))} %</span><br><span class="muted">= ${esc(fmtPrice(r.ek))}</span>`:""):r.ek!=null?esc(fmtPrice(r.ek)):"–"}</td><td><input data-artc="${i}" data-k="vk" value="${r.vk!=null?esc(String(r.vk).replace(".",",")):""}" style="width:80px"></td><td>${r.qty??""}</td>
+      <td><input data-artc="${i}" data-k="name" value="${esc(r.name)}" style="min-width:260px">${r.short&&!r.full?' <span class="muted" title="In der Bestellung gekürzt">gekürzt</span>':""}${r.dispN!==undefined?`<br><span class="muted">Set aus <input data-artc="${i}" data-k="dispN" value="${esc(r.dispN||"")}" style="width:3.5em" inputmode="numeric"> Boostern (Booster wird mit angelegt bzw. aus der Liste genommen)</span>`:""}${r.ctx?`<br><span class="muted" title="${esc(r.ctx)}">WPN: ${esc(r.ctx.slice(-70))}</span>`:""}</td>${artMap().pub?`<td><select data-artpub="${i}"><option value="">– bitte wählen –</option>${(ART.lists?.pub||[]).map(x=>`<option value="${x.id}" ${String(x.id)===String(r.pub||"")?"selected":""}>${esc(x.name)}</option>`).join("")}</select></td>`:""}
+      <td class="mono">${L.wpn?`<input data-artc="${i}" data-k="url" value="${esc(r.url||"")}" placeholder="Cubegolem-Link" style="width:150px">${r.supcode?`<br>${esc(r.supcode)}`:""}`:r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.supcode)}</a>`:esc(r.supcode)}</td><td><input data-artc="${i}" data-k="ean" value="${esc(r.ean)}" style="width:130px" placeholder="${artNoEan(r.name)?"vergibt etron":L.heo?"kommt von heo":""}"></td>
+      <td>${r.ekList!=null?esc(fmtPrice(r.ekList))+(r.disc?` <span class="muted">− ${esc(String(r.disc).replace(".",","))} %</span><br><span class="muted">= ${esc(fmtPrice(r.ek))}</span>`:""):L.wpn?`<input data-artc="${i}" data-k="ek" value="${r.ek!=null?esc(String(r.ek).replace(".",",")):""}" style="width:80px" placeholder="netto">`:r.ek!=null?esc(fmtPrice(r.ek)):"–"}</td><td><input data-artc="${i}" data-k="vk" value="${r.vk!=null?esc(String(r.vk).replace(".",",")):""}" style="width:80px"></td><td>${r.qty??""}</td>
       <td>${r.miss?.length&&!r.done?`<span class="bad">fehlt: ${esc(r.miss.join(", "))}</span><br>`:""}${r.st||""}${r.pairs?`<details><summary class="muted">Gelesene Angaben</summary><table>${r.pairs.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(String(x).slice(0,80))}</td></tr>`).join("")}</table>${r.textHead?`<p class="muted" style="white-space:pre-wrap;max-width:420px">${esc(r.textHead)}</p>`:""}</details>`:""}${artHard(r.dup).length?`<span class="bad">gibt es schon:</span> ${artHard(r.dup).map(x=>`${esc(x.name)} <span class="muted">(ID ${x.id}, ${esc(x.why)})</span>${artLink(x.id)}${artPreBtn(x.id,x.code,r.name,r.vk,r.release)}`).join("; ")}${r.upMsg?`<br>${r.upMsg}`:""}`:L.checked&&!r.done?'<span class="ok">neu</span> '+artHintHtml(r.dup):""}</td></tr>`).join("")}</tbody></table></div>`; }
 function drawArtList(){ const el=$("#art-list"); if(!el) return; el.innerHTML=artListHtml(); bindArtList(); }
 function bindArtList(){ const L=ART.L; if(!L||!L.rows) return;
@@ -2465,7 +2498,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return;
   app.querySelectorAll("[data-artr]").forEach(c=>c.onchange=()=>{ L.rows[+c.dataset.artr].on=c.checked; drawArtList(); });
   const all=$("#artl-all"); if(all) all.onchange=()=>{ L.rows.forEach(r=>{ if(!r.done) r.on=all.checked; }); drawArtList(); };
   app.querySelectorAll("[data-artc]").forEach(inp=>inp.addEventListener("change",()=>{ const r=L.rows[+inp.dataset.artc], k=inp.dataset.k; let v=inp.value.trim();
-    if(k==="vk"){ v=priceOf(v); if(inp.value.trim()&&v==null) toast("Preis bitte als Zahl, z. B. 14,99."); } if(k==="ean") v=v.replace(/\D/g,""); r[k]=v; if(k!=="vk"&&k!=="name"){ L.checked=false; r.dup=null; drawArtList(); } }));
+    if(k==="vk"||k==="ek"){ v=priceOf(v); if(inp.value.trim()&&v==null) toast("Preis bitte als Zahl, z. B. 14,99."); } if(k==="ean") v=v.replace(/\D/g,""); r[k]=v; if(k==="url"&&v&&!isCube(v)&&!isHeo(v)){ toast("Bitte einen Link von cubegolem.si (oder heo.com) einfügen."); r.url=""; inp.value=""; return; } if(k==="url") return drawArtList(); if(!["vk","ek","name","dispN"].includes(k)){ L.checked=false; r.dup=null; drawArtList(); } }));
   const x=$("#artl-x"); if(x) x.onclick=()=>{ ART.L=null; drawArtList(); };
   // Vorhandene Artikel aus der Liste ergänzen (Tommy, 28.11.): erst Vorschau, dann übernehmen; nur leere Felder
   const up=$("#artl-upd"); if(up) up.onclick=async()=>{ const ex=L.rows.filter(r=>artHard(r.dup).length&&!r.upDone); L.busy=true; drawArtList();
@@ -2481,8 +2514,8 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return;
   const pa=$("#artl-puball"); if(pa) pa.onchange=()=>{ if(!pa.value) return; L.rows.forEach(r=>{ if(r.on&&!r.done) r.pub=pa.value; }); drawArtList(); };
   const stop=$("#artl-stop"); if(stop) stop.onclick=()=>{ L.stop=true; stop.disabled=true; };
   const det=$("#artl-det"); if(det) det.onclick=async()=>{ L.busy=true; L.stop=false; drawArtList(); let ok=0;
-    for(const r of L.rows){ if(L.stop) break; if(!r.on||r.done) continue; const url=r.url||(r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st="… lese heo-Seite"; drawArtList();
-      try{ const o=await artScrape(url); if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
+    for(const r of L.rows){ if(L.stop) break; if(!r.on||r.done) continue; const url=r.url||(r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${isCube(url)?"Cubegolem":"heo"}-Seite`; drawArtList();
+      try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
         r.st=o.name||o.ean?'<span class="ok">✓ Details</span> ':(o.login?'<span class="bad">bei heo nicht angemeldet?</span> ':'<span class="bad">keine Daten gefunden</span> '); if(o.name||o.ean) ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung/.test(e.message||"")){ L.stop=true; } }
       L.checked=false; r.dup=null; drawArtList(); }
@@ -2490,7 +2523,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return;
   const chk=$("#artl-chk"); if(chk) chk.onclick=async()=>{ L.busy=true; L.updReady=false; L.rows.forEach(r=>{ if(!r.upDone){ r.upd=null; r.upMsg=""; } }); drawArtList();
     try{ const d=await artDupes(L.rows); L.rows.forEach((r,i)=>{ if(r.done) return; r.dup=d[i]; if(artHard(d[i]).length) r.on=false; if(/lese|Details|bad/.test(r.st||"")&&!/✓ angelegt/.test(r.st)) r.st=r.st.includes("✓ Details")?r.st:""; }); L.checked=true;
       // gleiche Lief.-Nr./EAN doppelt in der Liste
-      const seen=new Map(); L.rows.forEach((r,i)=>{ const k=r.supcode||r.ean||r.code; if(!k) return; if(seen.has(k)){ r.on=false; r.st='<span class="bad">doppelt in der Liste</span> '; } else seen.set(k,i); });
+      const seen=new Map(); L.rows.forEach((r,i)=>{ const k0=r.supcode||r.ean||r.code; if(!k0) return; const k=k0+"|"+norm(r.name).replace(/display/g,"§"); if(seen.has(k)){ r.on=false; r.st='<span class="bad">doppelt in der Liste</span> '; } else seen.set(k,i); });
       toast(`Abgleich fertig: ${L.rows.filter(r=>artHard(r.dup).length).length} gibt es schon, ${L.rows.filter(r=>!artHard(r.dup).length&&!r.done).length} neu${L.rows.some(r=>artHint(r.dup).length)?" (bei manchen ein ähnlicher Name als Hinweis)":""}.`); }
     catch(e){ toast("Abgleich fehlgeschlagen: "+(e.message||e),6000); }
     L.busy=false; drawArtList(); };
@@ -2498,11 +2531,16 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return;
     const cnt={}; for(const r of todo){ const v={...artVals({}),pub:r.pub||"",name:r.name,ean:r.ean||"",supcode:r.supcode||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,desc:r.desc||""}; v.categ=ART.f.categ==="auto"?artAutoCateg(r.name):(ART.f.categ||"");
       r.miss=artMissing(v,!!r.img); for(const m of r.miss) cnt[m]=(cnt[m]||0)+1; }
     if(Object.keys(cnt).length&&!L.catOk){ L.catOk=true; drawArtList(); return toast(`Achtung, es fehlt: ${Object.entries(cnt).map(([k,n])=>`${k} (${n}×)`).join(", ")}. Details in der Spalte Status. Bitte ergänzen oder noch einmal klicken, um trotzdem anzulegen.`,9000); }
-    L.busy=true; L.stop=false; drawArtList(); let ok=0, bad=0;
+    L.busy=true; L.stop=false; drawArtList(); let ok=0, bad=0; const isD=r=>parseInt(r.dispN,10)>1; todo.sort((a,b)=>isD(a)-isD(b));
+    // Booster-EK/VK aus dem Display ÷ N, wenn beim Booster nichts eingetragen ist (Tommy, 28.11.)
+    for(const d of todo.filter(isD)){ const n=parseInt(d.dispN,10), b=L.rows.find(x=>x!==d&&norm(x.name)===norm(artBoosterName(d.name))); if(!b) continue; if(b.ek==null&&d.ek!=null) b.ek=r2(d.ek/n); if(b.vk==null&&d.vk!=null) b.vk=vkRound(r2(d.vk/n)); }
     for(const r of todo){ if(L.stop) break; r.st="… lege an"; drawArtList();
       try{ if(!r.name) throw new Error("Name fehlt"); const vals={...artVals({}),pub:r.pub||"",name:r.name,code:r.code||"",ean:r.ean||"",supcode:r.supcode||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,disc:r.disc??null,desc:r.desc||""};
         const img=r.img&&ART.f.imgOn!==false?await artImage(r.img):null; const res=await artCreate(vals,img); if(!res.id) throw new Error("keine Artikel-ID zurück (Vorlage "+res.tmpl+")");
         let note=""; if(ART.f.app){ const a=await artAppProduct(r.name,res,r.vk,{release:r.release||"",supplierOrdered:r.qty}); note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
+        r.resId=res.id;
+        if(isD(r)){ const bn=norm(artBoosterName(r.name)), b=L.rows.find(x=>x!==r&&norm(x.name)===bn); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
+          note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
         r.done=true; r.on=false; r.st=`<span class="ok">✓ angelegt${res.code?" als "+esc(res.code):""}</span>${img?"":` <span class="muted">${r.img?esc(ART.imgErr):"kein Bild gefunden"}</span>`} <a href="${esc(res.link||"")}" target="_blank" rel="noopener">in etron öffnen</a>${note}${artPreBtn(res.id,res.code,r.name,r.vk,r.release)} `; ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; bad++; }
       drawArtList(); }
