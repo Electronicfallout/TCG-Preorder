@@ -12,6 +12,11 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
   if (!ALLOWED_ORIGINS.includes(origin)) { reply({ error: 'Herkunft nicht erlaubt' }); return; }
   if (msg && msg.type === 'hello') { reply({ ok: true, version: chrome.runtime.getManifest().version }); return; }
+  // 1.5: WPN-Produktseite: alle Produkt-Reiter nacheinander anklicken und die Angaben (EAN je Sprache) lesen
+  if (msg && msg.type === 'tabs') {
+    if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url) || !/wpn\.wizards\.com|127\.0\.0\.1:8792\/wpn/.test(msg.url)) { reply({ error: 'Nur WPN-Produktseiten.' }); return; }
+    scrapeTabs(msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+  }
   if (msg && msg.type === 'scrape') {
     if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si und wpn.wizards.com können gelesen werden.' }); return; }
     scrape(msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
@@ -46,6 +51,35 @@ async function scrape(url) {
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extract });
     return { ...(res && res.result || {}), timeout: !ready };
   } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
+}
+async function scrapeTabs(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    const t0 = Date.now(); let prev = -1;
+    while (Date.now() - t0 < 30000) { await wait(1000); try { const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: probe }); const p = res && res.result; if (p && (p.ready || (p.n > 800 && p.n === prev))) break; prev = p ? p.n : -1; } catch (e) {} }
+    await wait(1500);
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: clickTabs });
+    return res && res.result || { items: [] };
+  } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
+}
+// läuft in der WPN-Seite: Karussell-Kacheln (Bild + kurzer Text) finden, jede anklicken, Text danach merken
+async function clickTabs() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const T = (el) => (el && el.innerText || '').replace(/\s+/g, ' ').trim();
+  const tiles = () => { const seen = new Set(), out = [];
+    for (const el of document.querySelectorAll('button,[role=tab],[role=button],[role=option],a,li,[tabindex]')) {
+      if (el.closest('header,nav,footer')) continue; if (!el.querySelector('img,picture')) continue; const t = T(el); if (t.length < 2 || t.length > 45) continue;
+      if ([...el.querySelectorAll('button,[role=tab],[role=button],a,li')].some((c) => c !== el && c.querySelector('img') && T(c) === t)) continue;
+      if (seen.has(t)) continue; seen.add(t); out.push(el); }
+    return out; };
+  const snap = () => ({ heads: [...document.querySelectorAll('h1,h2,h3')].map(T).filter(Boolean).slice(0, 8), text: (document.body.innerText || '').slice(0, 30000) });
+  const first = tiles(), items = [], done = new Set();
+  for (const el of first) { const label = T(el); if (done.has(label)) continue; done.add(label);
+    try { el.click(); } catch (e) { continue; } await sleep(1600); items.push({ label, ...snap() });
+    // Unter-Reiter (z. B. 4 Commander-Decks)
+    const sub = tiles().filter((x) => !first.some((f) => T(f) === T(x)) && !done.has(label + ' / ' + T(x)));
+    for (const s2 of sub.slice(0, 12)) { const l2 = label + ' / ' + T(s2); done.add(l2); try { s2.click(); } catch (e) { continue; } await sleep(1600); items.push({ label: l2, sub: T(s2), ...snap() }); } }
+  return { url: location.href, h1: T(document.querySelector('h1')), items };
 }
 // läuft in der heo-Seite
 function probe() { const h = document.querySelector('h1'); const t = (h && h.innerText || '').trim(); const n = (document.body && document.body.innerText || '').length;

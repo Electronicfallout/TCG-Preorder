@@ -2106,6 +2106,8 @@ function artPickSup(re){ const h=(ART.lists?.sup||[]).concat(ART.supX||[]).find(
 // Display erkennen: „… Booster Display (30 Boosters)“ → 30
 function artDispN(o){ const nm=String(o.name||""), all=[nm,String(o.url||""),...(o.pairs||[]).map(p=>p.join(" "))].join(" \n ");
   if(!/display/i.test(nm+" "+(o.url||""))) return 0; const m=all.match(/(\d{1,3})\s*(?:x\s*)?(?:-\s*)?(?:booster|packs?\b|päckchen)/i); const n=m?+m[1]:0; return n>=2&&n<=200?n:0; }
+// passender Booster zum Display in der Liste: „… Booster - EN“ oder „… Booster Pack - EN“ (WPN)
+const artIsBoosterOf = (b, d) => { const bn=artBoosterName(d); return [bn, bn.replace(/\bBooster\b(?!\s*Pack)/i,"Booster Pack")].some(x=>norm(x)===norm(b)); };
 const artBoosterName = n => String(n||"").replace(/\s*[-–(,]?\s*\d{1,3}\s*(?:x\s*)?(?:-\s*)?(?:boosters?|packs?|päckchen)\)?/ig,"").replace(/\bbooster[\s-]*display\b/ig,"Booster").replace(/\bdisplay\b/ig,"Booster").replace(/\s{2,}/g," ").trim();
 // EAN-Kandidaten auf der WPN-Seite: 12/13-stellige Nummern mit dem Text davor
 function artWpnEans(o){ const T=String(o.text||""), out=[]; const re=/\b(\d{12,13})\b/g; let m;
@@ -2142,6 +2144,19 @@ async function zipB64(i){ const z=(ART.zimgs||[])[i]; if(!z) return null; try{ c
     const g=cv.getContext("2d"); g.drawImage(bmp,0,0,cv.width,cv.height); let u=cv.toDataURL("image/png"); if(u.length>6.5e6){ g.globalCompositeOperation="destination-over"; g.fillStyle="#fff"; g.fillRect(0,0,cv.width,cv.height); u=cv.toDataURL("image/jpeg",0.9); } return u.split(",")[1]; }
   catch(e){ ART.imgErr="Bild "+z.name+" nicht lesbar"; return null; } }
 const zipThumb = i => { const z=(ART.zimgs||[])[i]; if(!z) return ""; if(!z.url) z.url=URL.createObjectURL(z.blob); return z.url; };
+// WPN mit Produkt-Reitern (Tommy, 29.11.): je Reiter die Zeilen „EN: 1951…“ / „DE: 5010…“; nur DE und EN
+function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").replace(/\s+/g," ").trim(); const rows=[], seen=new Set();
+  const lab=x=>clean(x).replace(/^\d+\s+/,"");
+  let set=clean(R.h1); for(const it of (R.items||[]).filter(x=>x.sub===undefined)){ const h=(it.heads||[]).map(clean).find(h=>h.endsWith(lab(it.label))&&h.length>lab(it.label).length+3); if(h){ set=h.slice(0,h.length-lab(it.label).length); break; } }
+  set=set.replace(/[\s:–-]+$/,"");
+  for(const it of R.items||[]){ const label=lab(it.label.split(" / ").pop()), parent=lab(it.label.split(" / ")[0]); const lines=String(it.text||"").split(/\n/).map(x=>x.trim());
+    const found=[]; for(const l of lines){ const re=/\b(EN|DE)\s*:\s*(\d{12,13})\b/g; let m; while((m=re.exec(l))) found.push([m[1].toUpperCase(),m[2]]); }
+    if(!found.length) continue; if(it.sub===undefined&&(R.items||[]).some(x=>x.label.startsWith(it.label+" / "))) continue;
+    const typ=it.sub?`${parent.replace(/\bDecks\b/,"Deck")} - ${label}`:label.replace(/\bDecks\b/,"Deck"); const tx=String(it.text||""), ci=tx.search(/contents|inhalt/i);
+    const n=/display/i.test(typ)?(((ci>=0?tx.slice(ci):tx).match(/(\d{1,3})\s*(?:play |collector |set |draft )?(?:boosters?|packs?)\b/i)||[])[1]||""):undefined;
+    for(const [lg,ean] of found){ const name=`MTG - ${set} ${typ} - ${lg}`; if(seen.has(name)) continue; seen.add(name);
+      rows.push({name,ean:artNoEan(name)?"":ean,wotcEan:ean,lang:lg,type:typ,ctx:`${it.label}: ${lg} ${ean}`,dispN:n,on:true,wpn:true}); } }
+  return {set,rows}; }
 // Ganzes Set von der WPN-Seite (Tommy, 29.11.): jede EAN mit dem Produkt davor; DE und EN vorausgewählt
 const WPN_TYPE=/(booster|display|bundle|deck|box|kit|case|starter|collection|commander|prerelease|gift|collector|jumpstart|scene|sleeve|playmat|spindown)/i;
 function artWpnSet(o){ const set=String(o.h1||o.title||"").replace(/\s*[|–-]\s*(WPN|Wizards).*$/i,"").trim(); const lines=String(o.text||"").split(/\n/).map(x=>x.trim()).filter(Boolean);
@@ -2485,7 +2500,10 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
-    try{ const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,url:o.url,n:String(o.text||"").length,head:String(o.text||"").slice(0,6000),links:(o.links||[]).slice(0,60),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};
+    try{ let TB=null; try{ TB=await extSend({type:"tabs",url}); }catch(e){} if(TB?.items?.length){ const W=artWpnTabs(TB); ART.wpnRaw={tabs:TB.items.map(x=>({l:x.label,h:x.heads,e:(String(x.text).match(/\b[A-Z]{2}\s*:\s*\d{12,13}/g)||[]).slice(0,8)})),h1:TB.h1};
+        if(W.rows.length){ ART.wpnSt=`<span class="ok">✓ ${W.rows.length} Produkte (DE/EN) aus ${TB.items.length} Reitern gelesen (${esc(W.set)}).</span> Bitte Namen, EK und VK prüfen, dann „Mit etron abgleichen“.`; artPickSup(/cube\s*golem/i);
+          if(ART.L?.wpn&&ART.L.rows){ const have=new Set(ART.L.rows.map(r=>norm(r.name))); ART.L.rows.push(...W.rows.filter(r=>!have.has(norm(r.name))).map(r=>({...r,st:""}))); ART.L.checked=false; } else { artListSet(W.rows,"WPN-Set",W.set); ART.L.wpn=true; } if(ART.zimgs?.length) zipAssign(ART.L); return render(); } }
+      const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,url:o.url,n:String(o.text||"").length,head:String(o.text||"").slice(0,6000),links:(o.links||[]).slice(0,60),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};
       const W=artWpnSet(o); ART.wpnSt=W.rows.length?`<span class="ok">✓ ${W.rows.length} Produkte mit EAN gefunden (${esc(W.set)}).</span> DE und EN sind vorausgewählt. Bitte Namen, EK und VK prüfen, dann „Mit etron abgleichen“.`:`<span class="bad">Auf der WPN-Seite wurden keine EAN gefunden.</span> Bitte „Diagnose kopieren“ und mir schicken.`;
       if(W.rows.length){ if(!artPickSup(/cube\s*golem/i)) {}
         // zweiter WPN-Link (z. B. deutsche Seite): neue Zeilen an die vorhandene Liste anhängen statt sie zu ersetzen
@@ -2606,13 +2624,13 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
     if(Object.keys(cnt).length&&!L.catOk){ L.catOk=true; drawArtList(); return toast(`Achtung, es fehlt: ${Object.entries(cnt).map(([k,n])=>`${k} (${n}×)`).join(", ")}. Details in der Spalte Status. Bitte ergänzen oder noch einmal klicken, um trotzdem anzulegen.`,9000); }
     L.busy=true; L.stop=false; drawArtList(); let ok=0, bad=0; const isD=r=>parseInt(r.dispN,10)>1; todo.sort((a,b)=>isD(a)-isD(b));
     // Booster-EK/VK aus dem Display ÷ N, wenn beim Booster nichts eingetragen ist (Tommy, 28.11.)
-    for(const d of todo.filter(isD)){ const n=parseInt(d.dispN,10), b=L.rows.find(x=>x!==d&&norm(x.name)===norm(artBoosterName(d.name))); if(!b) continue; if(b.ek==null&&d.ek!=null) b.ek=r2(d.ek/n); if(b.vk==null&&d.vk!=null) b.vk=vkRound(r2(d.vk/n)); }
+    for(const d of todo.filter(isD)){ const n=parseInt(d.dispN,10), b=L.rows.find(x=>x!==d&&artIsBoosterOf(x.name,d.name)); if(!b) continue; if(b.ek==null&&d.ek!=null) b.ek=r2(d.ek/n); if(b.vk==null&&d.vk!=null) b.vk=vkRound(r2(d.vk/n)); }
     for(const r of todo){ if(L.stop) break; r.st="… lege an"; drawArtList();
       try{ if(!r.name) throw new Error("Name fehlt"); const vals={...artVals({}),pub:r.pub||"",categ:r.categ||"",name:r.name,code:r.code||"",ean:r.ean||"",supcode:r.supcode||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,disc:r.disc??null,desc:r.desc||""};
         const img=r.zimg!=null?await zipB64(r.zimg):r.img&&ART.f.imgOn!==false?await artImage(r.img):null; const res=await artCreate(vals,img); if(!res.id) throw new Error("keine Artikel-ID zurück (Vorlage "+res.tmpl+")");
         let note=""; if(ART.f.app){ const a=await artAppProduct(r.name,res,r.vk,{release:r.release||"",supplierOrdered:r.qty}); note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
         r.resId=res.id;
-        if(isD(r)){ const bn=norm(artBoosterName(r.name)), b=L.rows.find(x=>x!==r&&norm(x.name)===bn); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
+        if(isD(r)){ const b=L.rows.find(x=>x!==r&&artIsBoosterOf(x.name,r.name)); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
           note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
         r.done=true; r.on=false; r.st=`<span class="ok">✓ angelegt${res.code?" als "+esc(res.code):""}</span>${img?"":` <span class="muted">${r.img?esc(ART.imgErr):"kein Bild gefunden"}</span>`} <a href="${esc(res.link||"")}" target="_blank" rel="noopener">in etron öffnen</a>${note}${artPreBtn(res.id,res.code,r.name,r.vk,r.release)} `; ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; bad++; }
