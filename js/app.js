@@ -852,7 +852,9 @@ const EW_ACTIONS = {
       if(ids.length<names.length) throw new Error(`Stichwort „${names.join(", ")}“ gibt es in etron nicht (genaue Schreibweise prüfen)`); values.tag_ids=[[6,0,ids]]; }
     return {result:await ewCall(c,"POST","/create/sale.order",null,{values})}; },
   // ---- Artikelanlage (Beta)
-  async art_lists(c){ const get=async(m,dom,f,ord)=>{ try{ return {items:ewList(await ewCall(c,"GET","/search_read/"+m,{domain:dom,fields:f,limit:500,...(ord?{order:ord}:{})}))}; }catch(e){ return {err:`${m}: ${String(e.message||e).slice(0,160)}`}; } };
+  async art_lists(c){ const get=async(m,dom,f,ord)=>{ let err=""; // bei Serverfehler (z. B. HTTP 500) noch zweimal versuchen, zuletzt ohne Sortierung (Tommy, 29.11.)
+      for(let t=0;t<3;t++){ try{ return {items:ewList(await ewCall(c,"GET","/search_read/"+m,{domain:dom,fields:f,limit:500,...(ord&&t<2?{order:ord}:{})}))}; }catch(e){ err=String(e.message||e).replace(/<[^>]+>/g," ").replace(/\s+/g," "); if(!/HTTP 5\d\d|fetch|network/i.test(err)) break; await new Promise(r=>setTimeout(r,1200*(t+1))); } }
+      return {err:`${m}: ${err.slice(0,160)}`}; };
     const sup=await get("res.partner",[["supplier_rank",">",0]],["id","name"],"name"), cat=await get("product.category",[],["id","complete_name","name"],"complete_name"),
       tax=await get("account.tax",[["type_tax_use","=","sale"]],["id","name","amount"],"sequence"), pos=await get("pos.category",[],["id","name"],"name"), pub=await get("product.public.category",[],["id","display_name"],"sequence");
     const m=(r,fn)=>r.items?r.items.map(fn):null;
