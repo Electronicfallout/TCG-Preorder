@@ -2126,13 +2126,13 @@ async function zipImages(file){ const buf=new Uint8Array(await file.arrayBuffer(
     out.push({name:base,blob:new Blob([blob],{type:/png$/i.test(base)?"image/png":"image/jpeg"})}); }
   return out; }
 // Dateiname „nau_pds_cmndr_otrbx_02_01_en.png“ → Typ-Kürzel, Nummer, Ansicht, Sprache
-const ZTOK={bndl:/bundle/i,cmndr:/commander/i,prmm:/premium|collector/i,prrls:/prerelease|pre-release/i,dsply:/display/i,dspl:/display/i,dsp:/display/i,ply:/play\b|play booster/i,plybstr:/play booster/i,pb:/play booster/i,clctr:/collector/i,cb:/collector booster/i,cllctr:/collector/i,bstr:/booster/i,bst:/booster/i,jmpstrt:/jumpstart/i,scn:/scene/i,strtr:/starter/i,gft:/gift/i,trnmnt:/tournament/i};
+const ZTOK={dspbx:/display/i,bndl:/bundle/i,cmndr:/commander/i,prmm:/premium|collector/i,prrls:/prerelease|pre-release/i,dsply:/display/i,dspl:/display/i,dsp:/display/i,ply:/play\b|play booster/i,plybstr:/play booster/i,pb:/play booster/i,clctr:/collector/i,cb:/collector booster/i,cllctr:/collector/i,bstr:/booster/i,bst:/booster/i,jmpstrt:/jumpstart/i,scn:/scene/i,strtr:/starter/i,gft:/gift/i,trnmnt:/tournament/i};
 function zipMeta(name){ const b=name.toLowerCase().replace(/\.(png|jpe?g)$/,""), parts=b.split("_"); let lang=""; if(/^(en|de|fr|it|es|jp|ja|pt)$/.test(parts[parts.length-1])) lang=parts.pop().toUpperCase().replace("JA","JP");
   const nums=[]; while(parts.length&&/^\d+$/.test(parts[parts.length-1])) nums.unshift(parts.pop()); const ty=parts.filter(x=>x!=="pds"&&!/^[a-z]{3}$/.test(x)||ZTOK[x]).filter(x=>x!=="pds");
   return {lang,keys:ty.filter(x=>ZTOK[x]).sort(),nr:nums.length>1?nums[0]:"01",view:nums[nums.length-1]||"01",type:ty.join("_")}; }
 function zipRowKeys(name){ const n=String(name||""), k=new Set(); if(/commander/i.test(n)){ k.add("cmndr"); if(/premium|collector/i.test(n)) k.add("prmm"); return [...k].sort(); }
   for(const [t,re] of Object.entries(ZTOK)) if(t!=="prmm"&&re.test(n)) k.add(t); return [...k]; }
-function zipScore(rk, fk){ const fset=new Set(fk); let s=0; const DS=["dsply","dspl","dsp"]; if(rk.some(t=>DS.includes(t))&&!fk.some(t=>DS.includes(t))) return -99; for(const t of fk) s+=rk.includes(t)?3:-2; for(const t of rk) if(!fset.has(t)&&!rk.some(x=>x!==t&&ZTOK[x].source===ZTOK[t].source&&fset.has(x))) s-=1; return s; }
+function zipScore(rk, fk){ const fset=new Set(fk); let s=0; const DS=["dsply","dspl","dsp","dspbx"]; if(rk.some(t=>DS.includes(t))&&!fk.some(t=>DS.includes(t))) return -99; for(const t of fk) s+=rk.includes(t)?3:-2; for(const t of rk) if(!fset.has(t)&&!rk.some(x=>x!==t&&ZTOK[x].source===ZTOK[t].source&&fset.has(x))) s-=1; return s; }
 // Zuordnung: gleiche Sprache, bester Typ, bei mehreren Zeilen gleichen Typs (z. B. 4 Commander-Decks) der Reihe nach Nummer 01, 02 …; Ansicht 01
 function zipAssign(L){ const Z=ART.zimgs||[]; if(!Z.length) return; const used=new Map();
   for(const r of L.rows){ if(r.zimgMan) continue; r.zimg=null; const lang=r.lang||((String(r.name).match(/-\s*(DE|EN)\s*$/i)||[])[1]||"").toUpperCase(); const rk=zipRowKeys(r.name); if(!rk.length) continue;
