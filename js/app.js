@@ -771,8 +771,8 @@ function extSend(msg){ return new Promise((ok,no)=>{ const rt=globalThis.chrome?
 async function extQueuePoll(){ if(!S.extOk||S.extOk===true||document.hidden||typeof betaOn!=="function"||!betaOn()||!/^1\.(1[2-9]|[2-9]\d)/.test(String(S.extOk))) return; let r; try{ r=await extSend({type:"queue_take"}); }catch(e){ return; }
   const it=(r&&r.items)||[]; if(!it.length) return; const one=it.filter(x=>x.mode==="one").pop(), more=it.filter(x=>x.mode==="list");
   if(more.length){ if(!ART.L||!ART.L.rows) artListSet([],"Von Lieferanten-Seiten gesammelt"); const have=new Set(ART.L.rows.map(r=>r.url)); let n=0;
-    for(const x of more){ if(have.has(x.url)) continue; have.add(x.url); ART.L.rows.push({name:x.name||x.url,url:x.url,on:true,st:'<span class="muted">gesammelt, Details noch nicht gelesen</span> '}); n++; } ART.L.checked=false; toast(`${n} Artikel zur Liste hinzugefügt. Dann „Details holen“ klicken.`,5000); }
-  if(one) ART.pendUrl=one.url;
+    for(const x of more){ if(have.has(x.url)){ const r0=ART.L.rows.find(r=>r.url===x.url); if(r0&&x.vk) r0.vk=x.vk; continue; } have.add(x.url); ART.L.rows.push({name:x.name||x.url,url:x.url,on:true,...(x.vk?{vk:x.vk}:{}),st:'<span class="muted">gesammelt, Details noch nicht gelesen</span> '}); n++; } ART.L.checked=false; toast(`${n} Artikel zur Liste hinzugefügt. Dann „Details holen“ klicken.`,5000); }
+  if(one){ ART.pendUrl=one.url; ART.pendVk=one.vk||null; }
   if(location.hash!=="#etartikel") location.hash="#etartikel"; else render(); }
 setInterval(()=>{ extQueuePoll(); },3000);
 async function extCheck(){ try{ const r=await extSend({type:"hello"}); S.extOk=r?.version||true; }catch(e){ S.extOk=false; } return S.extOk; }
@@ -2254,7 +2254,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.13 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.14 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
@@ -2328,10 +2328,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[3-9]|[2-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[4-9]|[2-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.13 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.13.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.14 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.14.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2353,7 +2353,7 @@ function renderArtikel(pid){ pid=pid||null;
       ${artMap().pub?`<label>Onlineshop-Kategorie${artSel("pub",Ls.pub,"– bitte wählen –")}${ART.pubAuto&&ART.f.pub===ART.pubAuto?'<span class="muted">Vorschlag aus dem Namen</span>':""}${ART.f.pub?"":'<span class="bad">noch keine gewählt</span>'}</label>`:""}
       <label>EAN / Barcode<input data-af="ean" value="${v("ean")}" inputmode="numeric"></label>
       <label>Lieferanten-Art.-Nr.<input data-af="supcode" value="${v("supcode")}"></label>
-      <label>Verkaufspreis (brutto)<input data-af="vk" value="${v("vk")}" placeholder="z. B. 14,99"></label>
+      <label>Verkaufspreis (brutto) <span id="art-marge" class="muted">${artMargeTxt(f)}</span><input data-af="vk" value="${v("vk")}" placeholder="z. B. 14,99"></label>
       <label>Einkaufspreis (Liste)<input data-af="ekList" value="${v("ekList")}" placeholder="z. B. 10,66"></label>
       <label>Rabatt %<input data-af="disc" value="${v("disc")}" placeholder="z. B. 10"></label>
       <label>Einkaufspreis netto<input data-af="ek" value="${v("ek")}" placeholder="wird berechnet"></label>
@@ -2393,6 +2393,8 @@ function renderArtikel(pid){ pid=pid||null;
     </details></div>`}`;
   bindArtikel(); }
 
+// Marge (Tommy, 29.11.): VK brutto ÷ 1,2 (20 % USt) minus EK netto
+function artMargeTxt(f){ const v=artVals(f); if(v.vk==null||v.ek==null) return ""; const net=v.vk/1.2, m=net-v.ek; return `<span class="${m<0?"bad":"ok"}">Marge ${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)</span>`; }
 // Display als Set aus N Boostern (Tommy, 28.11.): Booster mit anlegen, EK/VK aus dem Display ÷ N, Booster-EAN von WPN
 const artSetRef = () => { try{ return JSON.parse(store("vb.artset")||"null"); }catch(e){ return null; } };
 function artDispHtml(){ const f=ART.f; if(!f.dispN) return ""; const v=k=>esc(f[k]??""), n=parseInt(f.dispN,10)||0, vals=artVals(f), R=artSetRef(), W=ART.wpn;
@@ -2402,7 +2404,8 @@ function artDispHtml(){ const f=ART.f; if(!f.dispN) return ""; const v=k=>esc(f[
       <label class="wide">Name ${U}<input data-af="bName" value="${v("bName")}"></label>
       <label>EAN ${U}<input data-af="bEan" value="${v("bEan")}" inputmode="numeric" placeholder="leer: etron vergibt selbst"></label>
       <label>Verkaufspreis ${U}<input data-af="bVk" value="${v("bVk")}" placeholder="${vals.vk!=null&&n?esc(String(vkRound(r2(vals.vk/n))).replace(".",",")):"bitte eintragen"}"></label>
-      <label>Einkaufspreis ${U}<input value="${bek!=null?esc(String(bek).replace(".",",")):""}" disabled placeholder="EK ÷ ${n}"></label></div>
+      <label>Einkaufspreis ${U}<input value="${bek!=null?esc(String(bek).replace(".",",")):""}" disabled placeholder="EK ÷ ${n}"></label>
+      ${bek!=null&&priceOf(f.bVk)!=null?`<p class="muted">Marge je ${U}: ${(()=>{ const net=priceOf(f.bVk)/1.2, m=net-bek; return `<span class="${m<0?"bad":"ok"}">${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)</span>`; })()}</p>`:""}</div>
       <p class="muted">Angelegt wird nur „${esc(f.bName||"")}“: Listenpreis und EK ÷ ${n}, Rabatt bleibt, Lieferanten-Nr. und Herstellercode wie beim Display, Mindestmenge im Einkauf ${n}. Die EAN des Displays wird nicht übernommen.</p>`:""}</div>`;
   return `<div class="note" style="margin:10px 0"><b>Display erkannt</b> <label class="row" style="gap:8px;display:inline-flex"><input type="checkbox" data-af="bOn" ${f.bOn?"checked":""}> ${U} als eigenen Artikel mit anlegen und das Display als Set aus</label> <input data-af="dispN" value="${v("dispN")}" inputmode="numeric" style="width:4em"> ${Us}
     ${f.bOn?`<div class="form" style="margin-top:8px">
@@ -2584,7 +2587,7 @@ function bindSetFix(){ const sd=$("#sfix-since"); if(sd) sd.onchange=()=>{ ART.s
 function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
   if(ART.pendUrl&&$("#art-scr")){ f.url=ART.pendUrl; ART.pendUrl=null; const u=$("#art-url"); if(u) u.value=f.url; setTimeout(()=>{ $("#art-scr")?.click(); $("#art-url")?.scrollIntoView({block:"center"}); },50); } app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x));
   app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
-    el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); });
+    el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); if(["vk","ekList","disc","ek"].includes(k)) el.addEventListener("input",()=>{ const m=$("#art-marge"); if(m) m.innerHTML=artMargeTxt(f); }); });
   app.querySelectorAll("[data-amap]").forEach(el=>el.onchange=()=>{ const M=artMap(); M[el.dataset.amap]=el.type==="checkbox"?el.checked:el.value.trim(); const MS=artMapStored(); MS[el.dataset.amap]=M[el.dataset.amap]; store("vb.artmap",JSON.stringify(MS)); if(el.dataset.amap==="pub") render(); });
   $("#art-ref").onclick=async()=>{ const q=$("#art-refq").value.trim(); if(!q) return toast("Bitte eine Artikel-ID oder Lieferanten-Nr. eintragen."); const b=$("#art-ref"); b.disabled=true; b.textContent="… lese";
     try{ const r=await etronCall("art_ref",{q}); ART.ref=r; const M=artMapStored(); for(const k of ["herst","pub","desc","resp"]) if(r[k]) M[k]=r[k]; M.disc=!!r.disc; M.from=r.name; store("vb.artmap",JSON.stringify(M));
@@ -2617,6 +2620,8 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       { const ap=artAutoPub(f.name); if(ap&&(!f.pub||f.pub===ART.pubAuto)){ f.pub=ap; ART.pubAuto=ap; } }
       f.maker=o.maker||""; { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; got.push("resp"); } }
       const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.bOn=!!dn; f.bName=dn?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
+      // VK vom Knopf auf der Lieferantenseite (Tommy, 29.11.); bei Decks usw. ist er je Stück
+      if(ART.pendVk){ const pv0=String(ART.pendVk).replace(".",","); if(dn&&artDispUnit(f.name)!=="Booster") f.bVk=pv0; else { f.vk=pv0; if(!got.includes("vk")) got.push("vk"); } ART.pendVk=null; }
       const nm={name:"Name",ean:"EAN",supcode:bf?"Blackfire-Nr.":cube?"Cubegolem-Nr.":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",resp:`Verantwortliche Person ${esc(f.respName||"")}`,mfrNo:`Herstellernummer ${esc(o.mfrNo||"")} (wird Herstellercode)`,vk:"Verkaufspreis (UVP, aufgerundet)",ek:"Einkaufspreis"};
       ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${sn} angemeldet?).`:""}${o.vk==null?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}${o.staffel?` <b>Staffelrabatt:</b> ${esc(o.staffel)} (übernommen ist der Preis für 1 Stück).`:""}${bf&&!o.ean?" Keine EAN gefunden (Reiter „Specifications“), bitte prüfen.":""}`
         : `<span class="bad">Auf der Seite wurden keine Artikeldaten gefunden.</span>${o.login?` Bitte in Chrome bei ${sn} anmelden und noch einmal versuchen.`:""}`;

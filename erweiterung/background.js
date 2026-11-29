@@ -17,8 +17,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
   (async () => {
     const o = await chrome.storage.local.get('q'); const q = Array.isArray(o.q) ? o.q : [];
-    const it = { url: msg.url, name: String(msg.name || '').slice(0, 200), mode: msg.mode === 'list' ? 'list' : 'one', t: Date.now() };
-    if (!q.some((x) => x.url === it.url && x.mode === it.mode)) q.push(it); await chrome.storage.local.set({ q: q.slice(-200) });
+    const vk = Number(msg.vk); const it = { url: msg.url, name: String(msg.name || '').slice(0, 200), mode: msg.mode === 'list' ? 'list' : 'one', t: Date.now(), ...(vk > 0 && vk < 100000 ? { vk: Math.round(vk * 100) / 100 } : {}) };
+    const old = q.find((x) => x.url === it.url && x.mode === it.mode); if (old) { if (it.vk) old.vk = it.vk; } else q.push(it); await chrome.storage.local.set({ q: q.slice(-200) });
     const n = q.filter((x) => x.mode === 'list').length;
     if (it.mode === 'one') { // App-Fenster nach vorne holen bzw. öffnen
       const tabs = await chrome.tabs.query({ url: APP_URL + '*' }); const t = tabs[0];
