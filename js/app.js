@@ -2305,11 +2305,15 @@ const artSing = w => w.replace(/(ies)$/,"y").replace(/(?<!s)s$/,"");
 // Produkttyp hat Vorrang vor Spiel/Marke (Tommy, 29.11.: Sidewinder „Middle-earth“ landete bei Games Workshop, Play-Mats bei Magic)
 const ART_TYPES=[[/sleeve|hüllen/i,/sleeve|hüllen/i],[/play-?\s?mat|spielmatte|playmat/i,/play-?\s?mat|spielmatte/i],[/deck\s?-?box|deck\s?case|sidewinder|boulder|flip.?n.?tray|arkhive|deckbox|commander's deck case/i,/deck\s?-?box|deck\s?case|aufbewahrung/i],
   [/zipfolio|binder|album|portfolio|sammelmappe|ordner/i,/binder|album|portfolio|mappe|ordner/i],[/\bdice\b|würfel|spindown/i,/dice|würfel/i],[/toploader|one-?touch|magnetic|card case/i,/toploader|one.?touch|magnet|card case|kartenschutz/i],[/\btokens?\b/i,/token/i],[/storage|case|tray/i,/aufbewahrung|storage|case/i]];
+const ART_GAMES=[/yu-?gi-?oh/i,/pok[eé]mon/i,/one piece/i,/\bmagic\b|\bmtg\b/i,/lorcana/i,/digimon/i,/flesh (and|&) blood/i,/star wars/i,/riftbound|league of legends/i,/sorcery/i,/dragon ?ball/i,/games workshop|warhammer|middle-earth|herr der ringe/i,/weiss|schwarz/i,/union arena/i,/altered/i,/final fantasy/i,/gundam/i,/vanguard/i];
 function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) return ""; const nm=String(name);
   const n=" "+nm.toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").split(" ").map(artSing).join(" ")+" ";
-  const score=x=>{ const seg=String(x.name).toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim(); const ws=seg.split(" ").filter(w=>w.length>=4).map(artSing); const hit=ws.filter(w=>n.includes(" "+w+" ")).length; return hit*10-(ws.length-hit)+(/standard/.test(seg)?2:0); };
-  const T=ART_TYPES.find(([re])=>re.test(nm));
-  let C=T?L.filter(x=>T[1].test(String(x.name).split("/").pop())):L; if(T&&!C.length) C=L.filter(x=>T[1].test(String(x.name))); if(T&&!C.length) return "";
+  // Spiel-Kategorien nur, wenn das Spiel auch im Namen steht (Tommy, 29.11.: Magic-Art-Sleeves landeten bei Yu-Gi-Oh!)
+  const okGame=x=>ART_GAMES.every(g=>!g.test(x.name)||g.test(nm));
+  const score=x=>{ const seg=String(x.name).toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim(); const ws=[...new Set(seg.split(" ").filter(w=>w.length>=4).map(artSing))]; const hit=ws.filter(w=>n.includes(" "+w+" ")).length;
+    return hit*10-(ws.length-hit)+(/standard/.test(seg)&&!/small|japan|mini/i.test(nm)?3:0)+(ART_GAMES.some(g=>g.test(x.name)&&g.test(nm))?4:0); };
+  const T=ART_TYPES.find(([re])=>re.test(nm)); const L2=L.filter(okGame);
+  let C=T?L2.filter(x=>T[1].test(String(x.name).split("/").pop())):L2; if(T&&!C.length) C=L2.filter(x=>T[1].test(String(x.name))); if(T&&!C.length) return "";
   let best=null, bs=T?-1e9:0; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; } } return best?String(best.id):""; }
 // Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
 function artFilterSel(sel, onEnter){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:9em;margin-right:6px"; sel.parentNode.insertBefore(inp,sel);
