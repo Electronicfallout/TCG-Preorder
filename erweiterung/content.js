@@ -3,7 +3,7 @@
 (() => {
   const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8})([?#].*)?$/i;
   let box = null;
-  const name = () => ((document.querySelector('h1') || document.querySelector('[itemprop="name"]') || {}).innerText || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const name = () => ((document.querySelector('h1') || document.querySelector('[itemprop="name"]') || {}).textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const send = (mode, btn) => {
     const old = btn.textContent; btn.disabled = true;
     const vk = pr(box && box.querySelector('input') && box.querySelector('input').value);

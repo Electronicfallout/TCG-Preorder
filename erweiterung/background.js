@@ -248,7 +248,7 @@ function bfPrep() { const T = (el) => (el.innerText || el.textContent || '').rep
 function probe() { const h = document.querySelector('h1'); const t = (h && h.innerText || '').trim(); const n = (document.body && document.body.innerText || '').length;
   return { ready: t.length > 2 && !/loading|please wait|bitte warten/i.test(t) && n > 400, n }; }
 function extract() {
-  const out = { url: location.href, title: document.title, h1: ((document.querySelector('h1') || {}).innerText || '').trim().slice(0, 300), ld: [], meta: {}, pairs: [], img: '', text: '' };
+  const out = { url: location.href, title: document.title, h1: ((document.querySelector('h1') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300) /* 1.16: textContent, nicht per CSS in Großbuchstaben (Blackfire) */, ld: [], meta: {}, pairs: [], img: '', text: '' };
   document.querySelectorAll('script[type="application/ld+json"]').forEach((s) => { try { out.ld.push(JSON.parse(s.textContent)); } catch (e) {} });
   document.querySelectorAll('meta[property],meta[name],meta[itemprop]').forEach((m) => { const k = m.getAttribute('property') || m.getAttribute('name') || m.getAttribute('itemprop'); if (k && m.content) out.meta[k] = m.content.slice(0, 500); });
   const T = (el) => (el && el.innerText || '').replace(/\s+/g, ' ').trim();
