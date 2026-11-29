@@ -858,7 +858,7 @@ const EW_ACTIONS = {
     const m=(r,fn)=>r.items?r.items.map(fn):null;
     // Felder, die es in etron gibt (Herstellercode aus dem Modul „Hersteller“, Rabatt im Einkauf, Onlineshop-Kategorie)
     const has=async(mo,fi)=>{ try{ await ewCall(c,"GET","/search_read/"+mo,{domain:[],fields:["id",fi],limit:1}); return true; }catch(e){ return false; } };
-    const auto={herst:"",disc:false,pub:"",desc:"",resp:"",labels:{}};
+    const auto={herst:"",disc:false,pub:"",desc:"",resp:"",publ:"",labels:{}};
     // Felder samt deutscher Beschriftung von etron holen (fields_get) und nach Beschriftung zuordnen
     const fg=async mo=>{ try{ const r=await ewCall(c,"POST",`/call/${mo}/fields_get`,null,{ids:[],args:[],kwargs:{attributes:["string","type","relation"]}}); const v=r?.result??r; return v&&typeof v==="object"&&!Array.isArray(v)?v:null; }catch(e){ return null; } };
     const T=await fg("product.template"), SI=await fg("product.supplierinfo");
@@ -867,6 +867,8 @@ const EW_ACTIONS = {
       auto.resp=pick((k,d)=>d.type==="many2one"&&d.relation==="res.partner"&&/verantwort|responsib/i.test((d.string||"")+" "+k));
       auto.pub=pick((k,d)=>d.type==="many2many"&&(k==="public_categ_ids"||/(website|webshop|onlineshop|e-?commerce).*kategor/i.test(d.string||"")));
       auto.desc=pick((k,d)=>/^(html|text)$/.test(d.type)&&/(website|webshop|onlineshop|e-?commerce|langtext|lange beschreibung)/i.test((d.string||"")+" "+k)&&!/meta|seo|footer|header/i.test((d.string||"")+" "+k),([k,d])=>(d.type==="html"?2:0)+(/langtext|ecommerce/i.test((d.string||"")+k)?1:0));
+      // „Ist veröffentlicht“ (Tommy, 29.11.)
+      auto.publ=T.is_published?"is_published":T.website_published?"website_published":pick((k,d)=>d.type==="boolean"&&/ist veröffentlicht|is published/i.test(d.string||""));
       for(const k of ["herst","resp","pub","desc"]) if(auto[k]) auto.labels[k]=String(T[auto[k]]?.string||auto[k]); }
     else { auto.herst=await has("product.template","manufacturer_pref")?"manufacturer_pref":""; auto.pub=await has("product.template","public_categ_ids")?"public_categ_ids":""; }
     auto.disc=SI?("discount" in SI):await has("product.supplierinfo","discount");
@@ -922,7 +924,7 @@ const EW_ACTIONS = {
   async art_update(c,b){ const pid=parseInt(b.id,10); if(!pid) throw new Error("Artikel-ID fehlt"); const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v;
     const id=x=>parseInt(x,10)>0?parseInt(x,10):null, num=x=>typeof x==="number"&&isFinite(x)&&x>=0?x:null, M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","=",pid]],fields:["id","product_tmpl_id"],limit:1}))[0]; const tid=pp&&t0(pp.product_tmpl_id); if(!tid) throw new Error("Artikel nicht gefunden");
-    const F=["name","barcode","list_price","standard_price","categ_id","description_sale","image_128",...["herst","resp","pub","desc"].map(k=>fn(M[k])).filter(Boolean)];
+    const F=["name","barcode","list_price","standard_price","categ_id","description_sale","image_128",...["herst","resp","pub","desc","publ"].map(k=>fn(M[k])).filter(Boolean)];
     const t=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,["id","=",tid]],fields:[...new Set(F)],limit:1}))[0]; if(!t) throw new Error("Artikel nicht lesbar");
     const empty=v=>v===false||v===null||v===""||(Array.isArray(v)&&!v.length)||(typeof v==="string"&&!v.replace(/<[^>]*>/g,"").trim()); const v={}, ch=[];
     const set=(k,val,lab)=>{ if(val==null||val===""||!empty(t[k])) return; v[k]=val; ch.push(lab); };
@@ -936,6 +938,7 @@ const EW_ACTIONS = {
     if(!fn(M.pub)) skip.push("Onlineshop-Kategorie: Feld in etron nicht erkannt"); else if(!id(b.pub)) skip.push("Onlineshop-Kategorie: keine gewählt"); else if(!empty(t[fn(M.pub)])) skip.push("Onlineshop-Kategorie: schon eingetragen"); else { v[fn(M.pub)]=[[6,0,[id(b.pub)]]]; ch.push("Onlineshop-Kategorie"); }
     if(!empty(t.image_128)&&!b.imgReplace) skip.push("Bild: schon vorhanden (Haken „Vorhandene Bilder ersetzen“)"); else if(!b.hasImg&&!b.image) skip.push("Bild: auf der Lieferantenseite keins gefunden"); else if(!b.dry&&!b.image) skip.push("Bild: nicht ladbar");
     const d=ewStr(b.desc,4000); if(d){ if(fn(M.desc)) set(fn(M.desc),/<[a-z]/i.test(d)?d:"<p>"+d.replace(/[&<>]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[x])).replace(/\n/g,"<br>")+"</p>","Langtext"); else set("description_sale",d.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,2000),"Verkaufsbeschreibung"); }
+    if(b.publish){ if(!fn(M.publ)) skip.push("Veröffentlichen: Feld in etron nicht erkannt"); else if(t[fn(M.publ)]!==true){ v[fn(M.publ)]=true; ch.push("Im Webshop veröffentlicht"); } }
     const imgFree=empty(t.image_128)||!!b.imgReplace;
     if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)&&imgFree){ v.image_1920=b.image; ch.push(empty(t.image_128)?"Bild":"Bild ersetzt"); }
     else if(b.dry&&b.hasImg&&imgFree) ch.push(empty(t.image_128)?"Bild":"Bild ersetzen");
@@ -963,6 +966,7 @@ const EW_ACTIONS = {
     if(fn(M.resp)&&(id(b.resp)||id(b.supplier))) v[fn(M.resp)]=id(b.resp)||id(b.supplier);
     if(fn(M.herst)&&ewStr(b.supcode)) v[fn(M.herst)]=ewStr(b.supcode,60);
     if(id(b.pub)&&fn(M.pub)) v[fn(M.pub)]=[[6,0,[id(b.pub)]]];
+    if(b.publish&&fn(M.publ)) v[fn(M.publ)]=true;
     if(ewStr(b.desc)){ const d=ewStr(b.desc,4000); if(fn(M.desc)) v[fn(M.desc)]=/<[a-z]/i.test(d)?d:d.split(/\n{2,}/).map(x=>"<p>"+x.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch])).replace(/\n/g,"<br>")+"</p>").join(""); else v.description_sale=d.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,2000); }
     if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)) v.image_1920=b.image;
     const tid=etronIdOf(await ewCall(c,"POST","/create/product.template",null,{values:v})); if(!tid) throw new Error("etron hat keine Nummer für den neuen Artikel zurückgegeben");
@@ -2085,10 +2089,10 @@ function bindBeta(){ const b=$("#beta-on"); if(b) b.onchange=()=>{ store("vb.bet
 const ART = { pid:undefined, f:{}, lists:null, loading:false, supX:[], dup:null, force:false, busy:false, res:"", scrSt:"", L:null };
 const artDef = () => { try{ return JSON.parse(store("vb.artdef")||"{}")||{}; }catch(e){ return {}; } };
 const artDefSave = o => store("vb.artdef", JSON.stringify({...artDef(),...o}));
-const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl","resp","respName"];
+const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl","resp","respName","publish"];
 const artMapStored = () => { try{ return JSON.parse(store("vb.artmap")||"{}")||{}; }catch(e){ return {}; } };
 // Erkannte Felder; fehlt etwas, gilt was etron von sich aus hat (z. B. Herstellercode = manufacturer_pref)
-const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:M.desc||A.desc||"", resp:M.resp||A.resp||"", disc:!!(M.disc||A.disc)}; };
+const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:M.desc||A.desc||"", resp:M.resp||A.resp||"", publ:M.publ||A.publ||"", disc:!!(M.disc||A.disc)}; };
 // Verkaufspreis: x,95 bis x,99 wird auf den nächsten Euro aufgerundet (Tommy, 28.11.: 19,99 → 20)
 const vkRound = x => x==null?null:(Math.round(x*100)%100>=95?Math.ceil(x):x);
 const HEO_BASE = location.hostname==="localhost" ? "http://127.0.0.1:8792" : "https://www.heo.com";   // localhost: nur zum Testen mit einer nachgebauten heo-Seite
@@ -2197,6 +2201,7 @@ function renderArtikel(pid){ pid=pid||null;
       <label>Kategorie${f.categ==="auto"&&f.name?` <span class="muted">→ ${esc((ART.lists?.cat||[]).find(x=>String(x.id)===artAutoCateg(f.name))?.name||"keine passende gefunden")}</span>`:""}${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke (z. B. Zubehör / Ultimate Guard)"},...Ls.cat]:null,"– Standard von etron –")}</label>
       <label>Steuer (Verkauf)${artSel("tax",Ls.tax,"– Standard von etron –")}</label>
       <label>Kassenkategorie${artSel("pos",Ls.pos,"– keine –")}</label>
+      <label class="row" style="gap:8px"><input type="checkbox" data-af="publish" ${f.publish?"checked":""}> Im Webshop veröffentlichen („Ist veröffentlicht“), auch beim Ergänzen${artMap().publ?"":' <span class="bad">(Feld in etron noch nicht erkannt)</span>'}</label>
       <label class="row" style="gap:8px"><input type="checkbox" data-af="imgRepl" ${f.imgRepl?"checked":""}> Beim Ergänzen vorhandene Bilder ersetzen (z. B. Miniansicht durch großes Bild)</label>
       <label>Artikeltyp<select data-af="type">${[["product","Lagerartikel"],["consu","Verbrauchsartikel"],["service","Dienstleistung"]].map(([k,n])=>`<option value="${k}" ${f.type===k?"selected":""}>${n}</option>`).join("")}</select></label>
     </div>
@@ -2324,7 +2329,7 @@ function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkatego
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
 function artVals(f){ const vk=priceOf(f.vk), ekList=priceOf(f.ekList), disc=priceOf(f.disc); let ek=priceOf(f.ek); if(ek==null&&ekList!=null) ek=r2(ekList*(1-(disc||0)/100));
   return { name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
-  imgReplace:!!ART.f.imgRepl, supplier:ART.f.supplier||"", resp:ART.f.resp||"", categ:ART.f.categ==="auto"?artAutoCateg(f.name||""):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:ART.f.pub||"", type:ART.f.type||"product", map:artMap() }; }
+  imgReplace:!!ART.f.imgRepl, publish:!!ART.f.publish, supplier:ART.f.supplier||"", resp:ART.f.resp||"", categ:ART.f.categ==="auto"?artAutoCateg(f.name||""):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:ART.f.pub||"", type:ART.f.type||"product", map:artMap() }; }
 function artMapHtml(){ const M=artMap(), R=ART.ref;
   return `<details class="fold" ${M.herst&&M.pub&&M.desc&&M.resp?"":"open"} style="margin-top:10px"><summary><b>Feld-Erkennung</b> <span class="muted">${["herst","pub","desc","resp"].filter(k=>M[k]).length} von 4 Feldern zugeordnet</span></summary>
     <p class="muted">Einmalig: die etron-Artikel-ID oder Lieferanten-Nr. eines fertig angelegten heo-Artikels eintragen (z. B. PCI14745). Die App liest diesen Artikel und erkennt, in welchen etron-Feldern Herstellercode, Onlineshop-Kategorie, Langtext, verantwortliche Person und Rabatt stehen.</p>
@@ -2407,7 +2412,7 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
     for(const id of ids){ if(Object.values(S.orders).some(o=>o.productId===id)) continue; if(await write("products",id,null,"delete")) n++; }
     toast(`${n} Produkte aus der Vorbestellungs-App entfernt (in etron unverändert).`,5000); render(); };
   $("#art-diag").onclick=async()=>{ const M=artMap(), A=ART.lists?.auto||{};
-    const t=[`App ${APP_VERSION}, Erweiterung ${S.extOk}`, `Felder: ${["herst","pub","desc","resp"].map(k=>k+"="+(M[k]||"-")+(A.labels?.[k]?" („"+A.labels[k]+"“)":"")).join(", ")}, Rabatt=${M.disc}`,
+    const t=[`App ${APP_VERSION}, Erweiterung ${S.extOk}`, `Felder: ${["herst","pub","desc","resp","publ"].map(k=>k+"="+(M[k]||"-")+(A.labels?.[k]?" („"+A.labels[k]+"“)":"")).join(", ")}, Rabatt=${M.disc}`,
       `Auswahl: Onlineshop-Kategorie=${ART.f.pub||"-"} (${(ART.lists?.pub||[]).length} in etron), Kategorie=${ART.f.categ||"-"}, Bild-Haken=${ART.f.imgOn}`,
       `Bild gewählt: ${ART.f.img||"-"}`, `Bild-Fehler: ${ART.imgErr||"-"}, Format: ${ART.imgType||"-"}`, `Bildkandidaten: ${JSON.stringify(ART.lastPick||{})} / ${(ART.lastImgs||[]).join(" | ")||"keine"}`,
       `Display: ${f.dispN||"-"}, Set-Vorlage: ${JSON.stringify(artSetRef())}, Set-Lesen: ${String(ART.setRef||"-").replace(/<[^>]+>/g,"")}, WPN: ${ART.wpn?JSON.stringify({u:ART.wpn.url,e:ART.wpn.err,n:ART.wpn.list.length,c:ART.wpn.list.slice(0,8)}):"-"}`,
