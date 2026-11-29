@@ -2178,7 +2178,7 @@ function renderArtikel(pid){ pid=pid||null;
   if(!etronOn()){ app.innerHTML=`<div class="panel"><h1>Artikel anlegen</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; extCheck().then(v=>v&&render()); return; }
   if(pid!==ART.pid){ ART.pid=pid; ART.f={}; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; const p=S.products[pid];
     if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||"",vk:p.price!=null?String(p.price).replace(".",","):"",release:p.release||"",game:gameOf(p)}); }
-  const f=ART.f, d=artDef(); for(const k of ART_COMMON) if(f[k]==null&&d[k]!=null) f[k]=d[k]; if(f.type==null) f.type="product"; f.app=false; /* etron-Artikel und Vorbestellungs-Produkte sind getrennt (Tommy, 28.11.) */ if(f.game==null) f.game=S.game==="Alle"?"One Piece":S.game; if(f.imgOn==null) f.imgOn=true;
+  const f=ART.f, d=artDef(); for(const k of ART_COMMON) if(f[k]==null&&d[k]!=null) f[k]=d[k]; if(f.type==null) f.type="product"; if(!f.categ) f.categ="auto"; f.app=false; /* etron-Artikel und Vorbestellungs-Produkte sind getrennt (Tommy, 28.11.) */ if(f.game==null) f.game=S.game==="Alle"?"One Piece":S.game; if(f.imgOn==null) f.imgOn=true;
   if(!ART.lists&&!ART.loading) artLoadLists();
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
@@ -2191,7 +2191,7 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="form">
       <label>Lieferant${artSel("supplier",sup,"– kein Lieferant –")}<span class="row" style="gap:6px;flex-wrap:nowrap"><input id="art-sq" placeholder="anderen Lieferanten suchen" style="flex:1"><button type="button" class="sm" id="art-sqb">Suchen</button></span><span id="art-sqr" class="muted"></span></label>
       <label>Verantwortliche Person (GPSR)<span class="row" style="gap:6px;flex-wrap:nowrap"><select data-af="resp"><option value="">wie Lieferant</option>${f.resp?`<option value="${esc(f.resp)}" selected>${esc(f.respName||"Firma "+f.resp)}</option>`:""}</select><input id="art-rq" placeholder="Hersteller suchen, z. B. Wizards" style="flex:1"><button type="button" class="sm" id="art-rqb">Suchen</button></span><span id="art-rqr" class="muted"></span></label>
-      <label>Kategorie${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke (z. B. Zubehör / Ultimate Guard)"},...Ls.cat]:null,"– Standard von etron –")}</label>
+      <label>Kategorie${f.categ==="auto"&&f.name?` <span class="muted">→ ${esc((ART.lists?.cat||[]).find(x=>String(x.id)===artAutoCateg(f.name))?.name||"keine passende gefunden")}</span>`:""}${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke (z. B. Zubehör / Ultimate Guard)"},...Ls.cat]:null,"– Standard von etron –")}</label>
       <label>Steuer (Verkauf)${artSel("tax",Ls.tax,"– Standard von etron –")}</label>
       <label>Kassenkategorie${artSel("pos",Ls.pos,"– keine –")}</label>
       <label class="row" style="gap:8px"><input type="checkbox" data-af="imgRepl" ${f.imgRepl?"checked":""}> Beim Ergänzen vorhandene Bilder ersetzen (z. B. Miniansicht durch großes Bild)</label>
@@ -2203,7 +2203,7 @@ function renderArtikel(pid){ pid=pid||null;
     <p class="muted" id="art-scrst">${ART.scrSt}</p>
     <form class="form" id="art-f" autocomplete="off">
       <label class="wide">Name in etron<input data-af="name" value="${v("name")}" required></label>
-      ${artMap().pub?`<label>Onlineshop-Kategorie${artSel("pub",Ls.pub,"– bitte wählen –")}${ART.f.pub?"":'<span class="bad">noch keine gewählt</span>'}</label>`:""}
+      ${artMap().pub?`<label>Onlineshop-Kategorie${artSel("pub",Ls.pub,"– bitte wählen –")}${ART.pubAuto&&ART.f.pub===ART.pubAuto?'<span class="muted">Vorschlag aus dem Namen</span>':""}${ART.f.pub?"":'<span class="bad">noch keine gewählt</span>'}</label>`:""}
       <label>EAN / Barcode<input data-af="ean" value="${v("ean")}" inputmode="numeric"></label>
       <label>Lieferanten-Art.-Nr.<input data-af="supcode" value="${v("supcode")}"></label>
       <label>Verkaufspreis (brutto)<input data-af="vk" value="${v("vk")}" placeholder="z. B. 14,99"></label>
@@ -2297,6 +2297,16 @@ function artAutoCateg(name){ const n=" "+String(name).toLowerCase()+" "; let bes
   for(const x of ART.lists?.cat||[]){ const seg=String(x.name).split("/").pop().trim().toLowerCase(); if(seg.length<4||!n.includes(seg)) continue;
     const sc=seg.length*10+(/zubeh/i.test(x.name)?5:0); if(sc>bl){ bl=sc; best=x; } }
   return best?String(best.id):""; }
+// Onlineshop-Kategorie aus dem Namen vorschlagen (Tommy, 29.11.): „Sleeves“ → Standard Sleeves, „Playmat/Play-Mat“ → Playmats usw.
+const artSing = w => w.replace(/(ies)$/,"y").replace(/(?<!s)s$/,"");
+function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) return ""; const n=" "+String(name).toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").split(" ").map(artSing).join(" ")+" ";
+  let best=null, bs=0; for(const x of L){ const seg=String(x.name).split("/").pop().toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim(); const ws=seg.split(" ").filter(w=>w.length>=4).map(artSing); if(!ws.length) continue;
+    const hit=ws.filter(w=>n.includes(" "+w+" ")).length; if(!hit) continue; const sc=hit*10-(ws.length-hit)*3+(/standard/.test(seg)?2:0); if(sc>bs){ bs=sc; best=x; } }
+  return best?String(best.id):""; }
+// Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
+function artFilterSel(sel, onEnter){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:9em;margin-right:6px"; sel.parentNode.insertBefore(inp,sel);
+  inp.oninput=()=>{ const q=inp.value.trim().toLowerCase(); let first=null; for(const o of sel.options){ const ok=!q||!o.value||o.text.toLowerCase().includes(q); o.hidden=!ok; if(ok&&o.value&&!first) first=o; } if(first&&q){ sel.value=first.value; if(!onEnter) sel.dispatchEvent(new Event("change",{bubbles:true})); } };
+  inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); if(onEnter) sel.dispatchEvent(new Event("change",{bubbles:true})); } }; }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
@@ -2338,7 +2348,7 @@ async function artBoosterSet(vals, disp, img, o){ const f=ART.f; o=o||{n:f.dispN
   catch(e){ return msg+` <span class="bad">Set nicht angelegt: ${esc(e.message||e)}</span>`; } }
 async function artCreate(vals, img){ if(!vals.name) throw new Error("Name fehlt"); if(artNoEan(vals.name)) vals={...vals,ean:""}; return await etronCall("art_create",{...vals,...(img?{image:img}:{})}); }
 
-function bindArtikel(){ const f=ART.f;
+function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(artFilterSel);
   app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
     el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); });
   app.querySelectorAll("[data-amap]").forEach(el=>el.onchange=()=>{ const M=artMap(); M[el.dataset.amap]=el.type==="checkbox"?el.checked:el.value.trim(); const MS=artMapStored(); MS[el.dataset.amap]=M[el.dataset.amap]; store("vb.artmap",JSON.stringify(MS)); if(el.dataset.amap==="pub") render(); });
@@ -2364,6 +2374,7 @@ function bindArtikel(){ const f=ART.f;
       for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]){ f[k]=o[k]; got.push(k); }
       if(o.vk!=null){ f.vk=String(vkRound(o.vk)).replace(".",","); got.push("vk"); } if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; f.ek=""; got.push("ek"); } else if(o.ek!=null){ f.ekList=String(o.ek).replace(".",","); f.ek=""; got.push("ek"); }
       if(cube) artPickSup(/cube\s*golem/i); else if(!artPickSup(/\bheo\b/i)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); }
+      { const ap=artAutoPub(f.name); if(ap&&(!f.pub||f.pub===ART.pubAuto)){ f.pub=ap; ART.pubAuto=ap; } }
       const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.bOn=!!dn; f.bName=dn?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
       const nm={name:"Name",ean:"EAN",supcode:cube?"Cubegolem-Nr.":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",vk:"Verkaufspreis (UVP, aufgerundet)",ek:"Einkaufspreis"};
       ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${cube?"Cubegolem":"heo"} angemeldet?).`:""}${o.vk==null?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}`
@@ -2477,7 +2488,7 @@ function artListApply(){ const L=ART.L; const body=L.hasHead?L.raw.slice(1):L.ra
 function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),heo:/^heo/.test(kind),rows:rows.map(r=>({...r,on:true,st:""})),checked:false}; if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
   if(/^heo/.test(kind)) setTimeout(()=>$("#artl-det")?.click(),300); }
-function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; const rows=L.rows, n=rows.filter(r=>r.on).length, busy=!!L.busy;
+function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; for(const r of L.rows){ if((!r.pub||r.pub===r.pubAuto)&&!r.done){ const ap=artAutoPub(r.name); if(ap){ r.pub=ap; r.pubAuto=ap; } } } const rows=L.rows, n=rows.filter(r=>r.on).length, busy=!!L.busy;
   const mapUi=L.raw?`<details ${L.checked?"":"open"}><summary>Spalten zuordnen (${esc(L.src)})</summary><div class="form"><label class="row" style="gap:8px"><input type="checkbox" id="artl-head" ${L.hasHead?"checked":""}> Erste Zeile sind Überschriften</label>
     ${ART_COLS.map(([k,lab])=>`<label>${lab}<select data-artmap="${k}"><option value="">– nicht vorhanden –</option>${L.raw[0].map((h,i)=>`<option value="${i}" ${L.map[k]===i?"selected":""}>${esc(L.hasHead?h||"Spalte "+(i+1):"Spalte "+(i+1)+": "+String(h).slice(0,25))}</option>`).join("")}</select></label>`).join("")}</div></details>`:"";
   return `${mapUi}<p><b>${rows.length} Zeilen</b> aus ${esc(L.src)}${L.more?`, ${L.more} weitere nicht übernommen (höchstens 300 auf einmal)`:""}. ${L.heo?"Die Namen in der heo-Bestellung sind gekürzt. „Details von heo holen“ liest für jede Zeile die heo-Seite (voller Name, EAN, UVP, Bild).":""}</p>
@@ -2492,7 +2503,7 @@ function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; const rows=L.r
       <td>${r.ekList!=null?esc(fmtPrice(r.ekList))+(r.disc?` <span class="muted">− ${esc(String(r.disc).replace(".",","))} %</span><br><span class="muted">= ${esc(fmtPrice(r.ek))}</span>`:""):L.wpn?`<input data-artc="${i}" data-k="ek" value="${r.ek!=null?esc(String(r.ek).replace(".",",")):""}" style="width:80px" placeholder="netto">`:r.ek!=null?esc(fmtPrice(r.ek)):"–"}</td><td><input data-artc="${i}" data-k="vk" value="${r.vk!=null?esc(String(r.vk).replace(".",",")):""}" style="width:80px"></td><td>${r.qty??""}</td>
       <td>${r.miss?.length&&!r.done?`<span class="bad">fehlt: ${esc(r.miss.join(", "))}</span><br>`:""}${r.st||""}${r.pairs?`<details><summary class="muted">Gelesene Angaben</summary><table>${r.pairs.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(String(x).slice(0,80))}</td></tr>`).join("")}</table>${r.textHead?`<p class="muted" style="white-space:pre-wrap;max-width:420px">${esc(r.textHead)}</p>`:""}</details>`:""}${artHard(r.dup).length?`<span class="bad">gibt es schon:</span> ${artHard(r.dup).map(x=>`${esc(x.name)} <span class="muted">(ID ${x.id}, ${esc(x.why)})</span>${artLink(x.id)}${artPreBtn(x.id,x.code,r.name,r.vk,r.release)}`).join("; ")}${r.upMsg?`<br>${r.upMsg}`:""}`:L.checked&&!r.done?'<span class="ok">neu</span> '+artHintHtml(r.dup):""}</td></tr>`).join("")}</tbody></table></div>`; }
 function drawArtList(){ const el=$("#art-list"); if(!el) return; el.innerHTML=artListHtml(); bindArtList(); }
-function bindArtList(){ const L=ART.L; if(!L||!L.rows) return;
+function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#artl-puball"),true);
   const hd=$("#artl-head"); if(hd) hd.onchange=()=>{ L.hasHead=hd.checked; artListApply(); drawArtList(); };
   app.querySelectorAll("[data-artmap]").forEach(s=>s.onchange=()=>{ const k=s.dataset.artmap; if(s.value==="") delete L.map[k]; else L.map[k]=+s.value; artListApply(); drawArtList(); });
   app.querySelectorAll("[data-artr]").forEach(c=>c.onchange=()=>{ L.rows[+c.dataset.artr].on=c.checked; drawArtList(); });
