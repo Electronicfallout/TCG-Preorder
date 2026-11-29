@@ -66,10 +66,10 @@ async function scrapeTabs(url) {
 async function clickTabs() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const T = (el) => (el && el.innerText || '').replace(/\s+/g, ' ').trim();
-  const tiles = () => { const seen = new Set(), out = [];
+  const tiles = (max = 45) => { const seen = new Set(), out = [];
     const click = (el) => el.matches('button,[role=tab],[role=button],[role=option],a,li,[tabindex]') || getComputedStyle(el).cursor === 'pointer';
     for (const el of document.querySelectorAll('button,[role=tab],[role=button],[role=option],a,li,[tabindex],div,article,figure')) {
-      if (el.closest('header,nav,footer')) continue; if (!el.querySelector('img,picture')) continue; const t = T(el); if (t.length < 2 || t.length > 45) continue; if (!click(el)) continue;
+      if (el.closest('header,nav,footer')) continue; if (!el.querySelector('img,picture')) continue; const t = T(el); if (t.length < 2 || t.length > max) continue; if (!click(el)) continue;
       if ([...el.querySelectorAll('*')].some((c) => c !== el && c.querySelector('img,picture') && T(c) === t && click(c))) continue;
       if (seen.has(t)) continue; seen.add(t); out.push(el); }
     return out; };
@@ -79,9 +79,10 @@ async function clickTabs() {
   for (const el of first) { const label = T(el); if (done.has(label)) continue; done.add(label);
     try { el.click(); } catch (e) { continue; } await sleep(1600); items.push({ label, ...snap() });
     // Unter-Reiter (z. B. 4 Commander-Decks)
-    const sub = tiles().filter((x) => !first.some((f) => T(f) === T(x)) && !done.has(label + ' / ' + T(x)));
+    const ext = (x) => { const a = x.closest('a[href]') || x.querySelector('a[href]'); return a && !/^#|^javascript:/i.test(a.getAttribute('href') || '') && a.href.split('#')[0] !== location.href.split('#')[0]; };
+    const sub = /^\d+\s/.test(label) ? tiles(110).filter((x) => !first.some((f) => T(f) === T(x) || f.contains(x) || x.contains(f)) && !/download|log ?in/i.test(T(x)) && !ext(x) && !done.has(label + ' / ' + T(x))).slice(0, +label.match(/^\d+/)[0]) : [];
     if (!sub.length && /^\d+\s/.test(label)) { const D = (await subDecks(sleep, T, first, items[items.length - 1])).slice(0, +label.match(/^\d+/)[0] + 1); for (const it of D) items.push({ ...it, label: label + ' / ' + it.sub }); continue; }
-    for (const s2 of sub.slice(0, 12)) { const l2 = label + ' / ' + T(s2); done.add(l2); try { s2.click(); } catch (e) { continue; } await sleep(1600); items.push({ label: l2, sub: T(s2), ...snap() }); } }
+    for (const s2 of sub.slice(0, 12)) { const l2 = label + ' / ' + T(s2); done.add(l2); try { s2.click(); } catch (e) { continue; } await sleep(1600); items.push({ label: l2, sub: T(s2).split(/[–—]/).pop().trim(), ...snap() }); } }
   return { url: location.href, h1: T(document.querySelector('h1')), items, tiles: first.map(T) };
 }
 // 1.7: Unter-Reiter (z. B. 4 Commander-Decks): kleine Bild-Kacheln ohne Text oder kurze neue Textzeilen; jede anklicken, wenn sich die Überschrift ändert, merken
@@ -94,7 +95,7 @@ async function subDecks(sleep, T, first, cur) {
   for (const el of document.querySelectorAll('button,a,[role=tab],[role=button],[role=option],[tabindex],li,div,figure,img')) {
     if (el.closest('header,nav,footer') || inFirst(el)) continue; if (!clickable(el)) continue;
     const r = el.getBoundingClientRect(); if (r.width < 30 || r.height < 30 || r.width > 600) continue;
-    const t = T(el); if (t.length > 60 || /download|log ?in|more about|sign|support/i.test(t)) continue;
+    const t = T(el); if (t.length > 110 || /download|log ?in|more about|sign|support/i.test(t)) continue;
     const a = el.closest('a[href]'); if (a && !/^#|^javascript:/i.test(a.getAttribute('href') || '') && a.href.split('#')[0] !== location.href.split('#')[0]) continue; if (cands.some((c) => c.contains(el))) continue;
     for (let i = cands.length - 1; i >= 0; i--) if (el.contains(cands[i])) cands.splice(i, 1);
     cands.push(el); }
