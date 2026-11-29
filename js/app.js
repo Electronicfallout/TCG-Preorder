@@ -2496,7 +2496,7 @@ async function artDupes(rows){ const up=x=>String(x||"").trim().toUpperCase(); c
     // Magic (Tommy, 29.11.): Display und Booster haben dieselbe Art.-Nr., die Commander-Decks eines Sets dieselbe SKU → nur Hinweis, keine Dublette
     return [...hit.values()].map(x=>{ if(/EAN/.test(x.why)) return x;
       // gleiche Nummer, aber andere EAN (z. B. GW: DE- und EN-Ausgabe mit gleichem SS Code, Tommy 29.11.) → nur Hinweis
-      if(r.ean&&x.barcode&&String(x.barcode)!==String(r.ean)) return {...x,hint:true,why:x.why+", aber andere EAN (z. B. andere Sprache)"};
+      if(r.ean&&x.barcode&&String(x.barcode)!==String(r.ean)&&!(r.ssBare!=null&&!r.lang)) return {...x,hint:true,why:x.why+", aber andere EAN (z. B. andere Sprache)"};
       return artSameKind(r.name,x.name)?x:{...x,hint:true,why:x.why+", aber anderes Produkt (Display/Booster bzw. anderes Commander-Deck)"}; }); });
   // Keine Nummer gefunden: nach ähnlichem Namen suchen (die wichtigsten Wörter müssen alle im etron-Namen vorkommen)
   const idx=[];
@@ -2915,8 +2915,8 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
   const ck=$("#gw-chk"); if(ck) ck.onclick=async()=>{ G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
     try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part);
         part.forEach((r,j)=>{ const H=artHard(d[j]), he=H.filter(x=>/EAN/.test(x.why)); let h=[...new Set((he.length?he:H).map(x=>x.id))];
-          // gleicher SS Code, aber andere EAN (DE/EN-Ausgabe): kein Treffer
-          if(!he.length&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)) h=[];
+          // gleicher SS Code mit Sprache (DE/EN), aber andere EAN: kein Treffer. Ohne Sprache (z. B. Farben 21-01) zählt der SS Code (Tommy, 29.11.)
+          if(!he.length&&r.lang&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)) h=[];
           r.checked=true; r.pid=h.length===1?h[0]:null; r.amb=h.length>1; r.viaEan=!!he.length; r.pv=null; r.done=false; if(r.pid) n++; }); }
       // zwei Zeilen (z. B. DE und EN mit gleichem SS Code) treffen ohne EAN denselben etron-Artikel → nicht raten, beide überspringen
       { const by={}; for(const r of G.rows) if(r.pid) (by[r.pid]=by[r.pid]||[]).push(r); for(const L of Object.values(by)) if(L.length>1){ const e=L.filter(r=>r.viaEan); for(const r of L) if(!(e.length===1&&r===e[0])){ r.pid=null; r.amb=true; n--; } } }
