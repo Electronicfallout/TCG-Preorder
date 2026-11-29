@@ -2161,13 +2161,15 @@ function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").repl
 const WPN_TYPE=/(booster|display|bundle|deck|box|kit|case|starter|collection|commander|prerelease|gift|collector|jumpstart|scene|sleeve|playmat|spindown)/i;
 function artWpnSet(o){ const set=String(o.h1||o.title||"").replace(/\s*[|–-]\s*(WPN|Wizards).*$/i,"").trim(); const lines=String(o.text||"").split(/\n/).map(x=>x.trim()).filter(Boolean);
   const out=[], seen=new Set(); let from=0;
+  // Produktname aus der Überschrift „Nauctis™: The Sunken Realm Prerelease Pack“ (Set-Name + Produkt), Tommy 29.11.
+  const cl=x=>x.replace(/[™®]/g,"").trim(); let head="", setN=set; for(const l of lines){ const b=lines.find(x=>x!==l&&x.length>l.length+3&&x.startsWith(l+" ")&&l.length>6); if(b&&b.length<90){ setN=cl(l); head=cl(b.slice(l.length)); break; } }
   lines.forEach((l,i)=>{ const eans=l.match(/\b\d{12,13}\b/g); if(!eans) return; const blk=lines.slice(Math.max(from,i-8),i+1); from=i+1;
     for(const ean of eans){
       // WPN zeigt „EN: 1951…  DE: 5010…“: Sprache steht direkt vor der Nummer (Tommy, 29.11.)
       const pre=(l.slice(0,l.indexOf(ean)).match(/\b(EN|DE|FR|IT|JP|JA|ES|PT|KO|ZH|RU)\s*[:\-]?\s*$/i)||[])[1]||(i>0&&(lines[i-1].match(/^(EN|DE|FR|IT|JP|JA|ES|PT|KO|ZH|RU)\s*:?$/i)||[])[1])||"";
       const all=blk.join(" · "), lg=pre?pre.toUpperCase().replace("JA","JP"):/\b(german|deutsch|de)\b/i.test(all)?"DE":/\b(english|englisch|en)\b/i.test(all)?"EN":/\b(french|français|fr)\b/i.test(all)?"FR":/\b(italian|italiano|it)\b/i.test(all)?"IT":/\b(spanish|español|es)\b/i.test(all)?"ES":/\b(japanese|jp|ja)\b/i.test(all)?"JP":/\b(portuguese|pt)\b/i.test(all)?"PT":/\b(chinese|korean|russian)\b/i.test(all)?"XX":"";
-      const tl=blk.filter(x=>WPN_TYPE.test(x)&&!/^(upc|ean|gtin|sku|language|sprache)\b/i.test(x)&&x.length<90); let type=tl.find(x=>!/^\d+\s/.test(x))||tl[0]||""; type=type.replace(/\b(upc|ean|gtin)\b.*$/i,"").replace(set,"").replace(/^[\s:–-]+|[\s:–-]+$/g,"").trim();
-      const nm=String(set+" "+type).replace(/\s{2,}/g," ").trim(), n=(all.match(/(\d{1,3})\s*(?:play |collector |set |draft |jumpstart )?(?:boosters?|packs?)\b/i)||[])[1];
+      const tl=blk.filter(x=>WPN_TYPE.test(x)&&!/^(upc|ean|gtin|sku|language|sprache)\b/i.test(x)&&x.length<90); let type=tl.find(x=>!/^\d+\s/.test(x))||tl[0]||""; type=type.replace(/\b(upc|ean|gtin)\b.*$/i,"").replace(set,"").replace(/^[\s:–-]+|[\s:–-]+$/g,"").trim(); if(head) type=head;
+      const nm=String(cl(setN||set)+" "+type).replace(/\s{2,}/g," ").trim(), n=(all.match(/(\d{1,3})\s*(?:play |collector |set |draft |jumpstart )?(?:boosters?|packs?)\b/i)||[])[1];
       const img=(o.imgs||[]).find(x=>type.length>4&&norm(x.alt||"").includes(norm(type).slice(0,20)))?.u||"";
       const nmF=`MTG - ${nm}${lg?" - "+lg:""}`; if(seen.has(ean+"|"+nmF)) continue; seen.add(ean+"|"+nmF); out.push({name:nmF,ean:artNoEan(nmF)?"":ean,wotcEan:ean,lang:lg,type,ctx:all.slice(-160),dispN:/display/i.test(type)&&n?String(n):(/display/i.test(type)?"":undefined),img,on:lg==="DE"||lg==="EN",wpn:true}); } });
   return {set,rows:out}; }
