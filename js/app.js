@@ -2262,7 +2262,8 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
   if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.17 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
-function artParse(d){ if(d&&d.bfDesc&&String(d.bfDesc).length>40) d={...d,desc:d.bfDesc}; const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
+function artParse(d){ if(d&&isBf(d.url)&&!(d.bfDesc&&String(d.bfDesc).length>40)){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i>0){ const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } if(out.join(" ").length>40) d={...d,bfDesc:out.join("\n")}; } }
+  if(d&&d.bfDesc&&String(d.bfDesc).length>40) d={...d,desc:d.bfDesc}; const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
     const of=[].concat(prod.offers||[])[0]; if(of&&of.price!=null) o.ek=priceOf(String(of.price)); let im=[].concat(prod.image||[])[0]; if(im&&typeof im==="object") im=im.url; o.img=im||""; }
@@ -2476,9 +2477,13 @@ const ART_STOP = new Set("ultimate guard pokemon pokémon magic gathering the of
 function artWords(name){ const w=[...new Set(String(name).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").split(/[^a-z0-9+]+/).filter(x=>x.length>=3&&!ART_STOP.has(x)))];
   return w.sort((a,b)=>b.length-a.length).slice(0,4); }
 // Kategorie nach Marke: die Kategorie, deren letzter Teil (z. B. „Ultimate Guard“) im Artikelnamen vorkommt; bei mehreren die längste, bei Gleichstand „Zubehör“ bevorzugt
-function artAutoCateg(name){ const n=" "+String(name).toLowerCase()+" "; let best=null, bl=0;
-  for(const x of ART.lists?.cat||[]){ const seg=String(x.name).split("/").pop().trim().toLowerCase(); if(seg.length<4||!n.includes(seg)) continue;
-    const sc=seg.length*10+(/zubeh/i.test(x.name)?5:0); if(sc>bl){ bl=sc; best=x; } }
+// Kürzel im Namen auch ausgeschrieben suchen (Tommy, 29.11.: „MTG - Secret Lair“ landete bei Yu-Gi-Oh!)
+const artAlias = name => { const t=String(name||""); return t+(/\bMTG\b/i.test(t)?" Magic Magic: The Gathering":"")+(/\bYGO\b/i.test(t)?" Yu-Gi-Oh! Yugioh":"")+(/pok[eé]mon/i.test(t)?" Pokemon Pokémon":"")+(/\bOP\d|\bOne Piece/i.test(t)?" One Piece":""); };
+function artAutoCateg(name){ const n=" "+artAlias(name).toLowerCase()+" "; let best=null, bl=0;
+  for(const x of ART.lists?.cat||[]){ const seg=String(x.name).split("/").pop().trim().toLowerCase(); if(seg.length<4) continue;
+    // ganzer Name (z. B. „ultimate guard“) oder erstes Wort (z. B. „Magic“ aus „Magic Neuware“, Tommy 29.11.)
+    const w0=(seg.match(/^[a-zäöü0-9!-]{4,}/)||[""])[0]; let sc=0; if(n.includes(seg)) sc=seg.length*10; else if(w0&&new RegExp("[^a-z]"+w0.replace(/[.*+?^${}()|[\]\\!-]/g,"\\$&")+"[^a-z]").test(n)) sc=w0.length*5+(/neuware/i.test(seg)?3:0); if(!sc) continue;
+    sc+=(/zubeh/i.test(x.name)?5:0); if(sc>bl){ bl=sc; best=x; } }
   return best?String(best.id):""; }
 // Onlineshop-Kategorie aus dem Namen vorschlagen (Tommy, 29.11.): „Sleeves“ → Standard Sleeves, „Playmat/Play-Mat“ → Playmats usw.
 const artSing = w => w.replace(/(ies)$/,"y").replace(/(?<!s)s$/,"");
@@ -2486,7 +2491,7 @@ const artSing = w => w.replace(/(ies)$/,"y").replace(/(?<!s)s$/,"");
 const ART_TYPES=[/* TCG-Produkte (Tommy, 29.11.: Prerelease vor Booster); weich = sonst normale Wortwertung */[/prerelease|pre-release/i,/prerelease|pre-release/i,1],[/display/i,/display/i,1],[/commander/i,/commander/i,1],[/bundle/i,/bundle/i,1],[/booster/i,/booster/i,1],[/sleeve|hüllen/i,/sleeve|hüllen/i],[/play-?\s?mat|spielmatte|playmat/i,/play-?\s?mat|spielmatte/i],[/deck\s?-?box|deck\s?case|sidewinder|boulder|flip.?n.?tray|arkhive|deckbox|commander's deck case/i,/deck\s?-?box|deck\s?case|aufbewahrung/i],
   [/zipfolio|binder|album|portfolio|sammelmappe|ordner/i,/binder|album|portfolio|mappe|ordner/i],[/\bdice\b|würfel|spindown/i,/dice|würfel/i],[/toploader|one-?touch|magnetic|card case/i,/toploader|one.?touch|magnet|card case|kartenschutz/i],[/\btokens?\b/i,/token/i],[/storage|case|tray/i,/aufbewahrung|storage|case/i]];
 const ART_GAMES=[/yu-?gi-?oh/i,/pok[eé]mon/i,/one piece/i,/\bmagic\b|\bmtg\b/i,/lorcana/i,/digimon/i,/flesh (and|&) blood/i,/star wars/i,/riftbound|league of legends/i,/sorcery/i,/dragon ?ball/i,/games workshop|warhammer|middle-earth|herr der ringe/i,/weiss|schwarz/i,/union arena/i,/altered/i,/final fantasy/i,/gundam/i,/vanguard/i];
-function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) return ""; const nm=String(name);
+function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) return ""; const nm=artAlias(name);
   const n=" "+nm.toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").split(" ").map(artSing).join(" ")+" ";
   // Spiel-Kategorien nur, wenn das Spiel auch im Namen steht (Tommy, 29.11.: Magic-Art-Sleeves landeten bei Yu-Gi-Oh!)
   const okGame=x=>ART_GAMES.every(g=>!g.test(x.name)||g.test(nm));
@@ -2658,7 +2663,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]){ f[k]=o[k]; got.push(k); } f.mfrNo=o.mfrNo||""; if(o.mfrNo) got.push("mfrNo");
       if(o.vk!=null){ f.vk=String(vkRound(o.vk)).replace(".",","); got.push("vk"); } if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; f.ek=""; got.push("ek"); } else if(o.ek!=null){ f.ekList=String(o.ek).replace(".",","); f.ek=""; got.push("ek"); }
       if(bf) artPickSup(/blackfire/i); else if(cube) artPickSup(/cube\s*golem/i); else if(!artPickSup(/\bheo\b/i)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); }
-      { const ap=artAutoPub(f.name); if(!f.pub||f.pub===ART.pubAuto){ f.pub=ap||""; ART.pubAuto=ap||""; } }
+      { const ap=artAutoPub(f.name); f.pub=ap||""; ART.pubAuto=ap||""; f.categ=artAutoCateg(f.name)?"auto":""; }
       f.maker=o.maker||""; { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; got.push("resp"); } }
       const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.bOn=!!dn; f.bName=dn?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
       // VK vom Knopf auf der Lieferantenseite (Tommy, 29.11.); bei Decks usw. ist er je Stück
