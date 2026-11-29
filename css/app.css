@@ -163,3 +163,10 @@ details.fold[open] > summary{margin-bottom:10px}
 /* Anmeldung erzwingen: Hintergrund komplett verdeckt */
 .modal.gate{background:var(--bg);z-index:50}
 .modal.gate .modal-card{box-shadow:0 10px 40px rgba(0,0,0,.18)}
+
+/* GW-Abgleich: Tabellen scrollen in ihrer Box statt über die Seite zu laufen (vb-v199) */
+.tablebox.scroll{overflow:auto;position:relative}
+.tablebox.scroll th{top:0}
+details.gwsec{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:12px 0;background:var(--surface)}
+details.gwsec>summary{cursor:pointer;font-weight:600;padding:4px 0}
+details.gwsec[open]>summary{margin-bottom:8px}
