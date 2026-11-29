@@ -885,6 +885,13 @@ const EW_ACTIONS = {
     return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80)})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:ewStr(x.display_name,120)}))||null)?.sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
       err:[sup,cat,tax,pub].filter(r=>r&&r.err).map(r=>r.err).join(" · ") }; },
   // Lieferant korrigieren (Tommy, 29.11.): Einkaufszeilen des falschen Lieferanten seit Datum auf den richtigen umstellen; nichts löschen
+  // Diagnose Artikelnummern (Tommy, 29.11.: per API angelegte Artikel bekommen keine Artikelnummer): Nummernkreise + Beispiele lesen
+  async art_seqinfo(c){ const out={}; const tryGet=async(k,m,dom,f,o)=>{ try{ out[k]=ewList(await ewCall(c,"GET","/search_read/"+m,{domain:dom,fields:f,limit:15,...(o?{order:o}:{})})); }catch(e){ out[k]="Fehler: "+String(e.message||e).slice(0,120); } };
+    await tryGet("seq","ir.sequence",["|","|",["prefix","=like","2%"],["name","ilike","artikel"],["code","ilike","product"]],["id","name","code","prefix","suffix","padding","number_next_actual"]);
+    await tryGet("mit","product.template",[["default_code","!=",false]],["id","default_code","barcode","create_date","create_uid"],"id desc");
+    await tryGet("ohne","product.template",[["default_code","=",false]],["id","barcode","create_date","create_uid"],"id desc");
+    try{ const F=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["string","type","readonly"]}}); out.felder=Object.entries(F||{}).filter(([k,d])=>/code|nummer|sku|ref|barcode|ean|sequence/i.test(k+" "+(d.string||""))).map(([k,d])=>k+"("+(d.string||"")+","+d.type+(d.readonly?",ro":"")+")"); }catch(e){ out.felder="Fehler"; }
+    return out; },
   async art_supfix(c,b){ const id=x=>parseInt(x,10)>0?parseInt(x,10):null, from=id(b.from), to=id(b.to), t0=v=>Array.isArray(v)?v[0]:v, M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
     if(!from||!to||from===to) throw new Error("Bitte falschen und richtigen Lieferanten wählen.");
     const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
@@ -2531,13 +2538,13 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); app.querySelectorAll('selec
     for(const id of ids){ if(Object.values(S.orders).some(o=>o.productId===id)) continue; if(await write("products",id,null,"delete")) n++; }
     toast(`${n} Produkte aus der Vorbestellungs-App entfernt (in etron unverändert).`,5000); render(); };
   if($("#art-diag2")) $("#art-diag2").onclick=()=>$("#art-diag").click();
-  $("#art-diag").onclick=async()=>{ const M=artMap(), A=ART.lists?.auto||{};
+  $("#art-diag").onclick=async()=>{ const M=artMap(), A=ART.lists?.auto||{}; let SQ="-"; try{ SQ=JSON.stringify(await etronCall("art_seqinfo",{})).slice(0,3000); }catch(e){ SQ="Fehler: "+(e.message||e); }
     const t=[`App ${APP_VERSION}, Erweiterung ${S.extOk}`, `Felder: ${["herst","pub","desc","resp","publ"].map(k=>k+"="+(M[k]||"-")+(A.labels?.[k]?" („"+A.labels[k]+"“)":"")).join(", ")}, Rabatt=${M.disc}`,
       `Auswahl: Onlineshop-Kategorie=${ART.f.pub||"-"} (${(ART.lists?.pub||[]).length} in etron), Kategorie=${ART.f.categ||"-"}, Bild-Haken=${ART.f.imgOn}`,
       `Bild gewählt: ${ART.f.img||"-"}`, `Bild-Fehler: ${ART.imgErr||"-"}, Format: ${ART.imgType||"-"}`, `Bildkandidaten: ${JSON.stringify(ART.lastPick||{})} / ${(ART.lastImgs||[]).join(" | ")||"keine"}`,
       `Display: ${f.dispN||"-"}, Set-Vorlage: ${JSON.stringify(artSetRef())}, Set-Lesen: ${String(ART.setRef||"-").replace(/<[^>]+>/g,"")}, WPN: ${ART.wpn?JSON.stringify({u:ART.wpn.url,e:ART.wpn.err,n:ART.wpn.list.length,c:ART.wpn.list.slice(0,8)}):"-"}`,
       `Onlineshop-Kategorien: ${(ART.lists?.pub||[]).map(x=>x.id+"="+x.name).join(" | ").slice(0,4000)||"-"}`, `Vorschlag für „${ART.f.name||""}“: ${artAutoPub(ART.f.name)||"-"}`,
-      `WPN-Reiter: ${JSON.stringify(ART.wpnTabs||null)}`,
+      `WPN-Reiter: ${JSON.stringify(ART.wpnTabs||null)}`, `Artikelnummern: ${SQ}`,
       `Cubegolem-Suche: ${JSON.stringify(Object.fromEntries(Object.entries(ART.cubeQ||{}).slice(0,12).map(([q,o])=>[q,{n:o.hits?.length||0,via:o.via,tab:o.tab,err:o.err,h:(o.hits||[]).slice(0,4).map(h=>h.url.split("/product/")[1]||h.url)}])))}`,
       `WPN-Set: ${ART.wpnRaw?JSON.stringify(ART.wpnRaw):"-"}`,
       `Letztes Ergänzen: ${ART.upd?JSON.stringify({c:ART.upd.changes||ART.upd.done,s:ART.upd.skip,e:ART.upd.err}):"-"}`, `Listen-Fehler: ${ART.lists?.err||"-"}`].join("\n");
