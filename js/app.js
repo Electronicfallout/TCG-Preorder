@@ -773,7 +773,11 @@ async function ewCfg(force){ if(EW.cfg&&!force) return EW.cfg; const r=await S.p
 const ewBase = c => { let u=String(c.url||"").trim().replace(/\/+$/,""); const i=u.indexOf("/api/"); if(i>0) u=u.slice(0,i); return u+"/api/v2"; };
 async function ewFetch(url,opt){ const r=await extSend({type:"fetch",url,...opt}); if(r.error) throw new Error("etron nicht erreichbar: "+r.error); return r; }
 function ewShape(t){ let v; try{ v=JSON.parse(t); }catch(e){ return `kein JSON (${String(t).length} Zeichen)`; } const f=(x,d)=>x===null?"null":Array.isArray(x)?`Liste(${x.length})${x.length&&d<2?" von "+f(x[0],d+1):""}`:typeof x==="object"?"{"+Object.keys(x).sort().map(k=>k==="id"?"id="+x[k]:k==="error"?"error="+redactTxt(JSON.stringify(x[k])).slice(0,200):k).join(", ")+"}":typeof x==="number"?"Zahl "+x:typeof x==="string"?`Text(${x.length})`:String(x); return f(v,0); }
-async function ewToken(c,force){ if(!force&&EW.tok&&Date.now()<EW.until) return EW.tok;
+// Token nur einmal gleichzeitig holen: parallele Anmeldungen lösen bei etron „500 Internal Server Error“ aus (Tommy, 29.11.); bei 5xx bis zu 3-mal wiederholen
+async function ewToken(c,force){ if(!force&&EW.tok&&Date.now()<EW.until) return EW.tok; if(EW.tokP) return EW.tokP;
+  EW.tokP=(async()=>{ let last=null; for(let t=0;t<3;t++){ try{ return await ewToken1(c); }catch(e){ last=e; if(!(e.etron>=500)) throw e; await new Promise(r=>setTimeout(r,1500*(t+1))); } } throw last; })();
+  try{ return await EW.tokP; } finally{ EW.tokP=null; } }
+async function ewToken1(c){
   const r=await ewFetch(ewBase(c)+"/authentication/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(c.key+":"+c.secret),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});
   dlog("INFO",`ETRON Anmeldung -> HTTP ${r.status}`);
   if(r.status!==200) throw Object.assign(new Error(`etron-Anmeldung abgelehnt (HTTP ${r.status}): ${r.text.slice(0,200)}`),{etron:r.status});
