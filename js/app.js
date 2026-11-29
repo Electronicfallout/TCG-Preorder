@@ -2187,7 +2187,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.5 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.6 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
@@ -2241,10 +2241,10 @@ function renderArtikel(pid){ pid=pid||null;
   if(!ART.lists&&!ART.loading) artLoadLists();
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([5-9]|1\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([6-9]|1\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.5 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.5.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.6 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.6.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2286,7 +2286,8 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row"><button type="button" id="art-pok">Eingefügten Text einlesen</button></div>
     <div class="row" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
     <p class="muted" id="art-wpnst">${ART.wpnSt||""}</p>
-    <div id="art-list">${artListHtml()}</div></div>`}`;
+    <div id="art-list">${artListHtml()}</div>
+    <p><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p></div>`}`;
   bindArtikel(); }
 
 // Display als Set aus N Boostern (Tommy, 28.11.): Booster mit anlegen, EK/VK aus dem Display ÷ N, Booster-EAN von WPN
@@ -2463,6 +2464,7 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
     if(!ART.cleanSure){ ART.cleanSure=true; cg.textContent="Wirklich aus der App entfernen?"; return; } ART.cleanSure=false; let n=0;
     for(const id of ids){ if(Object.values(S.orders).some(o=>o.productId===id)) continue; if(await write("products",id,null,"delete")) n++; }
     toast(`${n} Produkte aus der Vorbestellungs-App entfernt (in etron unverändert).`,5000); render(); };
+  if($("#art-diag2")) $("#art-diag2").onclick=()=>$("#art-diag").click();
   $("#art-diag").onclick=async()=>{ const M=artMap(), A=ART.lists?.auto||{};
     const t=[`App ${APP_VERSION}, Erweiterung ${S.extOk}`, `Felder: ${["herst","pub","desc","resp","publ"].map(k=>k+"="+(M[k]||"-")+(A.labels?.[k]?" („"+A.labels[k]+"“)":"")).join(", ")}, Rabatt=${M.disc}`,
       `Auswahl: Onlineshop-Kategorie=${ART.f.pub||"-"} (${(ART.lists?.pub||[]).length} in etron), Kategorie=${ART.f.categ||"-"}, Bild-Haken=${ART.f.imgOn}`,
@@ -2506,7 +2508,7 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
-    try{ let TB=null, tbErr=""; try{ TB=await extSend({type:"tabs",url}); if(TB?.error) tbErr=TB.error; }catch(e){ tbErr=String(e.message||e); } ART.wpnTabs={err:tbErr,tiles:TB?.tiles||[],n:TB?.items?.length||0}; if(TB?.items?.length){ const W=artWpnTabs(TB); ART.wpnRaw={tabs:TB.items.map(x=>({l:x.label,h:x.heads,e:(String(x.text).match(/\b[A-Z]{2}\s*:\s*\d{12,13}/g)||[]).slice(0,8)})),h1:TB.h1};
+    try{ let TB=null, tbErr=""; try{ TB=await extSend({type:"tabs",url}); if(TB?.error) tbErr=TB.error; }catch(e){ tbErr=String(e.message||e); } ART.wpnTabs={err:tbErr||TB?.err||"",mode:TB?.mode||"",tiles:TB?.tiles||[],n:TB?.items?.length||0}; if(TB?.items?.length){ const W=artWpnTabs(TB); ART.wpnRaw={tabs:TB.items.map(x=>({l:x.label,h:x.heads,e:(String(x.text).match(/\b[A-Z]{2}\s*:\s*\d{12,13}/g)||[]).slice(0,8)})),h1:TB.h1};
         if(W.rows.length){ ART.wpnSt=`<span class="ok">✓ ${W.rows.length} Produkte (DE/EN) aus ${TB.items.length} Reitern gelesen (${esc(W.set)}).</span> Bitte Namen, EK und VK prüfen, dann „Mit etron abgleichen“.`; artPickSup(/cube\s*golem/i);
           if(ART.L?.wpn&&ART.L.rows){ const have=new Set(ART.L.rows.map(r=>norm(r.name))); ART.L.rows.push(...W.rows.filter(r=>!have.has(norm(r.name))).map(r=>({...r,st:""}))); ART.L.checked=false; } else { artListSet(W.rows,"WPN-Set",W.set); ART.L.wpn=true; } if(ART.zimgs?.length) zipAssign(ART.L); return render(); } }
       const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,url:o.url,n:String(o.text||"").length,head:String(o.text||"").slice(0,6000),links:(o.links||[]).slice(0,60),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};

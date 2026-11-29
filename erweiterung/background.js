@@ -74,13 +74,41 @@ async function clickTabs() {
       if (seen.has(t)) continue; seen.add(t); out.push(el); }
     return out; };
   const snap = () => ({ heads: [...document.querySelectorAll('h1,h2,h3')].map(T).filter(Boolean).slice(0, 8), text: (document.body.innerText || '').slice(0, 30000) });
-  const first = tiles(), items = [], done = new Set();
+  let first = tiles(), items = [], done = new Set();
+  if (!first.length) return await clickByText(sleep, T);
   for (const el of first) { const label = T(el); if (done.has(label)) continue; done.add(label);
     try { el.click(); } catch (e) { continue; } await sleep(1600); items.push({ label, ...snap() });
     // Unter-Reiter (z. B. 4 Commander-Decks)
     const sub = tiles().filter((x) => !first.some((f) => T(f) === T(x)) && !done.has(label + ' / ' + T(x)));
     for (const s2 of sub.slice(0, 12)) { const l2 = label + ' / ' + T(s2); done.add(l2); try { s2.click(); } catch (e) { continue; } await sleep(1600); items.push({ label: l2, sub: T(s2), ...snap() }); } }
   return { url: location.href, h1: T(document.querySelector('h1')), items, tiles: first.map(T) };
+}
+// 1.6: Reiter ohne Bild/Knopf: Reiter-Namen aus dem Seitentext (zwischen Set-Name und „Set + Produkt“-Überschrift), Element mit genau diesem Text anklicken
+async function clickByText(sleep, T) {
+  const lines = () => (document.body.innerText || '').split(/\n/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const block = (L) => { for (let i = 0; i < L.length; i++) { const a = L[i]; if (a.length < 6 || a.length > 80) continue;
+      for (let j = i + 2; j < Math.min(L.length, i + 40); j++) if (L[j].startsWith(a + ' ') && L[j].length < a.length + 60) {
+        const raw = L.slice(i + 1, j), labs = [];
+        for (let k = 0; k < raw.length; k++) { if (/^\d{1,2}$/.test(raw[k]) && raw[k + 1]) { labs.push(raw[k] + ' ' + raw[k + 1]); k++; } else labs.push(raw[k]); }
+        if (labs.length >= 2 && labs.every((x) => x.length <= 45)) return { set: a, labs, head: j }; } }
+    return null; };
+  const find = (label) => { const want = label.replace(/\s+/g, ' '); let best = null;
+    for (const el of document.body.querySelectorAll('*')) { if (el.closest('header,nav,footer,script,style')) continue; if (T(el) !== want) continue; if (!best || best.contains(el)) best = el; }
+    if (!best) return null; let c = best;
+    for (let u = 0, x = best; x && u < 6; u++, x = x.parentElement) { if (x.matches('button,a,[role=tab],[role=button],[role=option],[tabindex],li') || getComputedStyle(x).cursor === 'pointer') { c = x; break; } }
+    return c; };
+  const press = (el) => { el.scrollIntoView({ block: 'center' }); for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); el.click(); };
+  const snap = (B) => { const L = lines(), b = block(L); const heads = L.filter((x) => B && x.startsWith(B.set + ' ') && x.length < B.set.length + 60).slice(0, 4);
+    return { heads, text: L.join('\n').slice(0, 30000), b }; };
+  const B = block(lines()); const items = [], tried = [];
+  if (!B) return { url: location.href, h1: '', items, tiles: [], err: 'keine Reiter im Text' };
+  for (const label of B.labs) { const el = find(label); tried.push(label + (el ? '' : ' (nicht gefunden)')); if (!el) continue;
+    try { press(el); } catch (e) { continue; } await sleep(1800); const S = snap(B); items.push({ label, heads: S.heads, text: S.text });
+    // Unter-Reiter: neue kurze Zeilen direkt unter der Reiter-Liste (z. B. die 4 Commander-Decks)
+    const L = lines(); const si = L.indexOf(B.set); const hi = L.findIndex((x, k) => k > si && x.startsWith(B.set + ' ')); const parts = new Set(B.labs.flatMap((x) => [x, x.replace(/^\d+ /, '')]));
+    const subs = si >= 0 && hi > si ? L.slice(si + 1, hi).filter((x) => x.length >= 2 && x.length <= 45 && !parts.has(x) && !/^\d+$/.test(x)) : [];
+    for (const s2 of subs.slice(0, 12)) { const e2 = find(s2); if (!e2) continue; try { press(e2); } catch (e) { continue; } await sleep(1800); const S2 = snap(B); items.push({ label: label + ' / ' + s2, sub: s2, heads: S2.heads, text: S2.text }); } }
+  return { url: location.href, h1: B.set, items, tiles: tried, mode: 'text' };
 }
 // läuft in der heo-Seite
 function probe() { const h = document.querySelector('h1'); const t = (h && h.innerText || '').trim(); const n = (document.body && document.body.innerText || '').length;
