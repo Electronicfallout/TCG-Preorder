@@ -2757,7 +2757,11 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
     ART.busy=false; render(); };
   const fl=$("#art-file"); if(fl) fl.onchange=async e=>{ const file=e.target.files[0]; if(!file) return; try{ let rows;
       if(/\.pdf$/i.test(file.name)){ const t=artTextRows((await pdfLines(await file.arrayBuffer())).join("\n")); if(!t) return toast("In diesem PDF wurden keine Rechnungs- oder Bestellzeilen erkannt."); return artListSet(t.rows,t.kind,file.name); }
-      if(/\.(csv|txt)$/i.test(file.name)) rows=parseCsv(await file.text()); else { await loadXlsx(); const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true}); rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); }
+      if(/\.(csv|txt)$/i.test(file.name)) rows=parseCsv(await file.text()); else { await loadXlsx(); const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true});
+        // GW-Liste mit Einzel-EANs für Farben/Sprays/Pinsel (Tommy, 29.11.): wird auf diesem PC gemerkt und bei jeder GW-Liste verwendet
+        const em=artGwEanMapRead(wb); if(em){ store("vb.gwean",JSON.stringify(em.map)); let n=0; if(ART.G) for(const r of ART.G.rows){ const e=artGwEanFor(r,em.map); if(e&&r.ean!==e){ r.ean=e; r.checked=false; n++; } } if(ART.G&&n){ ART.G.checked=false; ART.G.compared=false; }
+          toast(`${em.n} Einzel-EANs gespeichert${ART.G?`, ${n} Artikel der GW-Liste damit ergänzt. Bitte nochmal „Mit etron abgleichen“.`:". Sie werden bei der nächsten GW-Liste verwendet."}`,8000); render(); return; }
+        rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); }
       const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); render(); return; }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
@@ -2839,7 +2843,17 @@ function artGwParse(rows){ const hi=rows.slice(0,15).findIndex(r=>r.some(c=>/^ss
     // Farben/Sprays (Qty in Pack > 1): Barcode gehört zur Verpackungseinheit, nicht zum Einzelartikel (Tommy, 29.11.) → nicht verwenden, Abgleich über SS Code
     const ean0=String(r[C.ean]??"").replace(/\D/g,"");
     out.push({ss,pcode:String(r[C.code]??"").trim(),supcode:ss,nameRaw:nm,name:artTitleCase(nm),qty,ean:qty>1?"":ean0,eanVE:qty>1?ean0:"",sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
+  const em=artGwEanStored(); if(em) for(const r of out){ const e=artGwEanFor(r,em); if(e){ r.ean=e; r.eanSrc="Einzel-EAN-Liste"; } }
   return {rows:out,prices:prices.map(x=>x.h)}; }
+// Einzel-EAN-Liste (WH Colour Codes and Barcodes): Pack-SKU / Pack-Code / Pack-Barcode → Einzel-Barcode
+function artGwEanMapRead(wb){ const map={}; let n=0, any=false; const dg=v=>String(v??"").replace(/\D/g,"");
+  for(const nm of wb.SheetNames){ const R=XLSX.utils.sheet_to_json(wb.Sheets[nm],{header:1,defval:"",raw:false}); const hi=R.slice(0,5).findIndex(r=>r.some(c=>/individual (barcode|code)/i.test(String(c)))); if(hi<0) continue; any=true;
+    const H=R[hi].map(c=>String(c).trim()); const ind=H.findIndex(h=>/individual barcode/i.test(h))>=0?H.findIndex(h=>/individual barcode/i.test(h)):H.findIndex(h=>/^barcode$/i.test(h)); if(ind<0) continue;
+    const keys=H.map((h,i)=>/pack (sku|code|barcode)/i.test(h)?i:-1).filter(i=>i>=0);
+    for(const r of R.slice(hi+1)){ const e=dg(r[ind]); if(!/^\d{8,14}$/.test(e)) continue; let k=0; for(const i of keys){ const v=dg(r[i]); if(v.length>=8){ map[v]=e; k++; } } if(k) n++; } }
+  return any?{map,n}:null; }
+const artGwEanFor = (r, map) => { if(!map||!(r.qty>1||r.eanVE)) return ""; const dg=v=>String(v??"").replace(/\D/g,""); return map[dg(r.pcode)]||map[dg(r.eanVE)]||""; };
+const artGwEanStored = () => { try{ return JSON.parse(store("vb.gwean")||"null"); }catch(e){ return null; } };
 // GROSSSCHRIFT der GW-Liste in normale Schreibweise (Tommy, 29.11.); bleibt bearbeitbar
 const GW_KEEP=/^(AOS|WH40K|40K|HH|GW|TOW|MESBG|LOTR|NPC|XL|XXL|II|III|IV|VI|VII|VIII|IX|XI|XII|UK|US|EU|DE|EN|FR|IT|ES|PL|RU|CN|JP|D6|D3|MDF|HD|LED|USB)$/;
 const GW_SMALL=new Set("of the and in on to a an for with at by from or vs der die das des dem den und von mit für im in auf zu zum zur ein eine einer eines oder".split(" "));
