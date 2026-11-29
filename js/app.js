@@ -2399,6 +2399,7 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
       `Auswahl: Onlineshop-Kategorie=${ART.f.pub||"-"} (${(ART.lists?.pub||[]).length} in etron), Kategorie=${ART.f.categ||"-"}, Bild-Haken=${ART.f.imgOn}`,
       `Bild gewählt: ${ART.f.img||"-"}`, `Bild-Fehler: ${ART.imgErr||"-"}, Format: ${ART.imgType||"-"}`, `Bildkandidaten: ${JSON.stringify(ART.lastPick||{})} / ${(ART.lastImgs||[]).join(" | ")||"keine"}`,
       `Display: ${f.dispN||"-"}, Set-Vorlage: ${JSON.stringify(artSetRef())}, Set-Lesen: ${String(ART.setRef||"-").replace(/<[^>]+>/g,"")}, WPN: ${ART.wpn?JSON.stringify({u:ART.wpn.url,e:ART.wpn.err,n:ART.wpn.list.length,c:ART.wpn.list.slice(0,8)}):"-"}`,
+      `Onlineshop-Kategorien: ${(ART.lists?.pub||[]).map(x=>x.id+"="+x.name).join(" | ").slice(0,4000)||"-"}`, `Vorschlag für „${ART.f.name||""}“: ${artAutoPub(ART.f.name)||"-"}`,
       `WPN-Set: ${ART.wpnRaw?JSON.stringify(ART.wpnRaw):"-"}`,
       `Letztes Ergänzen: ${ART.upd?JSON.stringify({c:ART.upd.changes||ART.upd.done,s:ART.upd.skip,e:ART.upd.err}):"-"}`, `Listen-Fehler: ${ART.lists?.err||"-"}`].join("\n");
     try{ await navigator.clipboard.writeText(t); toast("Diagnose kopiert. Bitte im Chat einfügen."); }catch(e){ ART.res=`<pre style="white-space:pre-wrap">${esc(t)}</pre>`; render(); } };
