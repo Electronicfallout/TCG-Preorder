@@ -2377,8 +2377,11 @@ function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) retu
   let best=null, bs=T?-1e9:0; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; } } return best?String(best.id):""; }
 // Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
 function artFilterSel(sel, onEnter){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:9em;margin-right:6px"; sel.parentNode.insertBefore(inp,sel);
-  inp.oninput=()=>{ const q=inp.value.trim().toLowerCase(); let first=null; for(const o of sel.options){ const ok=!q||!o.value||o.text.toLowerCase().includes(q); o.hidden=!ok; if(ok&&o.value&&!first) first=o; } if(first&&q){ sel.value=first.value; if(!onEnter) sel.dispatchEvent(new Event("change",{bubbles:true})); } };
-  inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); if(onEnter) sel.dispatchEvent(new Event("change",{bubbles:true})); } }; }
+  // onEnter (Knöpfe „für alle Zeilen“): bei genau einem Treffer sofort übernehmen, sonst Auswahl leer lassen, damit das Anklicken eines Treffers immer übernimmt (Tommy, 29.11.)
+  let firstHit=null; inp.oninput=()=>{ const q=inp.value.trim().toLowerCase(); let first=null, n=0; for(const o of sel.options){ const ok=!q||!o.value||o.text.toLowerCase().includes(q); o.hidden=!ok; if(ok&&o.value){ n++; if(!first) first=o; } } firstHit=first;
+    if(!onEnter){ if(first&&q){ sel.value=first.value; sel.dispatchEvent(new Event("change",{bubbles:true})); } return; }
+    if(first&&q&&n===1){ sel.value=first.value; sel.dispatchEvent(new Event("change",{bubbles:true})); } else sel.value=""; };
+  inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); if(onEnter&&firstHit&&inp.value.trim()){ sel.value=firstHit.value; sel.dispatchEvent(new Event("change",{bubbles:true})); } } }; }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
