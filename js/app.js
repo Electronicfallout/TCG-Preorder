@@ -897,7 +897,7 @@ const EW_ACTIONS = {
     else { auto.herst=await has("product.template","manufacturer_pref")?"manufacturer_pref":""; auto.pub=await has("product.template","public_categ_ids")?"public_categ_ids":""; }
     auto.disc=SI?("discount" in SI):await has("product.supplierinfo","discount");
     dlog("INFO",`etron-Felder: Herstellercode=${auto.herst||"?"}, verantwortlich=${auto.resp||"?"}, Onlineshop-Kategorie=${auto.pub||"?"}, Langtext=${auto.desc||"?"}, Rabatt=${auto.disc}`);
-    return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80)})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:ewStr(x.display_name,120)}))||null)?.sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
+    return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80),amount:Number(x.amount)})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:ewStr(x.display_name,120)}))||null)?.sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
       err:[sup,cat,tax,pub].filter(r=>r&&r.err).map(r=>r.err).join(" · ") }; },
   // Lieferant korrigieren (Tommy, 29.11.): Einkaufszeilen des falschen Lieferanten seit Datum auf den richtigen umstellen; nichts löschen
   // Diagnose Artikelnummern (Tommy, 29.11.: per API angelegte Artikel bekommen keine Artikelnummer): Nummernkreise + Beispiele lesen
@@ -2908,7 +2908,7 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
   app.querySelectorAll("[data-gwn]").forEach(c=>c.onchange=()=>{ G.rows[+c.dataset.gwn].nOn=c.checked; draw(); });
   const nm=$("#gw-nmod"), na=$("#gw-nall"), nn=$("#gw-nnone"); if(nm) nm.onclick=()=>{ artGwNew().forEach(r=>r.nOn=!!r.mod); draw(); }; if(na) na.onclick=()=>{ artGwNew().forEach(r=>r.nOn=true); draw(); }; if(nn) nn.onclick=()=>{ artGwNew().forEach(r=>r.nOn=false); draw(); };
   const nad=$("#gw-nadd"); if(nad) nad.onclick=()=>{ const sel=artGwNew().filter(r=>r.nOn); if(!sel.length) return;
-    const t10=(ART.lists?.tax||[]).find(x=>/(^|[^\d])10\s*%|ermäßigt|ermaessigt/i.test(x.name)); if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
+    const tl=ART.lists?.tax||[], t10=tl.find(x=>/UST_029/i.test(x.name))||tl.find(x=>x.amount===10)||tl.find(x=>x.amount==null&&/(^|[^\d,.])10\s*%/.test(x.name)); /* Bücher: UST_029 ermäßigter Steuersatz 10 % (Tommy, 29.11.) */ if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
     artListSet(sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,book:!!r.book,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})),"Games Workshop",G.src);
     artPickSup(/games\s*workshop/i); toast(`${sel.length} Artikel in die Anlage-Liste übernommen (unten). Jetzt „Mit etron abgleichen“, dann anlegen.`,6000); };
   const ck=$("#gw-chk"); if(ck) ck.onclick=async()=>{ G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
