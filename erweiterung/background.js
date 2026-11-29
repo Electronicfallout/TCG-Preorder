@@ -4,13 +4,14 @@
 // Ab 1.1: heo-Artikelseiten lesen (Seite kurz im Hintergrund öffnen, angezeigte Artikeldaten auslesen, Tab wieder schließen) und heo-Produktbilder laden.
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
 const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
+// 1.13: Artikelseiten von blackfire.eu (Knöpfe, Auslesen inkl. Specifications/Staffel)
 // 1.4: zusätzlich Artikelseiten von cubegolem.si und Produktseiten von wpn.wizards.com (Booster-EAN)
-const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+)([?#].*)?$/i;
-const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|images\.ctfassets\.net)\//i;
+const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8})([?#].*)?$/i;
+const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|([a-z0-9-]+\.)*blackfire\.eu|images\.ctfassets\.net)\//i;
 
 // 1.12: Warteschlange von den Lieferanten-Seiten (content.js) -> App holt sie ab
 const APP_URL = 'https://electronicfallout.github.io/TCG-Preorder/';
-const PRODUCT_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?)([?#].*)?$/i;
+const PRODUCT_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8})([?#].*)?$/i;
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'queue_add' || sender.id !== chrome.runtime.id) return;
   if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
@@ -44,8 +45,13 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     const q = String(msg.q || '').trim().slice(0, 80); if (!q) { reply({ error: 'leer' }); return; }
     cubeFind(q, msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
+  // 1.13: Blackfire-Suche (EAN, Item No. oder Herstellernummer) -> Produkt-Links mit Item No.
+  if (msg && msg.type === 'bffind') {
+    const q = String(msg.q || '').trim().slice(0, 80); if (!q) { reply({ error: 'leer' }); return; }
+    bfFind(q, msg.base).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+  }
   if (msg && msg.type === 'scrape') {
-    if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si und wpn.wizards.com können gelesen werden.' }); return; }
+    if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si, blackfire.eu und wpn.wizards.com können gelesen werden.' }); return; }
     scrape(msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
   if (msg && msg.type === 'img') {
@@ -96,6 +102,21 @@ async function cubeFind(q, tpl) {
     break; }
   return { hits: lastAll || [], err: last };
 }
+async function bfFind(q, base) {
+  const root = typeof base === 'string' && /^http:\/\/127\.0\.0\.1:8792\/bf\/$/.test(base) ? base : 'https://www.blackfire.eu/';
+  const u = root + 'en-gb/search?q=' + encodeURIComponent(q);
+  const RE = /^(?:https?:\/\/(?:www\.)?blackfire\.eu|http:\/\/127\.0\.0\.1:8792\/bf)?\/[a-z]{2}-[a-z]{2}\/([A-Za-z0-9-]+-(\d{3,8}))(?:[?#].*)?$/i;
+  const tab = await chrome.tabs.create({ url: u, active: false });
+  try { for (let i = 0; i < 15; i++) { await wait(1000); let res;
+      try { [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: (src) => { const re = new RegExp(src, 'i'); const out = [], seen = new Set();
+          const login = /\/(login|account\/login|anmelden)/i.test(location.pathname);
+          for (const a of document.querySelectorAll('a[href]')) { if (a.closest('header,nav,footer')) continue; const h = a.getAttribute('href') || ''; const m = h.match(re); if (!m) continue; const url = new URL(h, location.href).href.split(/[?#]/)[0]; if (seen.has(url)) continue;
+            const box = a.closest('li,article,tr,[class*="product" i]') || a.parentElement; seen.add(url); out.push({ url, no: m[2], title: (a.innerText || a.title || '').replace(/\s+/g, ' ').trim().slice(0, 200), info: (box && box.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 400) }); }
+          const t = document.body ? document.body.innerText : ''; return { hits: out.slice(0, 20), login, none: /0 product\(s\) found|keine (produkte|artikel)|no products/i.test(t), done: document.readyState === 'complete' }; }, args: [RE.source] }); } catch (e) { continue; }
+      const o = res && res.result; if (!o) continue; if (o.login) return { hits: [], login: true }; if (o.hits.length && o.done) return { hits: o.hits, via: u }; if (o.done && (o.none || i >= 8)) return { hits: [], via: u, none: !!o.none }; }
+  } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
+  return { hits: [], via: u, err: 'Zeitüberschreitung' };
+}
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function scrape(url) {
   const tab = await chrome.tabs.create({ url, active: false });
@@ -107,6 +128,8 @@ async function scrape(url) {
         if (p && (p.ready || (p.n > 800 && p.n === prev))) { ready = true; break; } prev = p ? p.n : -1; } catch (e) { /* Seite lädt noch */ }
     }
     await wait(700);
+    // 1.13: Blackfire – Reiter „Specifications“ und „View volume discount“ öffnen, damit EAN und Staffelpreise im Text stehen
+    if (/blackfire\.eu/i.test(url)) { try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: bfPrep }); await wait(1200); } catch (e) {} }
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extract });
     return { ...(res && res.result || {}), timeout: !ready };
   } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
@@ -193,6 +216,13 @@ async function clickByText(sleep, T) {
     for (const s2 of subs.slice(0, 12)) { const e2 = find(s2); if (!e2) continue; try { press(e2); } catch (e) { continue; } await sleep(1800); const S2 = snap(B); items.push({ label: label + ' / ' + s2, sub: s2, heads: S2.heads, text: S2.text }); } }
   return { url: location.href, h1: B.set, items, tiles: tried, mode: 'text' };
 }
+// läuft in der Blackfire-Seite: Reiter/Knöpfe anklicken, die nur die Seite selbst umschalten (keine Links auf andere Seiten)
+function bfPrep() { const T = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim(); const done = [];
+  for (const el of document.querySelectorAll('a,button,li,span,div,h2,h3,h4,label')) { const t = T(el); if (!t || t.length > 40) continue;
+    if (!/^[›»>\s]*(specifications|spezifikationen|technische daten|view volume discount|volume discount|staffelpreise?)\s*$/i.test(t)) continue;
+    const a = el.closest('a'); const h = a ? (a.getAttribute('href') || '') : ''; if (a && h && !/^(#|javascript:)/i.test(h)) continue;
+    if (done.some((d) => d.contains(el) || el.contains(d))) continue; try { el.click(); done.push(el); } catch (e) {} }
+  return done.length; }
 // läuft in der heo-Seite
 function probe() { const h = document.querySelector('h1'); const t = (h && h.innerText || '').trim(); const n = (document.body && document.body.innerText || '').length;
   return { ready: t.length > 2 && !/loading|please wait|bitte warten/i.test(t) && n > 400, n }; }
@@ -217,6 +247,9 @@ function extract() {
   const ds = [...document.querySelectorAll('[class*="descr" i],[id*="descr" i],[class*="beschreib" i],[id*="beschreib" i],[class*="longtext" i],[class*="product-text" i]')].map((e) => (e.innerText || '').trim()).filter((t) => t.length > 60).sort((a, b) => b.length - a.length);
   out.desc = (ds[0] || '').slice(0, 4000);
   out.text = (document.body && document.body.innerText || '').slice(0, 30000);
+  // 1.13: Inhalt von zugeklappten Reitern (z. B. Blackfire „Specifications“, Staffelpreise) – innerText sieht ihn nicht
+  out.hidden = [...document.querySelectorAll('[class*="spec" i],[id*="spec" i],[class*="volume" i],[id*="volume" i],[class*="staffel" i],[class*="tier" i],[class*="tab-pane" i],[role="tabpanel"]')]
+    .filter((e) => !e.offsetParent).map((e) => (e.innerText || e.textContent || '').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim()).filter((t) => t.length > 5).filter((t, i, a) => a.indexOf(t) === i).join('\n').slice(0, 6000);
   // 1.5: Links der Seite (WPN: einzelne Produkte über ?product=…)
   out.links = [...document.querySelectorAll('a[href]')].map((a) => ({ u: a.href, t: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80) })).filter((x) => /^https:/.test(x.u) && /product/i.test(x.u)).slice(0, 150);
   return out;

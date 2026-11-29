@@ -2160,6 +2160,9 @@ const isHeo = u => /^https:\/\/(www\.)?heo\.com\//i.test(String(u||"")) || (loca
 const r2 = x => x==null?null:Math.round(x*100)/100;
 // 1.4: Cubegolem-Artikelseiten und WPN-Produktseiten (Booster-EAN) über die Erweiterung lesen
 const isCube = u => /^https:\/\/(www\.)?cubegolem\.si\/([a-z]{2}\/)?product\//i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/cube\//.test(String(u||"")));
+// 1.13: Blackfire-Artikelseiten (…/en-gb/<name>-<Item No.>), Lieferant „ADC Blackfire Entertainment“
+const isBf = u => /^https:\/\/(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}([?#].*)?$/i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/bf\//.test(String(u||"")));
+const supOfUrl = u => isBf(u)?"Blackfire":isCube(u)?"Cubegolem":"heo";
 const isWpn = u => /^https:\/\/wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\//i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/wpn\//.test(String(u||"")));
 function artPickSup(re){ const h=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>re.test(x.name)); if(h){ ART.f.supplier=String(h.id); artDefSave({supplier:ART.f.supplier}); return true; } return false; }
 // Display erkennen: „… Booster Display (30 Boosters)“ → 30
@@ -2248,14 +2251,14 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.12 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.13 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
     const of=[].concat(prod.offers||[])[0]; if(of&&of.price!=null) o.ek=priceOf(String(of.price)); let im=[].concat(prod.image||[])[0]; if(im&&typeof im==="object") im=im.url; o.img=im||""; }
   const m=d.meta||{}; const P=(d.pairs||[]).map(([k,v])=>[String(k||"").toLowerCase().replace(/\s+/g," ").trim(),String(v||"").replace(/\s+/g," ").trim()]).filter(([k,v])=>k&&v&&k.length<50);
   o.pairs=P.slice(0,80); const pv=re=>{ const p=P.find(([k])=>re.test(k)); return p?p[1]:""; };
-  const T=String(d.text||""); const tx=re=>{ const x=T.match(re); return x?x[1]:""; };
+  const T=String(d.text||"")+(d.hidden?"\n"+d.hidden:""); const tx=re=>{ const x=T.match(re); return x?x[1]:""; };
   const h1=String(d.h1||"").trim(); if(!o.name) o.name=h1&&!/loading|please wait/i.test(h1)?h1:(m["og:title"]||"");
   if(!o.ean){ const v=pv(/\b(ean|gtin|barcode|upc)\b/); o.ean=(v.match(/\d{8,14}/)||[""])[0]||tx(/\b(?:EAN|GTIN|Barcode)\b[^\d\n]{0,20}(\d{8,14})/i); }
   if(!o.supcode) o.supcode=(pv(/^(art(ikel)?\.?\s*-?\s*(nr|nummer)|artikelnr|heo|bestell\s*-?nr|sku|item)/).match(/[A-Z0-9][A-Z0-9-]{3,}/i)||[""])[0]||(String(d.url||"").match(/\/product\/([A-Z0-9-]+)/i)||["",""])[1];
@@ -2268,8 +2271,9 @@ function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatM
       if(!uvp){ const nx=pl.slice(bi+1).map(l=>priceOf((l.match(PR)||[])[1])).find(x=>x!=null&&x>b); if(nx!=null) o.vk=nx; } } }
   // heo ohne „Basispreis“ (z. B. Vorbestellartikel, Tommy 29.11.): erster Preis = dein Preis, ein deutlich höherer danach = UVP
   else if(!uvp&&isHeo(d.url)){ const ps=pl.map(l=>priceOf((l.match(PR)||[])[1])).filter(x=>x!=null); if(ps.length>=2){ const net=ps[0], hi=ps.slice(1).find(x=>x>=net*1.3); if(hi!=null) o.vk=hi; if(o.ek==null) o.ek=net; } }
+  if(isBf(d.url)) artParseBf(o,T,P,pv,d);
   const rel=pv(/(erstverkauf|erschein|release|liefertermin|verfügbar ab|vö\b)/)||tx(/(?:Erstverkaufstag|Erscheinungs(?:datum|termin)|Release|Liefertermin)[^\d\n]{0,20}(\d{1,2}\.\d{1,2}\.\d{4})/i);
-  if(rel){ const dm=rel.match(/\d{1,2}\.\d{1,2}\.\d{4}/); o.release=dm?isoFix(dm[0]):rel.slice(0,30); }
+  if(rel&&!o.release){ const dm=rel.match(/\d{1,2}\.\d{1,2}\.\d{4}/), ds=rel.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); o.release=dm?isoFix(dm[0]):ds?`${ds[3]}-${ds[2].padStart(2,"0")}-${ds[1].padStart(2,"0")}`:rel.slice(0,30); }
   // Bild: zuerst eines, dessen Adresse die Lieferanten-Nr. enthält, dann eines mit passendem Alt-Text, dann das größte/OG-Bild
   { const code=String(o.supcode||(String(d.url||"").match(/\/product\/([A-Z0-9-]+)/i)||["",""])[1]||"").toLowerCase(), L=(d.imgs||[]).filter(x=>x&&x.u);
     const byCode=code.length>=4?L.find(x=>x.u.toLowerCase().includes(code)):null, nm=String(o.name||h1).toLowerCase().slice(0,25), byAlt=nm.length>5?L.find(x=>String(x.alt).toLowerCase().includes(nm.slice(0,20))):null;
@@ -2284,6 +2288,21 @@ function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatM
   o.unavail=/nicht mehr (verfügbar|lieferbar|erhältlich)|ausverkauft|discontinued|no longer available/i.test(T.slice(0,8000));
   o.login=/anmelden|einloggen|login/i.test(h1)||(!o.name&&/anmelden|login/i.test(T.slice(0,2000)));
   return o; }
+// Blackfire (Tommy, 29.11.): „Item No. 151412 | Product No. YGO-HFSA-EN“, Preis „€ 89,51 -15,00% € 76,08 price per Piece excl. tax“, EAN unter „Specifications“, Rabatt teils gestaffelt
+function artParseBf(o,T,P,pv,d){ const flat=T.replace(/[ \t\u00a0]+/g," ");
+  const it=flat.match(/Item\s*No\.?\s*:?\s*(\d{3,8})/i)||flat.match(/Art(?:ikel)?\.?\s*-?\s*Nr\.?\s*:?\s*(\d{3,8})/i)||String(d.url||"").match(/-(\d{3,8})(?:[?#]|$)/); if(it) o.supcode=it[1];
+  const pn=flat.match(/Product\s*No\.?\s*:?\s*([A-Z0-9][A-Z0-9.\-\/]{2,30})/i)||flat.match(/(?:Hersteller|Produkt)\s*-?\s*Nr\.?\s*:?\s*([A-Z0-9][A-Z0-9.\-\/]{2,30})/i); if(pn) o.mfrNo=pn[1]; { const hn=pv(/^(herstellernummer|manufacturer (no|number|part)|mpn)/); if(hn) o.mfrNo=hn; }
+  if(!o.ean){ const e=flat.match(/\b(?:EAN|GTIN|Barcode)[^\d\n]{0,25}(\d{8,14})\b/i); if(e) o.ean=e[1]; }
+  // Preisblock: von „Price/Preis“ bis „price per“/„excl. tax“; hochgestellte Cent („76,⁰⁸“) können in eigener Zeile stehen
+  const i0=flat.search(/\n\s*(?:Price|Preis)\s*\n/i), seg0=i0>=0?flat.slice(i0,i0+400):flat.slice(0,0), j=seg0.search(/price per|preis pro|excl\.?\s*tax|zzgl|exkl/i), seg=(j>0?seg0.slice(0,j):seg0).replace(/(\d)\s*([.,])\s*\n?\s*(\d{2})\b/g,"$1$2$3");
+  const ps=[...seg.matchAll(/€\s*(\d{1,5}(?:[.,]\d{3})*[.,]\d{2})|(\d{1,5}(?:[.,]\d{3})*[.,]\d{2})\s*€/g)].map(m=>priceOf(m[1]||m[2])).filter(x=>x!=null), dm=seg.match(/-\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*%/);
+  if(ps.length){ o.ek=null; if(ps.length>=2&&ps[0]>ps[1]){ o.ekList=ps[0]; o.ekNet=ps[1]; const dd=dm?priceOf(dm[1]):(1-ps[1]/ps[0])*100; o.disc=Math.round(dd*100)/100; } else { o.ekList=ps[0]; } }
+  // UVP/RRP aus „Specifications“
+  if(o.vk==null){ const v=pv(/(rrp|srp|msrp|uvp|retail|recommended|empf)/)||(flat.match(/(?:RRP|SRP|MSRP|UVP|Recommended retail price|Retail price|empf\.? VK)[^\d\n]{0,30}(\d{1,5}(?:[.,]\d{3})*[.,]\d{2})/i)||[])[1]||""; if(v) o.vk=priceOf((v.match(/\d[\d.,]*/)||[""])[0]); }
+  // Staffel („from 6 pieces -20 %“, „ab 6 Stück …“): nur als Hinweis, EK bleibt der Preis für 1 Stück
+  const st=(flat.match(/[^\n]{0,40}\b(?:from|ab)\s+\d{1,4}\s*(?:pieces?|pcs|stück|stk)[^\n]{0,40}/gi)||[]).map(x=>x.trim()).filter((x,i,a)=>a.indexOf(x)===i).slice(0,6); if(st.length) o.staffel=st.join(" · ");
+  const rl=flat.match(/Release date\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i); if(rl) o.release=`${rl[3]}-${rl[2].padStart(2,"0")}-${rl[1].padStart(2,"0")}`;
+  if(o.mfrNo) o.pairs.unshift(["product no. (hersteller)",o.mfrNo]); if(o.staffel) o.pairs.unshift(["staffel",o.staffel]); if(d.hidden) o.bfSpec=String(d.hidden).slice(0,1500); }
 // etron nimmt kein WebP/AVIF (Tommy, 28.11.): im Browser in PNG (mit Transparenz) bzw. JPG umwandeln, höchstens 1920 px
 async function artImgConvert(b64, type){ type=String(type||""); ART.imgType=type; if(/^image\/(jpeg|png)$/.test(type)) return b64;
   try{ const bin=Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0)); const bmp=await createImageBitmap(new Blob([bin],{type:type||"image/webp"}));
@@ -2302,10 +2321,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[2-9]|[2-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[3-9]|[2-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.12 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.12.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.13 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.13.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2320,7 +2339,7 @@ function renderArtikel(pid){ pid=pid||null;
     </div>
     ${artMapHtml()}</div>
   <div class="panel"><h2>Ein Artikel</h2>
-    <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="heo-Nummer, heo- oder Cubegolem-Link" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
+    <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="heo-Nummer, heo-, Cubegolem- oder Blackfire-Link" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
     <p class="muted" id="art-scrst">${ART.scrSt}</p>
     <form class="form" id="art-f" autocomplete="off">
       <label class="wide">Name in etron<input data-af="name" value="${v("name")}" required></label>
@@ -2341,7 +2360,7 @@ function renderArtikel(pid){ pid=pid||null;
     <p><button type="button" class="sm" id="art-diag">Diagnose kopieren</button> <span class="muted">Kopiert Version, Erweiterung, erkannte Felder und Bildadressen (nur Artikeldaten), zum Einfügen in den Chat.</span></p></div>
   ${p?"":artCleanHtml()}
   ${p?"":`<div class="panel"><h2>Viele Artikel: Liste oder Bestellung</h2>
-    <p class="muted">Excel/CSV-Datei oder eine heo-Rechnung als PDF wählen, oder eine Bestellung (z. B. aus der heo-Bestellbestätigung) unten hineinkopieren. Nichts wird angelegt, bevor du die Prüfliste kontrolliert und auf „Ausgewählte anlegen“ geklickt hast.</p>
+    <p class="muted">Excel/CSV-Datei, eine heo-Rechnung oder eine Blackfire-Auftragsbestätigung/-Rechnung als PDF wählen, oder eine Bestellung (z. B. aus der heo-Bestellbestätigung) unten hineinkopieren. Nichts wird angelegt, bevor du die Prüfliste kontrolliert und auf „Ausgewählte anlegen“ geklickt hast.</p>
     <div class="row"><input type="file" id="art-file" accept=".xlsx,.xls,.csv,.txt,.pdf"></div>
     <textarea id="art-paste" rows="5" style="width:100%;margin-top:8px" placeholder="Bestellung hier einfügen (Strg+V)"></textarea>
     <div class="row"><button type="button" id="art-pok">Eingefügten Text einlesen</button></div>
@@ -2464,6 +2483,13 @@ function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; s
   inp.oninput=()=>{ const q=filt(); clearTimeout(tmr); if(onEnter&&!(q&&n===1)) sel.value=""; if(!q) return;
     tmr=setTimeout(()=>{ if(document.activeElement!==inp) return; if(onEnter){ if(n===1) apply(firstHit); } else if(firstHit&&firstHit.value!==sel.value) apply(firstHit); }, 900); };
   inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); clearTimeout(tmr); if(firstHit&&inp.value.trim()) apply(firstHit); } }; }
+// Blackfire-Suche (Erweiterung 1.13): erst EAN, dann Lieferanten-Nr.; Treffer mit passender EAN/Nr. bevorzugen
+async function artBfFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1[3-9]|[2-9]\d)/.test(ext)) throw new Error("Für die Blackfire-Suche braucht es Erweiterung 1.13.");
+  const cache=(ART.bfQ=ART.bfQ||{}), base=location.hostname==="localhost"?"http://127.0.0.1:8792/bf/":"";
+  const ask=async q=>{ if(cache[q]) return cache[q]; const o=await extSend({type:"bffind",q,base}); if(o?.error) throw new Error(o.error); if(o?.login) throw new Error("Bei Blackfire nicht angemeldet. Bitte in Chrome bei blackfire.eu einloggen und nochmal klicken."); return cache[q]=o; };
+  for(const q of [r.ean,r.supcode].filter(Boolean)){ const o=await ask(String(q)); const H=o.hits||[]; if(!H.length) continue;
+    const hit=H.find(h=>h.no===String(q)||new RegExp("\\b"+String(q).replace(/[^A-Za-z0-9-]/g,"")+"\\b","i").test(h.info))||(H.length===1?H[0]:null); if(hit) return hit.url; }
+  return ""; }
 // Cubegolem-Suche über die Erweiterung (1.9): erst EAN, dann Name; bester Treffer nach Namens-Wörtern
 async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1[1-9]|[2-9]\d)/.test(ext)) throw new Error("Für die Cubegolem-Suche braucht es Erweiterung 1.11.");
   const words=x=>norm(String(x||"").replace(/^MTG\s*-\s*/i,"").replace(/\s-\s(DE|EN)$/i,"")).split(/[^a-z0-9äöüß]+/).filter(w=>w.length>2);
@@ -2552,18 +2578,19 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
     catch(e){ out.innerHTML=`<span class="bad">${esc(e.message||e)}</span>`; } };
   $("#art-clr").onclick=()=>{ const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; ART.wpn=null; ART.setRef=""; const p=S.products[ART.pid]; if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||""}); render(); };
   $("#art-url").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); $("#art-scr").click(); } };
-  $("#art-scr").onclick=async()=>{ let url=String(f.url||"").trim(); if(/^[A-Z0-9][A-Z0-9-]{3,}$/i.test(url)){ url=HEO_URL(url.toUpperCase()); } const cube=isCube(url); if(!isHeo(url)&&!cube) return toast("Bitte eine heo-Nummer (z. B. UGD011897) oder einen Link von heo.com bzw. cubegolem.si einfügen.");
-    const b=$("#art-scr"); b.disabled=true; ART.scrSt=`… ${cube?"Cubegolem":"heo"}-Seite wird im Hintergrund geöffnet und gelesen (bis zu 30 Sekunden)`; $("#art-scrst").textContent=ART.scrSt;
+  $("#art-scr").onclick=async()=>{ let url=String(f.url||"").trim(); if(/^[A-Z0-9][A-Z0-9-]{3,}$/i.test(url)){ url=HEO_URL(url.toUpperCase()); } const cube=isCube(url), bf=isBf(url), sn=supOfUrl(url); if(!isHeo(url)&&!cube&&!bf) return toast("Bitte eine heo-Nummer (z. B. UGD011897) oder einen Link von heo.com, cubegolem.si bzw. blackfire.eu einfügen.");
+    const b=$("#art-scr"); b.disabled=true; ART.scrSt=`… ${sn}-Seite wird im Hintergrund geöffnet und gelesen (bis zu 30 Sekunden)`; $("#art-scrst").textContent=ART.scrSt;
     try{ const o=await artScrape(url); const got=[];
       for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]){ f[k]=o[k]; got.push(k); }
       if(o.vk!=null){ f.vk=String(vkRound(o.vk)).replace(".",","); got.push("vk"); } if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; f.ek=""; got.push("ek"); } else if(o.ek!=null){ f.ekList=String(o.ek).replace(".",","); f.ek=""; got.push("ek"); }
-      if(cube) artPickSup(/cube\s*golem/i); else if(!artPickSup(/\bheo\b/i)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); }
+      if(bf) artPickSup(/blackfire/i); else if(cube) artPickSup(/cube\s*golem/i); else if(!artPickSup(/\bheo\b/i)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); }
       { const ap=artAutoPub(f.name); if(ap&&(!f.pub||f.pub===ART.pubAuto)){ f.pub=ap; ART.pubAuto=ap; } }
       const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.bOn=!!dn; f.bName=dn?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
-      const nm={name:"Name",ean:"EAN",supcode:cube?"Cubegolem-Nr.":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",vk:"Verkaufspreis (UVP, aufgerundet)",ek:"Einkaufspreis"};
-      ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${cube?"Cubegolem":"heo"} angemeldet?).`:""}${o.vk==null?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}`
-        : `<span class="bad">Auf der Seite wurden keine Artikeldaten gefunden.</span>${o.login?` Bitte in Chrome bei ${cube?"Cubegolem":"heo"} anmelden und noch einmal versuchen.`:""}`;
+      const nm={name:"Name",ean:"EAN",supcode:bf?"Blackfire-Nr.":cube?"Cubegolem-Nr.":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",vk:"Verkaufspreis (UVP, aufgerundet)",ek:"Einkaufspreis"};
+      ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${sn} angemeldet?).`:""}${o.vk==null?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}${o.staffel?` <b>Staffelrabatt:</b> ${esc(o.staffel)} (übernommen ist der Preis für 1 Stück).`:""}${bf&&!o.ean?" Keine EAN gefunden (Reiter „Specifications“), bitte prüfen.":""}`
+        : `<span class="bad">Auf der Seite wurden keine Artikeldaten gefunden.</span>${o.login?` Bitte in Chrome bei ${sn} anmelden und noch einmal versuchen.`:""}`;
       if(o.pairs.length) ART.scrSt+=` <details><summary>Gelesene Angaben anzeigen</summary><table>${o.pairs.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(x.slice(0,120))}</td></tr>`).join("")}</table></details>`;
+      if(bf) ART.bfDiag={url,supcode:o.supcode||"",mfrNo:o.mfrNo||"",ean:o.ean||"",ekList:o.ekList,ekNet:o.ekNet,disc:o.disc,vk:o.vk,staffel:o.staffel||"",release:o.release||"",img:o.img||"",imgs:(ART.lastImgs||[]).slice(0,6),prices:o.textHead||"",spec:o.bfSpec||""};
       ART.dup=null; ART.force=false; }
     catch(e){ ART.scrSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; }
     render(); };
@@ -2663,6 +2690,21 @@ function artInvParse(lines){ const P="(\\d{1,3}(?:\\.\\d{3})*,\\d{2})\\s*€";
     if(/Herkunftsland|HS-Code|Zwischensumme|Seite \d|Übertrag|€|%|^Pos\.|Rechnung/i.test(t)){ cur=null; continue; }
     if(t.length<80) cur.name=(cur.name+" "+t).replace(/\s+/g," ").trim(); }
   return out; }
+// Blackfire Auftragsbestätigung / Rechnung (PDF, Tommy 29.11.): „117578   Warmachine: Dusk House   1   Stück   80.59701   -20%   0   64.48“,
+// Name läuft in den nächsten Zeilen weiter; in der Rechnung steht darunter die EAN („810155278410   TCG - Gift …“). Zahlen mit Dezimalpunkt.
+const bfNum = v => { const x=parseFloat(String(v||"").replace(/,/g,"")); return isNaN(x)?null:x; };
+function artBfParse(lines){ const N="(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,6})?)";
+  const re=new RegExp("^\\s*([A-Z0-9][A-Z0-9.\\-\\/]{1,30})\\s+(.+?)\\s+(\\d{1,5})\\s+(?:Stück|Stk\\.?|pcs|Piece|PCS|EA)\\s+"+N+"(?:\\s+-\\s*(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%)?\\s+(\\d{1,2})\\s+"+N+"\\s*$","i");
+  const out=[]; let cur=null;
+  for(const raw of lines){ const l=String(raw).replace(/\t/g,"   "), m=l.match(re);
+    if(m){ const qty=+m[3], unit=bfNum(m[4]), tot=bfNum(m[7]), disc=m[5]?priceOf(m[5]):null;
+      cur={supcode:m[1],name:m[2].trim(),qty,ekList:unit!=null?r2(unit):null,disc,ek:tot!=null&&qty?r2(tot/qty):null,url:"",bf:true}; if(!unit){ cur.ekList=null; cur.ek=null; } out.push(cur); continue; }
+    const t=l.trim(); if(!cur||!t) continue;
+    const ean=t.match(/^(\d{8,14})(?:\s{2,}(.*))?$/); if(ean&&!cur.ean){ cur.ean=ean[1]; if(!ean[2]) continue; }
+    const rest=ean?String(ean[2]||"").trim():t;
+    if(/\s{3}/.test(rest)||/^(Subtotal|Total|VAT|Page\s|Order Confirmation|Invoice|IBAN|COMMERZBANK|Ship-to)/i.test(rest)||rest.length>60){ cur=null; continue; }
+    cur.name=(/[A-Za-zäöü]-$/.test(cur.name)?cur.name+rest:cur.name+" "+rest).replace(/\s+/g," ").trim(); }
+  return out.map(r=>({...r,name:r.name.replace(/\s+-\s*$/,"")})); }
 function loadPdfjs(){ return window.pdfjsLib?Promise.resolve():new Promise((ok,no)=>{ const sc=document.createElement("script"); sc.src="vendor/pdfjs/pdf.min.js"; sc.onload=()=>{ window.pdfjsLib.GlobalWorkerOptions.workerSrc="vendor/pdfjs/pdf.worker.min.js"; ok(); }; sc.onerror=()=>no(new Error("PDF-Bibliothek nicht ladbar")); document.head.appendChild(sc); }); }
 // PDF nur hier im Browser lesen: Textstücke nach Zeilen (y) und Spalten (x) zusammensetzen
 async function pdfLines(buf){ await loadPdfjs(); const doc=await window.pdfjsLib.getDocument({data:buf}).promise; const out=[];
@@ -2672,7 +2714,8 @@ async function pdfLines(buf){ await loadPdfjs(); const doc=await window.pdfjsLib
   return out; }
 function artTextRows(t){ const lines=String(t).split(/\r?\n/);
   // nur heo-Nummern (eine oder mehrere, durch Zeilen, Leerzeichen oder Kommas getrennt)
-  const toks=String(t).split(/[\s,;]+/).filter(Boolean); if(toks.length&&toks.length<=300&&toks.every(x=>/^[A-Z]{2,6}[A-Z0-9-]*\d{3,}[A-Z0-9-]*$/i.test(x))) return {rows:[...new Set(toks.map(x=>x.toUpperCase()))].map(c=>({supcode:c,name:"",short:true,url:HEO_URL(c)})),kind:"heo-Nummern"}; let rows=artHeoParse(t); if(rows.length) return {rows,kind:"heo-Bestellung"}; rows=artHeoPreParse(t); if(rows.length>=1) return {rows,kind:"heo-Vorbestellung"}; rows=artInvParse(lines); if(rows.length) return {rows,kind:"heo-Rechnung"}; return null; }
+  const toks=String(t).split(/[\s,;]+/).filter(Boolean); if(toks.length&&toks.length<=300&&toks.every(x=>/^[A-Z]{2,6}[A-Z0-9-]*\d{3,}[A-Z0-9-]*$/i.test(x))) return {rows:[...new Set(toks.map(x=>x.toUpperCase()))].map(c=>({supcode:c,name:"",short:true,url:HEO_URL(c)})),kind:"heo-Nummern"}; if(/blackfire/i.test(t)){ const b=artBfParse(lines); if(b.length) return {rows:b,kind:/Invoice|Rechnung/i.test(t.slice(0,400))?"Blackfire-Rechnung":"Blackfire-Bestellung"}; }
+  let rows=artHeoParse(t); if(rows.length) return {rows,kind:"heo-Bestellung"}; rows=artHeoPreParse(t); if(rows.length>=1) return {rows,kind:"heo-Vorbestellung"}; rows=artInvParse(lines); if(rows.length) return {rows,kind:"heo-Rechnung"}; return null; }
 function artListLoad(rows, src){ rows=(rows||[]).map(r=>r.map(x=>x instanceof Date?x.toISOString().slice(0,10):String(x??"").trim())).filter(r=>r.some(Boolean)); if(!rows.length) return toast("Keine Zeilen gefunden.");
   const head=rows[0], hits=ART_COLS.filter(([k])=>head.some(h=>ART_GUESS[k].test(h))).length, hasHead=hits>=2;
   const map={}; const used=new Set(); if(hasHead) for(const [k] of ART_COLS){ const i=head.findIndex((h,j)=>!used.has(j)&&ART_GUESS[k].test(h)); if(i>=0){ map[k]=i; used.add(i); } }
@@ -2680,7 +2723,7 @@ function artListLoad(rows, src){ rows=(rows||[]).map(r=>r.map(x=>x instanceof Da
 function artListApply(){ const L=ART.L; const body=L.hasHead?L.raw.slice(1):L.raw; const g=(r,k)=>L.map[k]!=null?String(r[L.map[k]]||"").trim():"";
   L.rows=body.slice(0,300).map(r=>({name:g(r,"name"),supcode:g(r,"supcode"),code:g(r,"code"),ean:g(r,"ean").replace(/\D/g,""),ek:priceOf(g(r,"ek")),vk:priceOf(g(r,"vk")),qty:parseInt(g(r,"qty"),10)||null,release:g(r,"release")?isoFix(g(r,"release")):"",on:true,st:""})).filter(r=>r.name||r.supcode||r.code||r.ean);
   L.checked=false; L.more=Math.max(0,body.length-300); }
-function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),rows:rows.map(r=>({...r,on:true,st:""})),checked:false}; if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
+function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),bf:/^Blackfire/.test(kind),rows:rows.map(r=>({...r,on:true,st:""})),checked:false}; if(/^Blackfire/.test(kind)) artPickSup(/blackfire/i); if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
   if(/^heo/.test(kind)) setTimeout(()=>$("#artl-det")?.click(),300); }
 function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; if(!ART.lists?.cat&&!ART.loading&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; setTimeout(()=>artLoadLists(),0); } for(const r of L.rows){ if(r.done) continue; if(!r.pub||r.pub===r.pubAuto){ const ap=artAutoPub(r.name); if(ap){ r.pub=ap; r.pubAuto=ap; } }
@@ -2688,7 +2731,7 @@ function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; if(!ART.lists?
   const mapUi=L.raw?`<details ${L.checked?"":"open"}><summary>Spalten zuordnen (${esc(L.src)})</summary><div class="form"><label class="row" style="gap:8px"><input type="checkbox" id="artl-head" ${L.hasHead?"checked":""}> Erste Zeile sind Überschriften</label>
     ${ART_COLS.map(([k,lab])=>`<label>${lab}<select data-artmap="${k}"><option value="">– nicht vorhanden –</option>${L.raw[0].map((h,i)=>`<option value="${i}" ${L.map[k]===i?"selected":""}>${esc(L.hasHead?h||"Spalte "+(i+1):"Spalte "+(i+1)+": "+String(h).slice(0,25))}</option>`).join("")}</select></label>`).join("")}</div></details>`:"";
   return `${mapUi}<p><b>${rows.length} Zeilen</b> aus ${esc(L.src)}${L.more?`, ${L.more} weitere nicht übernommen (höchstens 300 auf einmal)`:""}. ${L.heo?"Die Namen in der heo-Bestellung sind gekürzt. „Details von heo holen“ liest für jede Zeile die heo-Seite (voller Name, EAN, UVP, Bild).":""}</p>
-    <div class="row">${L.heo||L.wpn||rows.some(r=>r.url)?`<button type="button" id="artl-det" ${busy?"disabled":""}>${L.wpn?"EK und Details von Cubegolem holen":L.heo?"Details von heo holen":"Details holen (heo/Cubegolem)"}</button>`:""}<button type="button" id="artl-chk" ${busy?"disabled":""}>Mit etron abgleichen</button>
+    <div class="row">${L.heo||L.wpn||L.bf||rows.some(r=>r.url)?`<button type="button" id="artl-det" ${busy?"disabled":""}>${L.wpn?"EK und Details von Cubegolem holen":L.heo?"Details von heo holen":L.bf?"Details von Blackfire holen":"Details holen (heo/Cubegolem/Blackfire)"}</button>`:""}<button type="button" id="artl-chk" ${busy?"disabled":""}>Mit etron abgleichen</button>
       <button type="button" class="pri" id="artl-go" ${!L.checked||!n||busy?"disabled":""} title="${L.checked?"":"Bitte zuerst mit etron abgleichen"}">Ausgewählte anlegen (${n})</button>${busy?`<button type="button" id="artl-stop">Anhalten</button>`:""}${L.checked&&rows.some(r=>artHard(r.dup).length&&!r.upDone)?`<button type="button" id="artl-upd" ${busy?"disabled":""}>${L.updReady?`Vorschau übernehmen: ${rows.filter(r=>r.upd?.length&&!r.upDone).length} vorhandene ergänzen`:`Vorhandene ergänzen (${rows.filter(r=>artHard(r.dup).length&&!r.upDone).length}): Vorschau`}</button><label class="muted" title="Für Artikel mit genau einer Lieferantenzeile eines anderen Lieferanten: diese auf den oben gewählten Lieferanten umstellen, statt eine zweite Zeile anzulegen."><input type="checkbox" id="artl-suprepl" ${ART.supRepl?"checked":""}> falschen Lieferanten ersetzen</label>`:""}<button type="button" id="artl-x" ${busy?"disabled":""}>Liste verwerfen</button></div>
     <p class="muted">${L.checked?"Abgeglichen. Zeilen, die es in etron schon gibt, sind abgewählt.":"Noch nicht abgeglichen."} Neue Verkaufspreise ohne UVP bitte in der Tabelle eintragen. Lieferant, Kategorie, Steuer und Typ kommen aus „Gemeinsame Einstellungen“ oben.</p>
     ${artMap().pub&&ART.lists?.pub?`<p class="row" style="gap:6px">Produktkategorie für alle ausgewählten Zeilen: <select id="artl-catall"><option value="">– wählen –</option>${(ART.lists?.cat||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></p><p class="row" style="gap:6px">Onlineshop-Kategorie für alle ausgewählten Zeilen: <select id="artl-puball"><option value="">– wählen –</option>${ART.lists.pub.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></p>`:""}
@@ -2706,7 +2749,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
   app.querySelectorAll("[data-artr]").forEach(c=>c.onchange=()=>{ L.rows[+c.dataset.artr].on=c.checked; drawArtList(); });
   const all=$("#artl-all"); if(all) all.onchange=()=>{ L.rows.forEach(r=>{ if(!r.done) r.on=all.checked; }); drawArtList(); };
   app.querySelectorAll("[data-artc]").forEach(inp=>inp.addEventListener("change",()=>{ const r=L.rows[+inp.dataset.artc], k=inp.dataset.k; let v=inp.value.trim();
-    if(k==="vk"||k==="ek"){ v=priceOf(v); if(inp.value.trim()&&v==null) toast("Preis bitte als Zahl, z. B. 14,99."); } if(k==="ean") v=v.replace(/\D/g,""); r[k]=v; if(k==="url"&&v&&!isCube(v)&&!isHeo(v)){ toast("Bitte einen Link von cubegolem.si (oder heo.com) einfügen."); r.url=""; inp.value=""; return; } if(k==="url") return drawArtList(); if(!["vk","ek","name","dispN"].includes(k)){ L.checked=false; r.dup=null; drawArtList(); } }));
+    if(k==="vk"||k==="ek"){ v=priceOf(v); if(inp.value.trim()&&v==null) toast("Preis bitte als Zahl, z. B. 14,99."); } if(k==="ean") v=v.replace(/\D/g,""); r[k]=v; if(k==="url"&&v&&!isCube(v)&&!isHeo(v)&&!isBf(v)){ toast("Bitte einen Link von cubegolem.si, blackfire.eu oder heo.com einfügen."); r.url=""; inp.value=""; return; } if(k==="url") return drawArtList(); if(!["vk","ek","name","dispN"].includes(k)){ L.checked=false; r.dup=null; drawArtList(); } }));
   const x=$("#artl-x"); if(x) x.onclick=()=>{ ART.L=null; drawArtList(); };
   // Vorhandene Artikel aus der Liste ergänzen (Tommy, 28.11.): erst Vorschau, dann übernehmen; nur leere Felder
   const sr=$("#artl-suprepl"); if(sr) sr.onchange=()=>{ ART.supRepl=sr.checked; L.updReady=false; L.rows.forEach(r=>{ if(!r.upDone){ r.upd=null; r.upMsg=""; } }); drawArtList(); };
@@ -2732,9 +2775,10 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
   const det=$("#artl-det"); if(det) det.onclick=async()=>{ L.busy=true; L.stop=false; drawArtList(); let ok=0;
     for(const r of L.rows){ if(L.stop) break; if(!r.on||r.done) continue;
       // WPN-Liste ohne Link: Cubegolem per EAN suchen (Tommy, 29.11.); Commander-Decks haben alle dieselbe EAN -> Treffer nach Deck-Namen wählen
-      if(L.wpn&&r.url&&/banpresto/i.test(r.url)){ r.url=""; r.supcode=""; r.desc=""; r.img=""; r.pairs=null; r.textHead=""; } if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
-      const url=r.url||(!L.wpn&&r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${isCube(url)?"Cubegolem":"heo"}-Seite`; drawArtList();
-      try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
+      if(L.wpn&&r.url&&/banpresto/i.test(r.url)){ r.url=""; r.supcode=""; r.desc=""; r.img=""; r.pairs=null; r.textHead=""; } if(L.bf&&!r.url&&(r.ean||r.supcode)){ r.st="… suche bei Blackfire"; drawArtList(); try{ const h=await artBfFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Blackfire nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
+      if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
+      const url=r.url||(!L.wpn&&r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${supOfUrl(url)}-Seite`; drawArtList();
+      try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.staffel) r.staffel=o.staffel; if(isBf(url)&&o.supcode){ if(r.supcode&&r.supcode!==o.supcode&&!r.mfrNo) r.mfrNo=r.supcode; r.supcode=o.supcode; if(o.mfrNo) r.mfrNo=o.mfrNo; } if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
         r.st=o.unavail?`<span class="bad">beim Lieferanten nicht mehr verfügbar${o.vk==null?", VK bitte selbst eintragen":""}</span> `:o.name||o.ean?'<span class="ok">✓ Details</span> ':(o.login?'<span class="bad">bei heo nicht angemeldet?</span> ':'<span class="bad">keine Daten gefunden</span> '); if(o.name||o.ean) ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung/.test(e.message||"")){ L.stop=true; } }
       L.checked=false; r.dup=null; drawArtList(); }
