@@ -1034,6 +1034,9 @@ const EW_ACTIONS = {
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",["active","in",[true,false]],["product_tmpl_id","=",tid]],fields:["id","default_code"],limit:2}));
     return {tmpl:tid,id:pp[0]?.id||null,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
+  // GW-Bilder (vb-v203): welche Artikel haben noch kein Bild?
+  async art_noimg(c,b){ const ids=(b.ids||[]).map(x=>parseInt(x,10)).filter(x=>x>0).slice(0,60); if(!ids.length) return {ids:[]}; const A=["active","in",[true,false]];
+    const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",ids]],fields:["id","image_128"],limit:100})); return {ids:pp.filter(x=>!x.image_128).map(x=>x.id)}; },
   async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,code:ewStr(x.code,60),name:ewStr(x.name,200),herst:ewStr(x.herst,60),minq:parseInt(x.minq,10)>=0?Math.min(9999,parseInt(x.minq,10)):null})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
     const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v, sup=parseInt(b.supplier,10)||null;
     let route=null; if(its.some(x=>x.minq)){ try{ const R=ewList(await ewCall(c,"GET","/search_read/stock.route",{domain:["|",["name","ilike","einkauf"],["name","ilike","buy"]],fields:["id","name"],limit:5})); route=(R.find(r=>/^einkauf|^buy$/i.test(r.name))||R[0]||{}).id||null; }catch(e){} }
@@ -2287,7 +2290,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.18 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.19 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ if(d&&isBf(d.url)&&!(d.bfDesc&&String(d.bfDesc).length>40)){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i>0){ const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } if(out.join(" ").length>40) d={...d,bfDesc:out.join("\n")}; } }
   // Blackfire: nie den allgemeinen „Beschreibung“-Block nehmen, der stammt oft von einem anderen Artikel weiter unten (Tommy, 29.11.: Arrakis … 5 Piece)
   // ohne Description (Tommy, 29.11.): keine Spezifikations-Tabelle, keine Artikel-Kacheln („… 5 Piece“) als Langtext
@@ -2353,8 +2356,14 @@ async function artImgConvert(b64, type){ type=String(type||""); ART.imgType=type
     const k=Math.min(1,1920/Math.max(bmp.width,bmp.height)), cv=document.createElement("canvas"); cv.width=Math.round(bmp.width*k); cv.height=Math.round(bmp.height*k); cv.getContext("2d").drawImage(bmp,0,0,cv.width,cv.height);
     const out=cv.toDataURL("image/png").split(",")[1]; ART.imgType=type+" → png"; return out; }
   catch(e){ ART.imgErr=`Bild (${type||"?"}) nicht umwandelbar`; return null; } }
-async function artImage(url){ ART.imgErr=""; if(!url) return null; let host=""; try{ host=new URL(url).host; }catch(e){}
+async function artImage(url){ ART.imgErr=""; if(!url) return null; if(/^gwimg:/.test(url)) return artGwImage(url.slice(6)); let host=""; try{ host=new URL(url).host; }catch(e){}
   try{ let r=await extSend({type:"img",url}); if(!r?.b64&&/heomedia\.com\/img\/[a-z]+\/x_/i.test(url)) r=await extSend({type:"img",url:url.replace(/\/x_/,"/d_")}); if(r?.b64) return await artImgConvert(r.b64, r.type); ART.imgErr=`Bild von ${host} nicht ladbar: ${r?.error||"?"}`; }catch(e){ ART.imgErr=`Bild von ${host} nicht ladbar`; } dlog("WARN",ART.imgErr); return null; }
+
+// GW-Bild aus dem Trade-Portal (Ressourcen → Bilder und Logos, Suche nach SS Code, neuestes JPG; Tommy, 29.11.)
+async function artGwImage(ss){ try{ const r=await extSend({type:"gwimg",ss:String(ss).replace(/\s+(DE|EN)$/,""),...(location.hostname==="localhost"?{base:"http://127.0.0.1:8792/gw/"}:{})});
+    if(r?.b64) return await artImgConvert(r.b64,r.type);
+    ART.imgErr=r?.login?"GW-Bild: bitte bei trade.games-workshop.com anmelden":r?.none?`GW-Bild: zu ${ss} nichts gefunden`:/Adresse nicht erlaubt|unbekannt/i.test(r?.error||"")?"GW-Bild: Chrome-Erweiterung 1.19 nötig":`GW-Bild ${ss}: ${r?.error||"?"}`; }
+  catch(e){ ART.imgErr=`GW-Bild ${ss}: ${e.message||e}`; } dlog("WARN",ART.imgErr); return null; }
 
 function renderArtikel(pid){ pid=pid||null;
   if(!betaOn()){ app.innerHTML=`<div class="panel"><h1>Artikel anlegen</h1><p class="muted">Diese Beta-Funktion ist nur für TU freigeschaltet (Einstellungen → Beta-Funktionen, als TU angemeldet).</p></div>`; return; }
@@ -2365,10 +2374,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[8-9]|[2-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(19|[2-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.18 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.18.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.19 (jetzt: ${esc(ext)}; neu: GW-Bilder). <a href="download/erweiterung-1.19.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2886,7 +2895,7 @@ function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits
       <label>Mindestbestand <select id="gw-minm"><option value="mod1" ${G.minMode==="mod1"?"selected":""}>Module-Artikel = 1, ohne Modul: Regel archivieren</option><option value="mod" ${G.minMode==="mod"?"selected":""}>Module-Artikel = Qty in Pack, ohne Modul: archivieren</option><option value="all" ${G.minMode==="all"?"selected":""}>alle = Qty in Pack</option><option value="" ${!G.minMode?"selected":""}>nicht ändern</option></select></label>
       ${G.minMode==="mod1"?`<label>Farben (Paint) Mindestbestand <input id="gw-pmin" value="${esc(String(G.paintMin||1))}" inputmode="numeric" style="width:4em"></label>`:""}
       <span class="muted">Nachbestellregel mit Route „Einkaufen“ und bevorzugtem Lieferanten (oben gewählt).</span></div>
-    <div class="row"><button type="button" id="gw-chk" ${busy?"disabled":""}>1. Mit etron abgleichen</button><button type="button" id="gw-pv" ${busy||!G.checked||!hits.length?"disabled":""}>2. Preise vergleichen (${hits.length})</button><button type="button" class="pri" id="gw-go" ${busy||!G.compared||!sel.length?"disabled":""}>3. Preise übernehmen (${sel.length})</button>${busy?`<button type="button" id="gw-stop">Anhalten</button>`:""}<button type="button" id="gw-x" ${busy?"disabled":""}>Verwerfen</button></div>
+    <div class="row"><button type="button" id="gw-chk" ${busy?"disabled":""}>1. Mit etron abgleichen</button><button type="button" id="gw-pv" ${busy||!G.checked||!hits.length?"disabled":""}>2. Preise vergleichen (${hits.length})</button><button type="button" class="pri" id="gw-go" ${busy||!G.compared||!sel.length?"disabled":""}>3. Preise übernehmen (${sel.length})</button><button type="button" id="gw-img" ${busy||!G.checked||!hits.length?"disabled":""} title="Holt für gefundene Artikel ohne Bild das neueste JPG aus dem GW-Trade-Portal (Ressourcen → Bilder und Logos). Vorhandene Bilder bleiben.">Bilder ergänzen (nur ohne Bild)</button>${busy?`<button type="button" id="gw-stop">Anhalten</button>`:""}<button type="button" id="gw-x" ${busy?"disabled":""}>Verwerfen</button></div>
     <p>${G.st||""}</p>
     ${G.checked?`<p class="muted">In etron gefunden: <b>${hits.length}</b> · nicht gefunden: ${G.rows.filter(r=>r.checked&&!r.pid&&!r.amb).length} · mehrdeutig (übersprungen): ${G.rows.filter(r=>r.amb).length}${G.compared?` · mit geänderten Preisen: <b>${ch.length}</b>`:""}</p>`:""}
     ${G.compared&&ch.length?`<details class="gwsec" data-gwsec="up" ${G.secUp===false?"":"open"}><summary>Vorhandene Artikel aktualisieren (${ch.length} mit Änderungen, ${sel.length} ausgewählt)</summary><div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th><input type="checkbox" id="gw-all" ${sel.length===ch.filter(r=>!r.done).length?"checked":""}></th><th>Artikel in etron</th><th>GW-Code</th><th>Menge</th><th>VK alt → neu</th><th>EK alt → neu</th><th>Marge</th><th>Status</th></tr></thead><tbody>
@@ -2915,7 +2924,7 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
   const nm=$("#gw-nmod"), na=$("#gw-nall"), nn=$("#gw-nnone"); if(nm) nm.onclick=()=>{ artGwNew().forEach(r=>r.nOn=!!r.mod); draw(); }; if(na) na.onclick=()=>{ artGwNew().forEach(r=>r.nOn=true); draw(); }; if(nn) nn.onclick=()=>{ artGwNew().forEach(r=>r.nOn=false); draw(); };
   const nad=$("#gw-nadd"); if(nad) nad.onclick=()=>{ const sel=artGwNew().filter(r=>r.nOn); if(!sel.length) return;
     const tl=ART.lists?.tax||[], t10=tl.find(x=>/UST_029/i.test(x.name))||tl.find(x=>x.amount===10)||tl.find(x=>x.amount==null&&/(^|[^\d,.])10\s*%/.test(x.name)); /* Bücher: UST_029 ermäßigter Steuersatz 10 % (Tommy, 29.11.) */ if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
-    artListSet(sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,book:!!r.book,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})),"Games Workshop",G.src);
+    artListSet(sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,book:!!r.book,img:"gwimg:"+r.ssBare,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})),"Games Workshop",G.src);
     artPickSup(/games\s*workshop/i); toast(`${sel.length} Artikel in die Anlage-Liste übernommen (unten). Jetzt „Mit etron abgleichen“, dann anlegen.`,6000); };
   const ck=$("#gw-chk"); if(ck) ck.onclick=async()=>{ G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
     try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part);
@@ -2927,6 +2936,13 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
       { const by={}; for(const r of G.rows) if(r.pid) (by[r.pid]=by[r.pid]||[]).push(r); for(const L of Object.values(by)) if(L.length>1){ const e=L.filter(r=>r.viaEan); for(const r of L) if(!(e.length===1&&r===e[0])){ r.pid=null; r.amb=true; n--; } } }
       G.checked=true; artGwNew().forEach(r=>{ if(r.nOn==null) r.nOn=!!r.mod; }); G.st=`<span class="ok">✓ Abgleich fertig: ${n} Artikel in etron gefunden, ${artGwNew().length} nicht.</span> Vorhandene: „Preise vergleichen“. Fehlende: unten auswählen und übernehmen.`; }
     catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
+  const gi=$("#gw-img"); if(gi) gi.onclick=async()=>{ const hits=G.rows.filter(r=>r.pid); G.busy=true; G.stop=false; draw(); let ok=0, bad=0, miss=[], todo=[];
+    try{ for(let i=0;i<hits.length&&!G.stop;i+=60){ G.st=`… prüfe, welche Artikel kein Bild haben: ${i} von ${hits.length}`; draw(); const part=hits.slice(i,i+60); const r=await etronCall("art_noimg",{ids:part.map(x=>x.pid)}); const s=new Set(r.ids||[]); todo.push(...part.filter(x=>s.has(x.pid))); }
+      for(let i=0;i<todo.length&&!G.stop;i++){ const r=todo[i]; G.st=`… GW-Bild ${i+1} von ${todo.length}: ${esc(r.ssBare)} ${esc(r.name)} (✓ ${ok}, ohne Treffer ${bad})`; draw();
+        const img=await artGwImage(r.ssBare); if(!img){ bad++; miss.push(r.ssBare); if(/anmelden|1\.19/.test(ART.imgErr)) throw new Error(ART.imgErr); continue; }
+        try{ const u=await etronCall("art_update",{id:r.pid,image:img,map:artMap()}); if((u.changes||[]).some(x=>/Bild/.test(x))) ok++; else bad++; }catch(e){ bad++; miss.push(r.ssBare+" ("+(e.message||e)+")"); } }
+      G.st=`<span class="ok">✓ Bilder: ${ok} ergänzt</span> · ${todo.length} Artikel ohne Bild · ${hits.length-todo.length} hatten schon eins${bad?` · <span class="bad">${bad} ohne Bild geblieben</span>${miss.length?`: ${esc(miss.slice(0,30).join(", "))}${miss.length>30?" …":""}`:""}`:""}${G.stop?" (angehalten)":""}`; }
+    catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span> (bis dahin ${ok} Bilder ergänzt)`; } G.busy=false; draw(); };
   const pv=$("#gw-pv"); if(pv) pv.onclick=async()=>{ const hits=G.rows.filter(r=>r.pid); G.busy=true; G.stop=false; draw();
     try{ for(let i=0;i<hits.length&&!G.stop;i+=50){ const part=hits.slice(i,i+50); G.st=`… lese Preise aus etron: ${i} von ${hits.length}`; draw();
         const res=await etronCall("art_prices",{dry:true,supplier:ART.f.supplier||"",hf:artMap().herst||"",items:part.map(r=>({id:r.pid,vk:r.vk,ek:r.ek,code:r.supcode,name:G.names?r.name:"",herst:r.ss,minq:artGwMinQ(r)}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ r.pv=o.err?null:o; r.on=o.active!==false; } } }
