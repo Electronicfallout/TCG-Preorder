@@ -2131,7 +2131,7 @@ function zipMeta(name){ const b=name.toLowerCase().replace(/\.(png|jpe?g)$/,""),
   const nums=[]; while(parts.length&&/^\d+$/.test(parts[parts.length-1])) nums.unshift(parts.pop()); const ty=parts.filter(x=>x!=="pds"&&!/^[a-z]{3}$/.test(x)||ZTOK[x]).filter(x=>x!=="pds");
   return {lang,keys:ty.filter(x=>ZTOK[x]).sort(),nr:nums.length>1?nums[0]:"01",view:nums[nums.length-1]||"01",type:ty.join("_")}; }
 function zipRowKeys(name){ const n=String(name||""), k=new Set(); if(/commander/i.test(n)){ k.add("cmndr"); if(/premium|collector/i.test(n)) k.add("prmm"); return [...k].sort(); }
-  for(const [t,re] of Object.entries(ZTOK)) if(t!=="prmm"&&re.test(n)) k.add(t); return [...k]; }
+  for(const [t,re] of Object.entries(ZTOK)) if(t!=="prmm"&&re.test(n)) k.add(t); if(/^MTG/i.test(n)&&/booster/i.test(n)&&!/collector|set booster|draft|jumpstart/i.test(n)) k.add("ply"); return [...k]; }
 function zipScore(rk, fk){ const fset=new Set(fk); let s=0; const DS=["dsply","dspl","dsp","dspbx"]; if(rk.some(t=>DS.includes(t))&&!fk.some(t=>DS.includes(t))) return -99; for(const t of fk) s+=rk.includes(t)?3:-2; for(const t of rk) if(!fset.has(t)&&!rk.some(x=>x!==t&&ZTOK[x].source===ZTOK[t].source&&fset.has(x))) s-=1; return s; }
 // Zuordnung: gleiche Sprache, bester Typ, bei mehreren Zeilen gleichen Typs (z. B. 4 Commander-Decks) der Reihe nach Nummer 01, 02 …; Ansicht 01
 function zipAssign(L){ const Z=ART.zimgs||[]; if(!Z.length) return; const used=new Map();
