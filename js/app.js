@@ -2491,7 +2491,10 @@ async function artDupes(rows){ const up=x=>String(x||"").trim().toUpperCase(); c
     for(const x of items){ if(r.code&&up(x.code)===up(r.code)) add(x,"Art.-Nr."); else if(r.supcode&&up(x.code)===up(r.supcode)) add(x,"Art.-Nr. = Lief.-Nr."); if(r.ean&&String(x.barcode)===String(r.ean)) add(x,"EAN"); }
     for(const s of sup) if(r.supcode&&up(s.supcode)===up(r.supcode)) add({id:s.id,name:s.name,code:s.code||"",barcode:s.barcode||""},s.herst?"Herstellercode":"Lieferanten-Nr.");
     // Magic (Tommy, 29.11.): Display und Booster haben dieselbe Art.-Nr., die Commander-Decks eines Sets dieselbe SKU → nur Hinweis, keine Dublette
-    return [...hit.values()].map(x=>/EAN/.test(x.why)||artSameKind(r.name,x.name)?x:{...x,hint:true,why:x.why+", aber anderes Produkt (Display/Booster bzw. anderes Commander-Deck)"}); });
+    return [...hit.values()].map(x=>{ if(/EAN/.test(x.why)) return x;
+      // gleiche Nummer, aber andere EAN (z. B. GW: DE- und EN-Ausgabe mit gleichem SS Code, Tommy 29.11.) → nur Hinweis
+      if(r.ean&&x.barcode&&String(x.barcode)!==String(r.ean)) return {...x,hint:true,why:x.why+", aber andere EAN (z. B. andere Sprache)"};
+      return artSameKind(r.name,x.name)?x:{...x,hint:true,why:x.why+", aber anderes Produkt (Display/Booster bzw. anderes Commander-Deck)"}; }); });
   // Keine Nummer gefunden: nach ähnlichem Namen suchen (die wichtigsten Wörter müssen alle im etron-Namen vorkommen)
   const idx=[];
   // Namensabgleich aus (Tommy, 28.11.: zu viele ähnliche Artikel). Geprüft wird nur EAN, Lieferanten-Art.-Nr. und Herstellercode.
@@ -2906,7 +2909,9 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
         part.forEach((r,j)=>{ const H=artHard(d[j]), he=H.filter(x=>/EAN/.test(x.why)); let h=[...new Set((he.length?he:H).map(x=>x.id))];
           // gleicher SS Code, aber andere EAN (DE/EN-Ausgabe): kein Treffer
           if(!he.length&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)) h=[];
-          r.checked=true; r.pid=h.length===1?h[0]:null; r.amb=h.length>1; r.pv=null; r.done=false; if(r.pid) n++; }); }
+          r.checked=true; r.pid=h.length===1?h[0]:null; r.amb=h.length>1; r.viaEan=!!he.length; r.pv=null; r.done=false; if(r.pid) n++; }); }
+      // zwei Zeilen (z. B. DE und EN mit gleichem SS Code) treffen ohne EAN denselben etron-Artikel → nicht raten, beide überspringen
+      { const by={}; for(const r of G.rows) if(r.pid) (by[r.pid]=by[r.pid]||[]).push(r); for(const L of Object.values(by)) if(L.length>1){ const e=L.filter(r=>r.viaEan); for(const r of L) if(!(e.length===1&&r===e[0])){ r.pid=null; r.amb=true; n--; } } }
       G.checked=true; artGwNew().forEach(r=>{ if(r.nOn==null) r.nOn=!!r.mod; }); G.st=`<span class="ok">✓ Abgleich fertig: ${n} Artikel in etron gefunden, ${artGwNew().length} nicht.</span> Vorhandene: „Preise vergleichen“. Fehlende: unten auswählen und übernehmen.`; }
     catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
   const pv=$("#gw-pv"); if(pv) pv.onclick=async()=>{ const hits=G.rows.filter(r=>r.pid); G.busy=true; G.stop=false; draw();
