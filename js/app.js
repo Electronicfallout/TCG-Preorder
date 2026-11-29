@@ -884,6 +884,19 @@ const EW_ACTIONS = {
     dlog("INFO",`etron-Felder: Herstellercode=${auto.herst||"?"}, verantwortlich=${auto.resp||"?"}, Onlineshop-Kategorie=${auto.pub||"?"}, Langtext=${auto.desc||"?"}, Rabatt=${auto.disc}`);
     return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80)})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:ewStr(x.display_name,120)}))||null)?.sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
       err:[sup,cat,tax,pub].filter(r=>r&&r.err).map(r=>r.err).join(" · ") }; },
+  // Lieferant korrigieren (Tommy, 29.11.): Einkaufszeilen des falschen Lieferanten seit Datum auf den richtigen umstellen; nichts löschen
+  async art_supfix(c,b){ const id=x=>parseInt(x,10)>0?parseInt(x,10):null, from=id(b.from), to=id(b.to), t0=v=>Array.isArray(v)?v[0]:v, M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
+    if(!from||!to||from===to) throw new Error("Bitte falschen und richtigen Lieferanten wählen.");
+    const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
+    const L=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",from],["create_date",">=",since+" 00:00:00"]],fields:["id","product_tmpl_id","product_code","price"],limit:300,order:"id"}));
+    const tids=[...new Set(L.map(x=>t0(x.product_tmpl_id)).filter(Boolean))];
+    const have=new Set(tids.length?ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["product_tmpl_id","in",tids],["partner_id","=",to]],fields:["product_tmpl_id"],limit:1000})).map(x=>t0(x.product_tmpl_id)):[]);
+    const items=L.map(x=>({id:x.id,tid:t0(x.product_tmpl_id),name:ewStr(Array.isArray(x.product_tmpl_id)?x.product_tmpl_id[1]:"",120),code:ewStr(x.product_code,60),price:x.price,skip:have.has(t0(x.product_tmpl_id))}));
+    if(b.dry) return {items,since};
+    const want=new Set((b.ids||[]).map(id)); let n=0; const rk=fn(M.resp);
+    for(const it of items){ if(it.skip||!want.has(it.id)) continue; await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[it.id],args:[{partner_id:to}],kwargs:{}}); n++;
+      if(rk){ const t=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:[["id","=",it.tid]],fields:["id",rk],limit:1}))[0]; if(t&&t0(t[rk])===from) await ewCall(c,"POST","/call/product.template/write",null,{ids:[it.tid],args:[{[rk]:to}],kwargs:{}}); } }
+    dlog("INFO",`Lieferant korrigiert: ${n} Einkaufszeilen umgestellt`); return {n}; },
   async art_sup_search(c,b){ const q=ewStr(b.q,60); if(q.length<2) return {items:[]};
     return {items:ewList(await ewCall(c,"GET","/search_read/res.partner",{domain:["&",["is_company","=",true],["name","ilike",q]],fields:["id","name"],limit:20,order:"name"})).map(x=>({id:x.id,name:ewStr(x.name,80)}))}; },
   async art_dupes(c,b){ const codes=[...new Set((b.codes||[]).map(x=>ewStr(x,60)).filter(Boolean))].slice(0,600), eans=[...new Set((b.eans||[]).map(x=>ewStr(x,20)).filter(x=>/^\d{8,14}$/.test(x)))].slice(0,300);
@@ -2303,7 +2316,16 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
     <p class="muted" id="art-wpnst">${ART.wpnSt||""}</p>
     <div id="art-list">${artListHtml()}</div>
-    <p><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p></div>`}`;
+    <p><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p>
+    ${sup?`<details id="art-fixd" ${ART.fix?"open":""}><summary><b>Lieferant korrigieren</b> <span class="muted">(Artikel mit falschem Lieferanten angelegt)</span></summary>
+      <p class="muted">Stellt die Einkaufszeilen des falschen Lieferanten, die ab dem Datum angelegt wurden, auf den richtigen Lieferanten um. Lief.-Nr. und Preis bleiben, nichts wird gelöscht.</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap"><label>Falsch: <select id="fix-from"><option value="">– wählen –</option>${sup.map(x=>`<option value="${x.id}" ${String(ART.fix?.from||"")===String(x.id)?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
+      <label>Richtig: <select id="fix-to"><option value="">– wählen –</option>${sup.map(x=>`<option value="${x.id}" ${String(ART.fix?.to||ART.f.supplier||"")===String(x.id)?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
+      <label>angelegt ab: <input type="date" id="fix-since" value="${esc(ART.fix?.since||new Date().toISOString().slice(0,10))}"></label><button type="button" id="fix-find">Artikel suchen</button></div>
+      ${ART.fix?.err?`<p class="bad">${esc(ART.fix.err)}</p>`:""}${ART.fix?.msg?`<p class="ok">${esc(ART.fix.msg)}</p>`:""}
+      ${ART.fix?.items?(ART.fix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>Lief.-Nr.</th><th>EK</th></tr></thead><tbody>${ART.fix.items.map((x,i)=>`<tr><td><input type="checkbox" data-fixi="${i}" ${x.skip?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.skip?' <span class="muted">(hat den richtigen Lieferanten schon)</span>':""}</td><td class="mono">${esc(x.code)}</td><td>${x.price!=null?esc(String(x.price).replace(".",",")):""}</td></tr>`).join("")}</tbody></table></div>
+      <p><button type="button" class="pri" id="fix-go">${ART.fix.items.filter(x=>!x.skip&&!x.off).length} Artikel umstellen</button></p>`:`<p class="muted">Keine Einkaufszeilen dieses Lieferanten ab ${esc(ART.fix.since)} gefunden.</p>`):""}
+    </details>`:""}</div>`}`;
   bindArtikel(); }
 
 // Display als Set aus N Boostern (Tommy, 28.11.): Booster mit anlegen, EK/VK aus dem Display ÷ N, Booster-EAN von WPN
@@ -2456,7 +2478,13 @@ async function artBoosterSet(vals, disp, img, o){ const f=ART.f; o=o||{n:f.dispN
   catch(e){ return msg+` <span class="bad">Set nicht angelegt: ${esc(e.message||e)}</span>`; } }
 async function artCreate(vals, img){ if(!vals.name) throw new Error("Name fehlt"); if(artNoEan(vals.name)) vals={...vals,ean:""}; return await etronCall("art_create",{...vals,...(img?{image:img}:{})}); }
 
-function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x));
+function bindSupFix(){ const g=k=>$("#fix-"+k)?.value||""; const rd=()=>{ ART.fix={...(ART.fix||{}),from:g("from"),to:g("to"),since:g("since")}; };
+  ["from","to","since"].forEach(k=>{ const e=$("#fix-"+k); if(e) e.onchange=()=>{ rd(); ART.fix.items=null; ART.fix.msg=""; }; });
+  const fd=$("#fix-find"); if(fd) fd.onclick=async()=>{ rd(); ART.fix.err=""; ART.fix.msg=""; fd.disabled=true; try{ const r=await etronCall("art_supfix",{from:ART.fix.from,to:ART.fix.to,since:ART.fix.since,dry:true}); ART.fix.items=r.items; }catch(e){ ART.fix.err=String(e.message||e); ART.fix.items=null; } render(); };
+  app.querySelectorAll("[data-fixi]").forEach(cb=>cb.onchange=()=>{ ART.fix.items[+cb.dataset.fixi].off=!cb.checked; render(); });
+  const go=$("#fix-go"); if(go) go.onclick=async()=>{ const ids=ART.fix.items.filter(x=>!x.skip&&!x.off).map(x=>x.id); if(!ids.length) return; if(go.dataset.ok!=="1"){ go.dataset.ok="1"; go.textContent=`Wirklich ${ids.length} Artikel auf den richtigen Lieferanten umstellen? Nochmal klicken`; return; }
+    go.disabled=true; try{ const r=await etronCall("art_supfix",{from:ART.fix.from,to:ART.fix.to,since:ART.fix.since,ids,map:artMap()}); ART.fix.msg=`✓ ${r.n} Artikel umgestellt.`; ART.fix.items=null; }catch(e){ ART.fix.err=String(e.message||e); } render(); }; }
+function bindArtikel(){ const f=ART.f; bindSupFix(); app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x));
   app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
     el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); });
   app.querySelectorAll("[data-amap]").forEach(el=>el.onchange=()=>{ const M=artMap(); M[el.dataset.amap]=el.type==="checkbox"?el.checked:el.value.trim(); const MS=artMapStored(); MS[el.dataset.amap]=M[el.dataset.amap]; store("vb.artmap",JSON.stringify(MS)); if(el.dataset.amap==="pub") render(); });
