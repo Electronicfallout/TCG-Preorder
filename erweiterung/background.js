@@ -8,10 +8,32 @@ const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
 const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+)([?#].*)?$/i;
 const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|images\.ctfassets\.net)\//i;
 
+// 1.12: Warteschlange von den Lieferanten-Seiten (content.js) -> App holt sie ab
+const APP_URL = 'https://electronicfallout.github.io/TCG-Preorder/';
+const PRODUCT_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?)([?#].*)?$/i;
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.type !== 'queue_add' || sender.id !== chrome.runtime.id) return;
+  if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
+  (async () => {
+    const o = await chrome.storage.local.get('q'); const q = Array.isArray(o.q) ? o.q : [];
+    const it = { url: msg.url, name: String(msg.name || '').slice(0, 200), mode: msg.mode === 'list' ? 'list' : 'one', t: Date.now() };
+    if (!q.some((x) => x.url === it.url && x.mode === it.mode)) q.push(it); await chrome.storage.local.set({ q: q.slice(-200) });
+    const n = q.filter((x) => x.mode === 'list').length;
+    if (it.mode === 'one') { // App-Fenster nach vorne holen bzw. öffnen
+      const tabs = await chrome.tabs.query({ url: APP_URL + '*' }); const t = tabs[0];
+      if (t) { await chrome.tabs.update(t.id, { active: true }); try { await chrome.windows.update(t.windowId, { focused: true }); } catch (e) {} }
+      else await chrome.tabs.create({ url: APP_URL + '#etartikel' });
+    }
+    reply({ ok: true, n });
+  })().catch((e) => reply({ error: String(e && e.message || e) }));
+  return true;
+});
+
 chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
   if (!ALLOWED_ORIGINS.includes(origin)) { reply({ error: 'Herkunft nicht erlaubt' }); return; }
   if (msg && msg.type === 'hello') { reply({ ok: true, version: chrome.runtime.getManifest().version }); return; }
+  if (msg && msg.type === 'queue_take') { chrome.storage.local.get('q').then(async (o) => { const q = Array.isArray(o.q) ? o.q : []; if (q.length) await chrome.storage.local.set({ q: [] }); reply({ items: q }); }, (e) => reply({ error: String(e) })); return true; }
   // 1.5: WPN-Produktseite: alle Produkt-Reiter nacheinander anklicken und die Angaben (EAN je Sprache) lesen
   if (msg && msg.type === 'tabs') {
     if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url) || !/wpn\.wizards\.com|127\.0\.0\.1:8792\/wpn/.test(msg.url)) { reply({ error: 'Nur WPN-Produktseiten.' }); return; }
