@@ -892,6 +892,17 @@ const EW_ACTIONS = {
     await tryGet("ohne","product.template",[["default_code","=",false]],["id","barcode","create_date","create_uid"],"id desc");
     try{ const F=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["string","type","readonly"]}}); out.felder=Object.entries(F||{}).filter(([k,d])=>/code|nummer|sku|ref|barcode|ean|sequence/i.test(k+" "+(d.string||""))).map(([k,d])=>k+"("+(d.string||"")+","+d.type+(d.readonly?",ro":"")+")"); }catch(e){ out.felder="Fehler"; }
     return out; },
+  // Displays nachträglich als Set (Tommy, 29.11.): Displays ab Datum ohne Stückliste + passender Booster
+  async art_setfix(c,b){ const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v; const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
+    const D=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&","&",A,["name","ilike","display"],["create_date",">=",since+" 00:00:00"]],fields:["id","name"],limit:60,order:"id"}));
+    const items=[]; for(const d of D){ const bom=ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",d.id]],fields:["id"],limit:1}))[0];
+      const bn=artBoosterName(d.name), cands=[...new Set([bn,bn.replace(/\bBooster\b(?!\s*Pack)/i,"Booster Pack")])];
+      const bs=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["name","in",cands]],fields:["id","name"],limit:3}));
+      items.push({tmpl:d.id,name:ewStr(d.name,120),hasBom:!!bom,booster:bs[0]?{id:bs[0].id,name:ewStr(bs[0].name,120)}:null,n:/collector/i.test(d.name)?12:30}); }
+    if(b.dry) return {items,since};
+    const out=[]; for(const it of (b.items||[])){ const tmpl=parseInt(it.tmpl,10), comp=parseInt(it.comp,10), qty=parseInt(it.n,10); if(!(tmpl>0&&comp>0&&qty>1)) continue;
+      try{ const r=await EW_ACTIONS.art_bom(c,{tmpl,comp,qty,type:b.type,kind:b.kind}); out.push({tmpl,ok:true,existed:!!r.existed,kindSet:r.kindSet||""}); }catch(e){ out.push({tmpl,err:String(e.message||e).slice(0,160)}); } }
+    return {out}; },
   async art_supfix(c,b){ const id=x=>parseInt(x,10)>0?parseInt(x,10):null, from=id(b.from), to=id(b.to), t0=v=>Array.isArray(v)?v[0]:v, M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
     if(!from||!to||from===to) throw new Error("Bitte falschen und richtigen Lieferanten wählen.");
     const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
@@ -1014,16 +1025,22 @@ const EW_ACTIONS = {
     catch(e){ let set=[]; try{ const fg=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["string","type","relation"]}}); const F=fg?.result??fg;
         set=Object.entries(F||{}).filter(([k,x])=>/set|pack|kit|bundle|stückliste|bom|komponent/i.test(k+" "+(x.string||""))).map(([k,x])=>`${k} („${x.string}“, ${x.type}${x.relation?" → "+x.relation:""})`).slice(0,15); }catch(x){}
       return {tmpl:t.id,name:t.name,err:String(e.message||e).slice(0,300),set}; }
-    const bom=boms[0]; if(!bom) return {tmpl:t.id,name:t.name,none:true};
+    // Produktart (Tommy, 29.11.: Displays müssen Produktart „Set“ haben): Auswahlfelder der Vorlage mit „Produktart“/„Typ“ lesen
+    const kind={}; try{ const fg=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["string","type","readonly"]}}); const F=fg?.result??fg;
+      const ks=Object.entries(F||{}).filter(([k,x])=>x.type==="selection"&&!x.readonly&&(/produktart|artikelart|product type/i.test(x.string||"")||["detailed_type","type"].includes(k))).map(([k])=>k).slice(0,6);
+      if(ks.length){ const tv=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:[["id","=",t.id]],fields:ks,limit:1}))[0]||{}; for(const k of ks) if(tv[k]!=null&&tv[k]!==false) kind[k]=tv[k]; } }catch(e){}
+    const bom=boms[0]; if(!bom) return {tmpl:t.id,name:t.name,none:true,kind};
     const lines=ewList(await ewCall(c,"GET","/search_read/mrp.bom.line",{domain:[["bom_id","=",bom.id]],fields:["id","product_id","product_qty"],limit:10}));
-    return {tmpl:t.id,name:t.name,bom:bom.id,type:bom.type,qty:bom.product_qty,lines:lines.map(l=>({name:Array.isArray(l.product_id)?l.product_id[1]:String(l.product_id),qty:l.product_qty}))}; },
+    return {tmpl:t.id,name:t.name,bom:bom.id,type:bom.type,qty:bom.product_qty,kind,lines:lines.map(l=>({name:Array.isArray(l.product_id)?l.product_id[1]:String(l.product_id),qty:l.product_qty}))}; },
   // Set anlegen: Display (Vorlage tmpl) besteht aus qty × Booster (Variante comp). Nur wenn das Display noch keine Stückliste hat.
   async art_bom(c,b){ const tmpl=parseInt(b.tmpl,10), comp=parseInt(b.comp,10), qty=parseInt(b.qty,10); if(!(tmpl>0&&comp>0&&qty>0&&qty<1000)) throw new Error("Set: Angaben unvollständig");
     const type=["phantom","normal"].includes(b.type)?b.type:"phantom";
-    const ex=ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",tmpl]],fields:["id"],limit:1}))[0]; if(ex) return {bom:ex.id,existed:true};
+    let kindSet=""; const K=Object.fromEntries(Object.entries(b.kind||{}).filter(([k,v])=>/^[a-z_][a-z0-9_]{1,60}$/.test(k)&&typeof v==="string"&&v.length<40));
+    if(Object.keys(K).length){ try{ await ewCall(c,"POST","/call/product.template/write",null,{ids:[tmpl],args:[K],kwargs:{}}); kindSet=Object.values(K).join(", "); }catch(e){ kindSet="Fehler: "+String(e.message||e).slice(0,120); } }
+    const ex=ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",tmpl]],fields:["id"],limit:1}))[0]; if(ex) return {bom:ex.id,existed:true,kindSet};
     const bom=etronIdOf(await ewCall(c,"POST","/create/mrp.bom",null,{values:{product_tmpl_id:tmpl,product_qty:1,type}})); if(!bom) throw new Error("etron hat keine Nummer für die Stückliste zurückgegeben");
     await ewCall(c,"POST","/create/mrp.bom.line",null,{values:{bom_id:bom,product_id:comp,product_qty:qty}});
-    return {bom}; },
+    return {bom,kindSet}; },
 };
 async function etronWeb(action, data){ const c=await ewCfg(); if(!c||!c.key||!c.secret||!c.url) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
   const f=EW_ACTIONS[action]; if(!f) throw new Error("unbekannte Aktion");
@@ -2189,7 +2206,7 @@ function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").repl
     if(!found.length) continue; if(it.sub===undefined&&(R.items||[]).some(x=>x.label.startsWith(it.label+" / "))) continue;
     if(ht&&seen.has("T:"+ht)) continue; if(ht) seen.add("T:"+ht);
     const typ=ht||(it.sub?`${parent.replace(/\bDecks\b/,"Deck")} - ${label}`:label.replace(/\bDecks\b/,"Deck")); const tx=String(it.text||""), ci=tx.search(/contents|inhalt/i);
-    const n=/display/i.test(typ)?(((ci>=0?tx.slice(ci):tx).match(/(\d{1,3})\s*(?:play |collector |set |draft )?(?:boosters?|packs?)\b/i)||[])[1]||""):undefined;
+    const n=/display/i.test(typ)?((((ci>=0?tx.slice(ci):tx).match(/\b(\d{1,3})\s+(?:[^\s\n]+\s+){0,7}?(?:play |collector |set |draft )?(?:boosters?|packs?)\b/i)||[])[1])||(/collector/i.test(typ)?"12":"30")):undefined;
     for(const [lg,ean] of found){ const name=`MTG - ${set} ${typ} - ${lg}`; if(seen.has(name)) continue; seen.add(name);
       rows.push({name,ean:artNoEan(name)?"":ean,wotcEan:ean,lang:lg,supcode:sku[lg]||"",type:typ,ctx:`${it.label}: ${lg} ${ean}`,dispN:n,on:true,wpn:true}); } }
   return {set,rows}; }
@@ -2332,7 +2349,14 @@ function renderArtikel(pid){ pid=pid||null;
       ${ART.fix?.err?`<p class="bad">${esc(ART.fix.err)}</p>`:""}${ART.fix?.msg?`<p class="ok">${esc(ART.fix.msg)}</p>`:""}
       ${ART.fix?.items?(ART.fix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>Lief.-Nr.</th><th>EK</th></tr></thead><tbody>${ART.fix.items.map((x,i)=>`<tr><td><input type="checkbox" data-fixi="${i}" ${x.skip?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.skip?' <span class="muted">(hat den richtigen Lieferanten schon)</span>':""}</td><td class="mono">${esc(x.code)}</td><td>${x.price!=null?esc(String(x.price).replace(".",",")):""}</td></tr>`).join("")}</tbody></table></div>
       <p><button type="button" class="pri" id="fix-go">${ART.fix.items.filter(x=>!x.skip&&!x.off).length} Artikel umstellen</button></p>`:`<p class="muted">Keine Einkaufszeilen dieses Lieferanten ab ${esc(ART.fix.since)} gefunden.</p>`):""}
-    </details>`:""}</div>`}`;
+    </details>`:""}
+    <details id="art-setfixd" ${ART.sfix?"open":""}><summary><b>Displays als Set nachtragen</b> <span class="muted">(Display ohne Stückliste angelegt)</span></summary>
+      <p class="muted">Sucht Displays, die ab dem Datum angelegt wurden, und richtet sie wie die Vorlage (${esc(artSetRef()?.name||"Kamigawa-Display 2113000084647")}) als Set aus N Boostern ein, inkl. Produktart. Der Booster muss in etron schon existieren.</p>
+      <div class="row" style="gap:6px"><label>angelegt ab: <input type="date" id="sfix-since" value="${esc(ART.sfix?.since||new Date().toISOString().slice(0,10))}"></label><button type="button" id="sfix-find">Displays suchen</button></div>
+      ${ART.sfix?.err?`<p class="bad">${esc(ART.sfix.err)}</p>`:""}${ART.sfix?.msg?`<p>${ART.sfix.msg}</p>`:""}
+      ${ART.sfix?.items?(ART.sfix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Display</th><th>Booster</th><th>Anzahl</th></tr></thead><tbody>${ART.sfix.items.map((x,i)=>{ const dis=x.hasBom||!x.booster; return `<tr><td><input type="checkbox" data-sfixi="${i}" ${dis?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.hasBom?' <span class="muted">(ist schon ein Set)</span>':""}</td><td>${x.booster?esc(x.booster.name):'<span class="bad">kein passender Booster gefunden</span>'}</td><td><input data-sfixn="${i}" value="${esc(String(x.n))}" style="width:4em" ${dis?"disabled":""}></td></tr>`; }).join("")}</tbody></table></div>
+      <p><button type="button" class="pri" id="sfix-go">${ART.sfix.items.filter(x=>!x.hasBom&&x.booster&&!x.off).length} Displays als Set einrichten</button></p>`:`<p class="muted">Keine Displays ab ${esc(ART.sfix.since)} gefunden.</p>`):""}
+    </details></div>`}`;
   bindArtikel(); }
 
 // Display als Set aus N Boostern (Tommy, 28.11.): Booster mit anlegen, EK/VK aus dem Display ÷ N, Booster-EAN von WPN
@@ -2467,7 +2491,7 @@ async function artAppProduct(name, r, vk, extra={}){ const ex=Object.values(S.pr
   await write("products",id,{name,group:name.split("|")[0].trim(),variant:(name.split("|")[1]||"").trim(),release:extra.release||"",unit:"",game:extra.game||ART.f.game||NO_GAME,...link,...(vk!=null?{price:vk}:{}),received:null,supplierOrdered:extra.supplierOrdered??null,supplierConfirmed:null,archived:false},"set");
   return {id,note:"App-Produkt angelegt"}; }
 async function artSetRead(q){ try{ const r=await etronCall("art_bom_ref",{q}); const base=ART.ebase||"";
-    if(r.bom){ store("vb.artset",JSON.stringify({q,type:r.type,name:r.name,qty:r.qty,lines:r.lines})); return `<span class="ok">✓ ${esc(r.name)}: Stückliste Typ „${r.type==="phantom"?"Set":esc(r.type)}“, ${r.lines.map(l=>`${l.qty} × ${esc(l.name)}`).join(", ")||"ohne Bestandteile"}.</span> So werden neue Displays angelegt.`; }
+    if(r.bom){ store("vb.artset",JSON.stringify({q,type:r.type,name:r.name,qty:r.qty,lines:r.lines,kind:r.kind||{}})); return `<span class="ok">✓ ${esc(r.name)}: Stückliste Typ „${r.type==="phantom"?"Set":esc(r.type)}“, ${r.lines.map(l=>`${l.qty} × ${esc(l.name)}`).join(", ")||"ohne Bestandteile"}.</span> So werden neue Displays angelegt.`; }
     if(r.none) return `<span class="bad">${esc(r.name)} hat in etron keine Stückliste.</span> Dann ist das Set dort anders aufgebaut. Bitte „Diagnose kopieren“ und mir schicken.`;
     return `<span class="bad">Stücklisten nicht lesbar: ${esc(r.err)}</span>${r.set?.length?` Mögliche Set-Felder: ${esc(r.set.join("; "))}`:""} Bitte „Diagnose kopieren“ und mir schicken.`; }
   catch(e){ return `<span class="bad">✗ ${esc(e.message||e)}</span>`; } }
@@ -2479,9 +2503,9 @@ async function artBoosterSet(vals, disp, img, o){ const f=ART.f; o=o||{n:f.dispN
   try{ if(!bid&&bv.ean){ const [d]=await artDupes([bv]); const h=artHard(d)[0]; if(h){ bid=h.id; msg=` Booster gab es schon (${esc(h.name)}, ID ${h.id}${artLink(h.id)}).`; } }
     if(!bid){ const b=await artCreate(bv,null); bid=b.id; msg=` Booster angelegt: <a href="${esc(b.link||"")}" target="_blank" rel="noopener">„${esc(bv.name)}“</a> (ID ${b.id}, EK ${bv.ek??"-"}, VK ${bv.vk??"-"}${bv.ean?", EAN "+bv.ean:", ohne EAN"}).`; } }
   catch(e){ return ` <span class="bad">Booster nicht angelegt: ${esc(e.message||e)}</span>`; }
-  let R=artSetRef(); if(!R?.type){ await artSetRead(String(R?.q||"2113000084647")); R=artSetRef(); }
+  let R=artSetRef(); if(!R?.type||!R.kind){ await artSetRead(String(R?.q||"2113000084647")); R=artSetRef(); }
   if(!R?.type) return msg+` <span class="bad">Set nicht angelegt: Der Set-Aufbau konnte nicht aus etron gelesen werden. Bitte das Display in etron von Hand als Set aus ${n} Boostern einrichten und mir „Diagnose kopieren“ schicken.</span>`;
-  try{ const s=await etronCall("art_bom",{tmpl:disp.tmpl,comp:bid,qty:n,type:R.type}); return msg+(s.existed?` Das Display hatte schon eine Stückliste, nichts geändert.`:` ✓ Display ist jetzt ein Set aus ${n} × Booster.`); }
+  try{ const s=await etronCall("art_bom",{tmpl:disp.tmpl,comp:bid,qty:n,type:R.type,kind:R.kind||{}}); return msg+(s.existed?` Das Display hatte schon eine Stückliste.`:` ✓ Display ist jetzt ein Set aus ${n} × Booster.`)+(s.kindSet?` Produktart: ${esc(s.kindSet)}.`:""); }
   catch(e){ return msg+` <span class="bad">Set nicht angelegt: ${esc(e.message||e)}</span>`; } }
 async function artCreate(vals, img){ if(!vals.name) throw new Error("Name fehlt"); if(artNoEan(vals.name)) vals={...vals,ean:""}; return await etronCall("art_create",{...vals,...(img?{image:img}:{})}); }
 
@@ -2491,7 +2515,15 @@ function bindSupFix(){ const g=k=>$("#fix-"+k)?.value||""; const rd=()=>{ ART.fi
   app.querySelectorAll("[data-fixi]").forEach(cb=>cb.onchange=()=>{ ART.fix.items[+cb.dataset.fixi].off=!cb.checked; render(); });
   const go=$("#fix-go"); if(go) go.onclick=async()=>{ const ids=ART.fix.items.filter(x=>!x.skip&&!x.off).map(x=>x.id); if(!ids.length) return; if(go.dataset.ok!=="1"){ go.dataset.ok="1"; go.textContent=`Wirklich ${ids.length} Artikel auf den richtigen Lieferanten umstellen? Nochmal klicken`; return; }
     go.disabled=true; try{ const r=await etronCall("art_supfix",{from:ART.fix.from,to:ART.fix.to,since:ART.fix.since,ids,map:artMap()}); ART.fix.msg=`✓ ${r.n} Artikel umgestellt.`; ART.fix.items=null; }catch(e){ ART.fix.err=String(e.message||e); } render(); }; }
-function bindArtikel(){ const f=ART.f; bindSupFix(); app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x));
+function bindSetFix(){ const sd=$("#sfix-since"); if(sd) sd.onchange=()=>{ ART.sfix={...(ART.sfix||{}),since:sd.value,items:null,msg:""}; };
+  const fd=$("#sfix-find"); if(fd) fd.onclick=async()=>{ ART.sfix={...(ART.sfix||{}),since:$("#sfix-since").value,err:"",msg:""}; fd.disabled=true; try{ const r=await etronCall("art_setfix",{since:ART.sfix.since,dry:true}); ART.sfix.items=r.items; }catch(e){ ART.sfix.err=String(e.message||e); ART.sfix.items=null; } render(); };
+  app.querySelectorAll("[data-sfixi]").forEach(cb=>cb.onchange=()=>{ ART.sfix.items[+cb.dataset.sfixi].off=!cb.checked; render(); });
+  app.querySelectorAll("[data-sfixn]").forEach(inp=>inp.onchange=()=>{ ART.sfix.items[+inp.dataset.sfixn].n=parseInt(inp.value,10)||0; });
+  const go=$("#sfix-go"); if(go) go.onclick=async()=>{ const sel=ART.sfix.items.filter(x=>!x.hasBom&&x.booster&&!x.off); if(!sel.length) return; go.disabled=true; go.textContent="… richte ein";
+    let R=artSetRef(); if(!R?.type||!R.kind){ await artSetRead(String(R?.q||"2113000084647")); R=artSetRef(); } if(!R?.type){ ART.sfix.err="Set-Aufbau der Vorlage konnte nicht gelesen werden (Diagnose kopieren und mir schicken)."; return render(); }
+    try{ const r=await etronCall("art_setfix",{items:sel.map(x=>({tmpl:x.tmpl,comp:x.booster.id,n:x.n})),type:R.type,kind:R.kind||{}}); const ok=r.out.filter(x=>x.ok).length, bad=r.out.filter(x=>x.err);
+      ART.sfix.msg=`<span class="ok">✓ ${ok} Displays als Set eingerichtet${r.out.find(x=>x.kindSet)?` (Produktart: ${esc(r.out.find(x=>x.kindSet).kindSet)})`:""}.</span>${bad.length?` <span class="bad">${bad.length} Fehler: ${esc(bad.map(x=>x.err).join("; "))}</span>`:""}`; ART.sfix.items=null; }catch(e){ ART.sfix.err=String(e.message||e); } render(); }; }
+function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x));
   app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
     el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); });
   app.querySelectorAll("[data-amap]").forEach(el=>el.onchange=()=>{ const M=artMap(); M[el.dataset.amap]=el.type==="checkbox"?el.checked:el.value.trim(); const MS=artMapStored(); MS[el.dataset.amap]=M[el.dataset.amap]; store("vb.artmap",JSON.stringify(MS)); if(el.dataset.amap==="pub") render(); });
