@@ -2232,10 +2232,10 @@ const artHard = d => (d||[]).filter(x=>!x.hint), artHint = d => (d||[]).filter(x
 const artHintHtml = d => artHint(d).length?`<span class="muted">ähnlicher Name, bitte selbst prüfen: ${artHint(d).map(x=>`${esc(x.name)} (ID ${x.id})`).join("; ")}</span>`:"";
 // Aufräumen (Tommy, 28.11.): Produkte, die die Artikelanlage in der Vorbestellungs-App mit angelegt hat (etron verknüpft, ohne eine einzige Bestellung, heute angelegt)
 function artCleanList(){ const since=Date.now()-3*864e5; const used=new Set(Object.values(S.orders).map(o=>o.productId));
-  return Object.values(S.products).filter(p=>p.etronArtId&&!used.has(p.id)&&(p.updatedAt||0)>=since&&!/^p\d/.test(p.id)).sort((a,b)=>a.name.localeCompare(b.name,"de")); }
+  return Object.values(S.products).filter(p=>p.etronArtId&&!p.cleanKeep&&!used.has(p.id)&&(p.updatedAt||0)>=since&&!/^p\d/.test(p.id)).sort((a,b)=>a.name.localeCompare(b.name,"de")); }
 function artCleanHtml(){ const L=artCleanList(); if(!L.length) return "";
   return `<div class="panel"><h2>Aufräumen: mitangelegte Produkte in der Vorbestellungs-App</h2><p class="muted">Diese ${L.length} Produkte sind in den letzten Tagen in der Vorbestellungs-App entstanden, sind mit etron verknüpft und haben keine einzige Vorbestellung. Vermutlich hat die Artikelanlage sie mit angelegt (das passiert nicht mehr). Bitte nur die anhaken, die weg sollen; neue Vorbestellungs-Produkte ohne Bestellungen können auch dabei sein. Entfernen löscht sie nur aus der Vorbestellungs-App, in etron bleibt alles.</p>
-    <div class="tablebox"><table><thead><tr><th><input type="checkbox" id="artc-all"></th><th>Produkt in der App</th><th>etron-ID</th></tr></thead><tbody>${L.map(p=>`<tr><td><input type="checkbox" data-artc2="${esc(p.id)}"></td><td><a href="#produkt-${esc(p.id)}">${esc(p.name)}</a></td><td class="mono">${esc(p.etronArtId)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="tablebox"><table><thead><tr><th><input type="checkbox" id="artc-all"></th><th>Produkt in der App</th><th>etron-ID</th><th></th></tr></thead><tbody>${L.map(p=>`<tr><td><input type="checkbox" data-artc2="${esc(p.id)}"></td><td><a href="#produkt-${esc(p.id)}">${esc(p.name)}</a></td><td class="mono">${esc(p.etronArtId)}</td><td><button type="button" class="sm" data-artkeep="${esc(p.id)}">Behalten</button></td></tr>`).join("")}</tbody></table></div>
     <div class="row"><button type="button" class="danger" id="artc-go">${ART.cleanSure?"Wirklich aus der App entfernen?":"Ausgewählte aus der App entfernen"}</button></div></div>`; }
 // „Preorder einrichten“ (Tommy, 28.11.): einen etron-Artikel bewusst als Produkt in die Vorbestellungs-App übernehmen
 const artPreBtn = (id, code, name, vk, release) => ` <button type="button" class="sm" data-artpre="${esc(JSON.stringify({id,code:code||"",name,vk:vk??null,release:release||""}))}">Preorder einrichten</button>`;
@@ -2292,7 +2292,7 @@ function artMapHtml(){ const M=artMap(), R=ART.ref;
     ${R?.fields?.length?`<details><summary>Alle gelesenen Felder</summary><table>${R.fields.map(([k,x])=>`<tr><td class="mono">${esc(k)}</td><td>${esc(x)}</td></tr>`).join("")}</table></details>`:""}</details>`; }
 // Neues App-Produkt (oder vorhandenes gleichen Namens ohne etron-Verknüpfung) mit dem etron-Artikel verknüpfen
 async function artAppProduct(name, r, vk, extra={}){ const ex=Object.values(S.products).find(x=>x.name.toLowerCase()===name.toLowerCase());
-  const link={etronArtId:String(r.id),...(r.code?{articleNo:r.code}:{}),...(vk!=null?{etronPrice:vk}:{})};
+  const link={etronArtId:String(r.id),cleanKeep:true,...(r.code?{articleNo:r.code}:{}),...(vk!=null?{etronPrice:vk}:{})};
   if(ex){ if(ex.etronArtId&&String(ex.etronArtId)!==String(r.id)) return {id:ex.id,note:"App-Produkt gleichen Namens ist schon mit einem anderen etron-Artikel verknüpft, nicht geändert"};
     await write("products",ex.id,{...link,...(ex.price==null&&vk!=null?{price:vk}:{}),...(extra.supplierOrdered!=null&&ex.supplierOrdered==null?{supplierOrdered:extra.supplierOrdered}:{})}); return {id:ex.id,note:"mit vorhandenem App-Produkt verknüpft"}; }
   const id="p-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,50)+"-"+Date.now().toString(36).slice(-4);
@@ -2350,6 +2350,8 @@ function bindArtikel(){ const f=ART.f;
     wb.disabled=true; wb.textContent="… lese WPN"; try{ const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); const list=artWpnEans(o); ART.wpn={list,best:artWpnBest(list,f.bName),url}; if(ART.wpn.best&&!f.bEan) f.bEan=ART.wpn.best; }catch(e){ ART.wpn={err:String(e.message||e),list:[]}; } render(); };
   app.querySelectorAll("[data-wean]").forEach(b=>b.onclick=()=>{ f.bEan=b.dataset.wean; render(); });
   const sr=$("#art-setr"); if(sr) sr.onclick=async()=>{ const q=$("#art-setq").value.trim(); sr.disabled=true; sr.textContent="… lese"; ART.setRef=await artSetRead(q); render(); };
+  // „Behalten“ (Tommy, 29.11.): Produkt dauerhaft aus der Aufräumliste nehmen
+  app.querySelectorAll("[data-artkeep]").forEach(b=>b.onclick=async()=>{ if(await write("products",b.dataset.artkeep,{cleanKeep:true})){ toast("Bleibt, steht nicht mehr in der Aufräumliste."); render(); } });
   const ca=$("#artc-all"); if(ca) ca.onchange=()=>app.querySelectorAll("[data-artc2]").forEach(c=>c.checked=ca.checked);
   const cg=$("#artc-go"); if(cg) cg.onclick=async()=>{ const ids=[...app.querySelectorAll("[data-artc2]:checked")].map(c=>c.dataset.artc2); if(!ids.length) return toast("Nichts ausgewählt.");
     if(!ART.cleanSure){ ART.cleanSure=true; cg.textContent="Wirklich aus der App entfernen?"; return; } ART.cleanSure=false; let n=0;
