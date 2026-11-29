@@ -768,8 +768,15 @@ const ETRON_FILE = "etron-zugang.json";
 function extSend(msg){ return new Promise((ok,no)=>{ const rt=globalThis.chrome?.runtime; const miss=()=>no(Object.assign(new Error("Die etron-Erweiterung ist in diesem Browser nicht installiert oder ausgeschaltet (siehe Einstellungen → etron-Schnittstelle)."),{noext:true}));
   if(!rt?.sendMessage) return miss(); try{ rt.sendMessage(ETRON_EXT_ID,msg,r=>{ if(rt.lastError||!r) return miss(); ok(r); }); }catch(e){ miss(); } }); }
 // 1.12: Knöpfe auf heo/Cubegolem-Produktseiten legen Links in die Warteschlange der Erweiterung; die App holt sie hier ab (Tommy, 29.11.)
-async function extQueuePoll(){ if(!S.extOk||S.extOk===true||document.hidden||typeof betaOn!=="function"||!betaOn()||!/^1\.(1[2-9]|[2-9]\d)/.test(String(S.extOk))) return; let r; try{ r=await extSend({type:"queue_take"}); }catch(e){ return; }
-  const it=(r&&r.items)||[]; if(!it.length) return; const one=it.filter(x=>x.mode==="one").pop(), more=it.filter(x=>x.mode==="list");
+async function extQueuePoll(){ if(!S.extOk||S.extOk===true||typeof betaOn!=="function"||!betaOn()||!/^1\.(1[2-9]|[2-9]\d)/.test(String(S.extOk))) return;
+  if(EXTQ.busy) return; EXTQ.busy=true; try{ await extQueuePoll1(); } finally{ EXTQ.busy=false; } }
+const EXTQ={busy:false,cfg:null}; window.vbExtKick=()=>extQueuePoll();
+async function extQueuePoll1(){ // Schalter „Direkt anlegen“ an die Erweiterung melden (ab 1.15)
+  const auto=artAutoOn(); if(EXTQ.cfg!==auto&&/^1\.(1[5-9]|[2-9]\d)/.test(String(S.extOk))){ try{ await extSend({type:"cfg",auto}); EXTQ.cfg=auto; }catch(e){} }
+  let r; try{ r=await extSend({type:"queue_take"}); }catch(e){ return; }
+  let it=(r&&r.items)||[]; if(!it.length) return;
+  for(const x of it.filter(x=>x.mode==="auto")) await artAutoRun(x);
+  it=it.filter(x=>x.mode!=="auto"); if(!it.length) return; const one=it.filter(x=>x.mode==="one").pop(), more=it.filter(x=>x.mode==="list");
   if(more.length){ if(!ART.L||!ART.L.rows) artListSet([],"Von Lieferanten-Seiten gesammelt"); const have=new Set(ART.L.rows.map(r=>r.url)); let n=0;
     for(const x of more){ if(have.has(x.url)){ const r0=ART.L.rows.find(r=>r.url===x.url); if(r0&&x.vk) r0.vk=x.vk; continue; } have.add(x.url); ART.L.rows.push({name:x.name||x.url,url:x.url,on:true,...(x.vk?{vk:x.vk}:{}),st:'<span class="muted">gesammelt, Details noch nicht gelesen</span> '}); n++; } ART.L.checked=false; toast(`${n} Artikel zur Liste hinzugefügt. Dann „Details holen“ klicken.`,5000); }
   if(one){ ART.pendUrl=one.url; ART.pendVk=one.vk||null; }
@@ -2254,7 +2261,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.14 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.15 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
@@ -2328,10 +2335,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[4-9]|[2-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[5-9]|[2-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.14 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.14.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.15 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.15.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2348,6 +2355,7 @@ function renderArtikel(pid){ pid=pid||null;
   <div class="panel"><h2>Ein Artikel</h2>
     <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="Link (heo, Cubegolem, Blackfire), heo-Nr., EAN oder Blackfire-/Herstellernummer" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
     <p class="muted" id="art-scrst">${ART.scrSt}</p>
+    <label class="row" style="gap:8px"><input type="checkbox" id="art-auto" ${artAutoOn()?"checked":""}> <span><b>Direkt anlegen</b> über den Knopf auf der Lieferantenseite (Test). Die App muss dafür offen sein, auch im Hintergrund. Fehlt etwas Wichtiges, öffnet sich wie bisher die App.</span></label>
     <form class="form" id="art-f" autocomplete="off">
       <label class="wide">Name in etron<input data-af="name" value="${v("name")}" required></label>
       ${artMap().pub?`<label>Onlineshop-Kategorie${artSel("pub",Ls.pub,"– bitte wählen –")}${ART.pubAuto&&ART.f.pub===ART.pubAuto?'<span class="muted">Vorschlag aus dem Namen</span>':""}${ART.f.pub?"":'<span class="bad">noch keine gewählt</span>'}</label>`:""}
@@ -2510,6 +2518,37 @@ async function artRespFor(name, maker){ const k=artRespKey(name,maker); if(!k) r
   const q=norm(k.q), hit=items.find(x=>norm(x.name).startsWith(q))||items.find(x=>norm(x.name).includes(q))||null; const v=hit?{id:hit.id,name:hit.name}:null;
   if(v){ M[k.key]=v; store("vb.respmap",JSON.stringify(M)); } return v; }
 function artRespRemember(name, maker, id, n){ const k=artRespKey(name,maker); if(!k||!id) return; const M=artRespMap(); M[k.key]={id:+id,name:n||""}; store("vb.respmap",JSON.stringify(M)); }
+// Direkt von der Lieferantenseite anlegen (Tommy, 29.11.): Schalter in „Artikel anlegen“, Erweiterung 1.15. Die App (Tab im Hintergrund) liest die Seite,
+// prüft Dubletten und legt an; fehlt etwas Wichtiges oder ist es ein Magic-Display (Set aus Boostern), wird stattdessen die App mit allen Daten geöffnet.
+const artAutoOn = () => store("vb.autocreate")==="1";
+async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({type:"result_put",url,...o}).catch(()=>{});
+  const open=async msg=>{ ART.pendUrl=url; ART.pendVk=it.vk||null; await put({ok:false,msg,open:true}); if(location.hash!=="#etartikel") location.hash="#etartikel"; else render(); };
+  if(!etronOn()) return put({ok:false,msg:"etron-Verbindung in der App nicht bereit (Erweiterung/Zugang prüfen)."});
+  const saved=ART.f; try{
+    await put({ok:false,done:false,msg:"lese Seite"}); if(!ART.lists||ART.lists.err) await artLoadLists(); if(ART.lists?.err) return put({ok:false,msg:"etron-Auswahllisten nicht ladbar: "+ART.lists.err});
+    const d=artDef(), f={}; for(const k of ART_COMMON) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; ART.f=f;
+    const o=await artScrape(url); if(!o.name) return open("Auf der Seite wurden keine Artikeldaten gefunden"+(o.login?" (angemeldet?)":"")+". App geöffnet.");
+    for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]) f[k]=o[k]; f.mfrNo=o.mfrNo||""; f.maker=o.maker||"";
+    if(o.vk!=null) f.vk=String(vkRound(o.vk)).replace(".",","); if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; } else if(o.ek!=null) f.ekList=String(o.ek).replace(".",",");
+    if(isBf(url)) artPickSup(/blackfire/i); else if(isCube(url)) artPickSup(/cube\s*golem/i); else if(!artPickSup(/\bheo\b/i)) artPickHeo();
+    { const ap=artAutoPub(f.name); if(ap) f.pub=ap; } { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } }
+    const dn=artDispN({...o,url}), U=artDispUnit(f.name);
+    if(dn&&U==="Booster") return open(`Display mit ${dn} Boostern: bitte in der App anlegen (Set). App geöffnet.`);
+    if(it.vk){ const v0=String(it.vk).replace(".",","); if(dn) f.bVk=v0; else f.vk=v0; }
+    const vals=artVals(f);
+    if(dn){ const n=dn; Object.assign(vals,{name:artBoosterName(vals.name), ean:"", ekList:vals.ekList!=null?r2(vals.ekList/n):null, ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), minQty:n}); }
+    const miss=artMissing(vals,!!f.img).filter(m=>!(dn&&m==="EAN")); const hard=miss.filter(m=>["Name","Verkaufspreis","Einkaufspreis","Produktkategorie","Lieferant","Lieferanten-Nr.","Steuer"].includes(m));
+    if(hard.length) return open(`Es fehlt: ${hard.join(", ")}. App mit den gelesenen Daten geöffnet.`);
+    if(vals.vk!=null&&vals.ek!=null&&vals.vk/1.2<vals.ek) return open(`VK ${String(vals.vk).replace(".",",")} € liegt unter dem EK ${String(vals.ek).replace(".",",")} € (netto). Bitte in der App prüfen, App geöffnet.`);
+    await put({ok:false,done:false,msg:"prüfe Dubletten"}); const [dp]=await artDupes([vals]); const h=artHard(dp);
+    if(h.length) return put({ok:false,msg:`Gibt es in etron schon: „${h[0].name}“ (ID ${h[0].id}, ${h[0].why||"gleiche Nummer/EAN"}). Nichts angelegt.`,link:ART.ebase?`${ART.ebase}/web#id=${+h[0].id}&model=product.product&view_type=form`:""});
+    await put({ok:false,done:false,msg:"lege an"}); const img=f.img?await artImage(f.img):null; const res=await artCreate(vals,img);
+    if(!res.id) return put({ok:false,msg:"etron hat keine Artikel-ID zurückgegeben. Bitte in etron prüfen, nicht nochmal klicken."});
+    dlog("INFO",`Direkt angelegt: ID ${res.id}`);
+    const vt=vals.vk!=null&&vals.ek!=null?(()=>{ const net=vals.vk/1.2, m=net-vals.ek; return `, Marge ${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)`; })():"";
+    return put({ok:true,msg:`✓ In etron angelegt: „${vals.name}“ (ID ${res.id}${res.code?", Art.-Nr. "+res.code:""}), VK ${String(vals.vk).replace(".",",")} €${vt}${img?", mit Bild":", ohne Bild"}${miss.length?". Ohne: "+miss.join(", "):""}.`,link:res.link||""}); }
+  catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); }
+  finally{ ART.f=saved; } }
 // Blackfire-Suche (Erweiterung 1.13): erst EAN, dann Lieferanten-Nr.; Treffer mit passender EAN/Nr. bevorzugen
 async function artBfFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1[3-9]|[2-9]\d)/.test(ext)) throw new Error("Für die Blackfire-Suche braucht es Erweiterung 1.13.");
   const cache=(ART.bfQ=ART.bfQ||{}), base=location.hostname==="localhost"?"http://127.0.0.1:8792/bf/":"";
@@ -2605,6 +2644,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
     catch(e){ out.innerHTML=`<span class="bad">${esc(e.message||e)}</span>`; } };
   $("#art-clr").onclick=()=>{ const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; ART.wpn=null; ART.setRef=""; const p=S.products[ART.pid]; if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||""}); render(); };
   $("#art-url").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); $("#art-scr").click(); } };
+  { const au=$("#art-auto"); if(au) au.onchange=async()=>{ store("vb.autocreate",au.checked?"1":"0"); EXTQ.cfg=null; const ext=String(S.extOk||""); if(au.checked&&!/^1\.(1[5-9]|[2-9]\d)/.test(ext)) toast("Dafür braucht es Erweiterung 1.15 (Link oben).",6000); else { await extQueuePoll(); toast(au.checked?"Direkt anlegen ist an.":"Direkt anlegen ist aus, der Knopf öffnet wieder die App."); } }; }
   $("#art-scr").onclick=async()=>{ let url=String(f.url||"").trim();
     // Nummer statt Link (Tommy, 29.11.): EAN/Blackfire-Nr. (nur Ziffern) oder Lieferant Blackfire gewählt → Blackfire-Suche, sonst heo-Nummer
     if(/^[A-Z0-9][A-Z0-9.\-\/]{3,}$/i.test(url)){ const supN=((ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>String(x.id)===String(ART.f.supplier))||{}).name||"";

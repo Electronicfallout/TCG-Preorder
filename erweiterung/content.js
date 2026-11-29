@@ -10,6 +10,7 @@
     chrome.runtime.sendMessage({ type: 'queue_add', mode, url: location.href.split('#')[0], name: name(), ...(vk ? { vk } : {}) }, (r) => {
       btn.disabled = false;
       if (chrome.runtime.lastError || !r || r.error) { btn.textContent = 'Fehler'; setTimeout(() => { btn.textContent = old; }, 2500); return; }
+      if (r.auto) { btn.textContent = '… wird in etron angelegt'; btn.disabled = true; waitResult(btn, old); return; }
       if (mode === 'list') { btn.textContent = `✓ in der Liste (${r.n})`; setTimeout(() => { btn.textContent = old; }, 2500); }
       else { btn.textContent = '✓ App geöffnet'; setTimeout(() => { btn.textContent = old; }, 2500); }
     });
@@ -26,6 +27,18 @@
     if (!ek) { out.textContent = vk ? 'EK nicht erkannt' : ''; return; }
     if (!vk) { out.textContent = `EK${un ? ' je ' + un.u : ''} ${fmt(ek)} €`; return; }
     const net = vk / 1.2, m = net - ek; out.textContent = `EK ${fmt(ek)} € · Marge ${fmt(m)} € (${Math.round(m / net * 100)} %)`; out.style.color = m < 0 ? '#b00' : '#1a7f37'; };
+  // 1.15: Ergebnis der Direkt-Anlage abwarten (bis 3 Minuten) und anzeigen
+  const waitResult = (btn, old) => { const url = location.href.split('#')[0], t0 = Date.now();
+    const note = (txt, ok, link) => { let n = box && box.querySelector('[data-vbnote]'); if (!n && box) { n = document.createElement('div'); n.setAttribute('data-vbnote', '1'); n.style.cssText = 'position:absolute;right:0;bottom:calc(100% + 8px);max-width:420px;background:#fff;color:#222;border-radius:8px;padding:8px 10px;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:13px;line-height:1.35'; box.style.position = 'fixed'; box.appendChild(n); }
+      if (!n) return; n.textContent = txt; n.style.borderLeft = '4px solid ' + (ok ? '#1a7f37' : '#b00'); if (link) { const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = ' In etron öffnen'; a.style.color = '#1a7f37'; n.appendChild(a); }
+      const x = document.createElement('span'); x.textContent = ' ✕'; x.style.cssText = 'cursor:pointer;color:#888;margin-left:6px'; x.onclick = () => n.remove(); n.appendChild(x); };
+    const tick = () => chrome.runtime.sendMessage({ type: 'result_get', url }, (r) => {
+      if (chrome.runtime.lastError) r = null;
+      if (r && r.done) { btn.disabled = false; btn.textContent = r.ok ? '✓ angelegt' : old; note(r.msg || (r.ok ? 'Angelegt.' : 'Nicht angelegt.'), r.ok, r.link); setTimeout(() => { btn.textContent = old; }, 4000); return; }
+      if (r && r.msg) btn.textContent = '… ' + r.msg.slice(0, 40);
+      if (Date.now() - t0 > 180000) { btn.disabled = false; btn.textContent = old; note('Keine Rückmeldung von der App. Ist die App „TCG Vorbestellungen“ in Chrome offen?', false); return; }
+      setTimeout(tick, 1500); });
+    setTimeout(tick, 1500); };
   const show = () => {
     if (document.hidden) return; // Hintergrund-Tabs (Auslesen durch die App) bekommen keine Knöpfe
     const on = PRODUCT.test(location.href);
