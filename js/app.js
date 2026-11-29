@@ -2151,7 +2151,7 @@ function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").repl
   set=set.replace(/[\s:–-]+$/,"");
   for(const it of R.items||[]){ const label=lab(it.label.split(" / ").pop()), parent=lab(it.label.split(" / ")[0]); const lines=String(it.text||"").split(/\n/).map(x=>x.trim());
     const found=[]; for(const l of lines){ const re=/\b(EN|DE)\s*:\s*(\d{12,13})\b/g; let m; while((m=re.exec(l))) found.push([m[1].toUpperCase(),m[2]]); }
-    const hd=(it.heads||[]).map(clean).find(h=>h.startsWith(set+" ")&&h.length>set.length+2); const ht=hd?hd.slice(set.length+1).replace(/\s*[–—]\s*/g," - ").trim():"";
+    const full=clean(it.label.split(" / ").pop()), hd=it.sub&&full.startsWith(set+" ")?full:(it.heads||[]).map(clean).find(h=>h.startsWith(set+" ")&&h.length>set.length+2); const ht=hd?hd.slice(set.length+1).replace(/\s*[–—]\s*/g," - ").trim():"";
     if(!found.length) continue; if(!ht&&it.sub===undefined&&(R.items||[]).some(x=>x.label.startsWith(it.label+" / "))) continue;
     if(ht&&seen.has("T:"+ht)) continue; if(ht) seen.add("T:"+ht);
     const typ=ht||(it.sub?`${parent.replace(/\bDecks\b/,"Deck")} - ${label}`:label.replace(/\bDecks\b/,"Deck")); const tx=String(it.text||""), ci=tx.search(/contents|inhalt/i);
