@@ -2485,7 +2485,10 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
     try{ const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,n:String(o.text||"").length,head:String(o.text||"").slice(0,3000),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};
       const W=artWpnSet(o); ART.wpnSt=W.rows.length?`<span class="ok">✓ ${W.rows.length} Produkte mit EAN gefunden (${esc(W.set)}).</span> DE und EN sind vorausgewählt. Bitte Namen, EK und VK prüfen, dann „Mit etron abgleichen“.`:`<span class="bad">Auf der WPN-Seite wurden keine EAN gefunden.</span> Bitte „Diagnose kopieren“ und mir schicken.`;
-      if(W.rows.length){ if(!artPickSup(/cube\s*golem/i)) {} artListSet(W.rows,"WPN-Set",W.set); ART.L.wpn=true; return render(); } }
+      if(W.rows.length){ if(!artPickSup(/cube\s*golem/i)) {}
+        // zweiter WPN-Link (z. B. deutsche Seite): neue Zeilen an die vorhandene Liste anhängen statt sie zu ersetzen
+        if(ART.L?.wpn&&ART.L.rows){ const have=new Set(ART.L.rows.map(r=>(r.wotcEan||r.ean)+"|"+norm(r.name))); const add=W.rows.filter(r=>!have.has((r.wotcEan||r.ean)+"|"+norm(r.name))); ART.L.rows.push(...add.map(r=>({...r,st:""}))); ART.L.checked=false; ART.wpnSt+=` ${add.length} davon neu zur Liste hinzugefügt.`; if(ART.zimgs?.length) zipAssign(ART.L); return render(); }
+        artListSet(W.rows,"WPN-Set",W.set); ART.L.wpn=true; return render(); } }
     catch(e){ ART.wpnSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } render(); };
   const pk=$("#art-pok"); if(pk) pk.onclick=()=>{ const t=$("#art-paste").value; if(!t.trim()) return toast("Bitte zuerst die Bestellung in das Feld einfügen.");
     const x=artTextRows(t); if(x) artListSet(x.rows,x.kind,"eingefügter Text"); else artListLoad(parseCsv(t),"eingefügter Text"); $("#art-paste").value=""; };
