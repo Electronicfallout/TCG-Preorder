@@ -2376,12 +2376,19 @@ function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) retu
   let C=T?L2.filter(x=>T[1].test(String(x.name).split("/").pop())):L2; if(T&&!C.length) C=L2.filter(x=>T[1].test(String(x.name))); if(T&&!C.length) return "";
   let best=null, bs=T?-1e9:0; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; } } return best?String(best.id):""; }
 // Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
-function artFilterSel(sel, onEnter){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:9em;margin-right:6px"; sel.parentNode.insertBefore(inp,sel);
-  // onEnter (Knöpfe „für alle Zeilen“): bei genau einem Treffer sofort übernehmen, sonst Auswahl leer lassen, damit das Anklicken eines Treffers immer übernimmt (Tommy, 29.11.)
-  let firstHit=null; inp.oninput=()=>{ const q=inp.value.trim().toLowerCase(); let first=null, n=0; for(const o of sel.options){ const ok=!q||!o.value||o.text.toLowerCase().includes(q); o.hidden=!ok; if(ok&&o.value){ n++; if(!first) first=o; } } firstHit=first;
-    if(!onEnter){ if(first&&q){ sel.value=first.value; sel.dispatchEvent(new Event("change",{bubbles:true})); } return; }
-    if(first&&q&&n===1){ sel.value=first.value; sel.dispatchEvent(new Event("change",{bubbles:true})); } else sel.value=""; };
-  inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); if(onEnter&&firstHit&&inp.value.trim()){ sel.value=firstHit.value; sel.dispatchEvent(new Event("change",{bubbles:true})); } } }; }
+function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:9em;margin-right:6px"; sel.parentNode.insertBefore(inp,sel);
+  // Suche: filtert sofort; übernommen wird erst nach kurzer Tipp-Pause (bei genau einem Treffer bzw. ohne onEnter der erste Treffer) oder mit Enter/Anklicken.
+  // Nach dem Übernehmen wird neu gezeichnet: Fokus und Suchtext im neuen Feld wiederherstellen (Tommy, 29.11.)
+  const key=sel.id?"#"+sel.id:(sel.dataset.af?`select[data-af="${sel.dataset.af}"]`:""); let firstHit=null, n=0, tmr=null;
+  const filt=()=>{ const q=inp.value.trim().toLowerCase(); let first=null; n=0; for(const o of sel.options){ const ok=!q||!o.value||o.text.toLowerCase().includes(q); o.hidden=!ok; if(ok&&o.value){ n++; if(!first) first=o; } } firstHit=first; return q; };
+  const apply=(o)=>{ if(!o) return; const q=inp.value, had=document.activeElement===inp; sel.value=o.value; sel.dispatchEvent(new Event("change",{bubbles:true}));
+    if(had&&key) setTimeout(()=>{ const s2=document.querySelector(key), i2=s2&&s2.previousElementSibling; if(i2&&i2.tagName==="INPUT"&&i2!==inp){ i2.value=q; i2.focus(); i2.dispatchEvent(new CustomEvent("refilter")); } },0); };
+  inp.addEventListener("refilter",()=>{ filt(); });
+  for(const t of ["input","keydown","keyup","change"]) inp.addEventListener(t,e=>e.stopPropagation());
+  if(keepQ){ inp.value=keepQ; filt(); }
+  inp.oninput=()=>{ const q=filt(); clearTimeout(tmr); if(onEnter&&!(q&&n===1)) sel.value=""; if(!q) return;
+    tmr=setTimeout(()=>{ if(document.activeElement!==inp) return; if(onEnter){ if(n===1) apply(firstHit); } else if(firstHit&&firstHit.value!==sel.value) apply(firstHit); }, 900); };
+  inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); clearTimeout(tmr); if(firstHit&&inp.value.trim()) apply(firstHit); } }; }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
@@ -2423,7 +2430,7 @@ async function artBoosterSet(vals, disp, img, o){ const f=ART.f; o=o||{n:f.dispN
   catch(e){ return msg+` <span class="bad">Set nicht angelegt: ${esc(e.message||e)}</span>`; } }
 async function artCreate(vals, img){ if(!vals.name) throw new Error("Name fehlt"); if(artNoEan(vals.name)) vals={...vals,ean:""}; return await etronCall("art_create",{...vals,...(img?{image:img}:{})}); }
 
-function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(artFilterSel);
+function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x));
   app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
     el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); });
   app.querySelectorAll("[data-amap]").forEach(el=>el.onchange=()=>{ const M=artMap(); M[el.dataset.amap]=el.type==="checkbox"?el.checked:el.value.trim(); const MS=artMapStored(); MS[el.dataset.amap]=M[el.dataset.amap]; store("vb.artmap",JSON.stringify(MS)); if(el.dataset.amap==="pub") render(); });
