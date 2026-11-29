@@ -2403,12 +2403,13 @@ async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="tru
   const words=x=>norm(String(x||"").replace(/^MTG\s*-\s*/i,"").replace(/\s-\s(DE|EN)$/i,"")).split(/[^a-z0-9äöüß]+/).filter(w=>w.length>2);
   const want=words(r.name), lang=(r.lang||"").toLowerCase(), cache=(ART.cubeQ=ART.cubeQ||{});
   const ask=async q=>{ if(cache[q]) return cache[q]; const o=await extSend({type:"cubefind",q,url:localStorage.getItem("vb.cubesearch")||""}); if(o?.error) throw new Error(o.error); if(o?.login) throw new Error("Bei Cubegolem nicht angemeldet. Bitte in Chrome bei cubegolem.si einloggen und nochmal klicken."); return cache[q]=o; };
-  let o=await ask(r.wotcEan||r.ean); if(!o.hits?.length) o=await ask(words(r.name).join(" "));
-  if(!o.hits?.length) return ""; if(o.direct) return o.hits[0].url;
+  const pick=o=>{ if(!o?.hits?.length) return ""; if(o.direct) return o.hits[0].url;
   // Treffer nach Namens-Wörtern bewerten; die Such-Seite enthält auch Empfehlungen (base), die echten Treffer können aber auch dort stehen (neue Produkte)
   const setW=words(ART.L?.setName||"").filter(w=>w.length>3), need=Math.max(2,Math.ceil(want.length*0.6));
   let best=null, bs=-1; for(const h of o.hits){ const hw=new Set(words(decodeURIComponent(h.url.split("/product/")[1]||"").replace(/-/g," ")+" "+h.title)); let sc=want.filter(w=>hw.has(w)).length; if(setW.length&&!setW.some(w=>hw.has(w))) sc-=5; const tw=want.filter(w=>!setW.includes(w)&&w!=="the"); if(tw.length&&tw.filter(w=>hw.has(w)).length<Math.max(1,Math.ceil(tw.length*0.5))) sc-=5; for(const x of ["collector","prerelease","commander","premium","bundle","draft","display","secret","jumpstart"]) if(hw.has(x)&&!want.includes(x)) sc-=3; if(!h.base) sc+=0.7; if(lang&&hw.has(lang)) sc+=0.5; h.sc=sc; if(sc>bs){ bs=sc; best=h; } }
-  return best&&bs>=need?best.url:""; }
+  return best&&bs>=need?best.url:""; };
+  // erst per EAN; passt dort nichts (nur Empfehlungen), noch per Name suchen (Tommy, 29.11.)
+  return pick(await ask(r.wotcEan||r.ean)) || pick(await ask(words(r.name).filter(w=>w!=="the").join(" "))); }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
@@ -2649,8 +2650,8 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
   const det=$("#artl-det"); if(det) det.onclick=async()=>{ L.busy=true; L.stop=false; drawArtList(); let ok=0;
     for(const r of L.rows){ if(L.stop) break; if(!r.on||r.done) continue;
       // WPN-Liste ohne Link: Cubegolem per EAN suchen (Tommy, 29.11.); Commander-Decks haben alle dieselbe EAN -> Treffer nach Deck-Namen wählen
-      if(L.wpn&&r.url&&/banpresto/i.test(r.url)) r.url=""; if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
-      const url=r.url||(r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${isCube(url)?"Cubegolem":"heo"}-Seite`; drawArtList();
+      if(L.wpn&&r.url&&/banpresto/i.test(r.url)){ r.url=""; r.supcode=""; r.desc=""; r.img=""; r.pairs=null; r.textHead=""; } if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
+      const url=r.url||(!L.wpn&&r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${isCube(url)?"Cubegolem":"heo"}-Seite`; drawArtList();
       try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
         r.st=o.unavail?`<span class="bad">beim Lieferanten nicht mehr verfügbar${o.vk==null?", VK bitte selbst eintragen":""}</span> `:o.name||o.ean?'<span class="ok">✓ Details</span> ':(o.login?'<span class="bad">bei heo nicht angemeldet?</span> ':'<span class="bad">keine Daten gefunden</span> '); if(o.name||o.ean) ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung/.test(e.message||"")){ L.stop=true; } }
