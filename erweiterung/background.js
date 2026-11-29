@@ -247,7 +247,7 @@ function bfPrep() { const T = (el) => (el.innerText || el.textContent || '').rep
     if (done.some((d) => d.contains(el) || el.contains(d))) continue; try { el.click(); done.push(el); } catch (e) {} }
   return done.length; }
 // 1.17: Blackfire-Langtext = Text unter den Reitern „Description | Specifications“ (vor dem Umschalten), bis zu einem Folgeabschnitt
-function bfDescRead() { const t = document.body ? document.body.innerText : ''; const m = t.match(/\n\s*(?:DESCRIPTION|Description|BESCHREIBUNG|Beschreibung)\s*\n\s*(?:SPECIFICATIONS|Specifications|SPEZIFIKATIONEN|Spezifikationen)\s*\n/);
+function bfDescRead() { const t = document.body ? document.body.innerText : ''; const m = t.match(/(?:^|\n)[ \t]*(?:description|beschreibung)[ \t]*(?:\n[ \t]*|\t+|[ \t]{2,})(?:specifications|spezifikationen|technische daten)[ \t]*\n/i);
   if (!m) return ''; let s = t.slice(m.index + m[0].length, m.index + m[0].length + 6000);
   const e = s.search(/\n\s*(related products|similar products|you may also like|customers (who )?(also )?bought|recently viewed|newsletter|ähnliche (produkte|artikel)|passende (produkte|artikel)|zuletzt angesehen|kunden kauften auch)\b/i); if (e > 0) s = s.slice(0, e);
   return s.replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000); }
