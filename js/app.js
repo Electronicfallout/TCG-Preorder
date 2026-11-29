@@ -2300,7 +2300,10 @@ function artParseBf(o,T,P,pv,d){ const flat=T.replace(/[ \t\u00a0]+/g," ");
   // UVP/RRP aus „Specifications“
   if(o.vk==null){ const v=pv(/(rrp|srp|msrp|uvp|retail|recommended|empf)/)||(flat.match(/(?:RRP|SRP|MSRP|UVP|Recommended retail price|Retail price|empf\.? VK)[^\d\n]{0,30}(\d{1,5}(?:[.,]\d{3})*[.,]\d{2})/i)||[])[1]||""; if(v) o.vk=priceOf((v.match(/\d[\d.,]*/)||[""])[0]); }
   // Staffel („from 6 pieces -20 %“, „ab 6 Stück …“): nur als Hinweis, EK bleibt der Preis für 1 Stück
-  const st=(flat.match(/[^\n]{0,40}\b(?:from|ab)\s+\d{1,4}\s*(?:pieces?|pcs|stück|stk)[^\n]{0,40}/gi)||[]).map(x=>x.trim()).filter((x,i,a)=>a.indexOf(x)===i).slice(0,6); if(st.length) o.staffel=st.join(" · ");
+  const st=(flat.match(/[^\n]{0,40}\b(?:from|ab)\s+\d{1,4}\s*(?:pieces?|pcs|stück|stk)[^\n]{0,40}/gi)||[]).map(x=>x.trim()).filter((x,i,a)=>a.indexOf(x)===i).slice(0,6); // Popup „View volume discount“ (Tommy, 29.11.): Tabelle Quantity | UOM | Price | Discount, z. B. „1 Piece € 76,08 15,00%“
+  const vt=[...flat.matchAll(/(?:^|\n)\s*(\d{1,4})\s+(?:Piece|Pieces|Stück|Stk\.?|pcs|Box|Display|Case)?\s*€\s*(\d{1,5}(?:[.,]\d{3})*[.,]\d{2})\s+(\d{1,2}(?:[.,]\d{1,2})?)\s*%/gi)].map(m=>({n:+m[1],p:priceOf(m[2]),d:priceOf(m[3])})).filter((x,i,a)=>a.findIndex(y=>y.n===x.n)===i);
+  if(vt.length>1) st.unshift(...vt.map(x=>`ab ${x.n} Stk. ${x.p!=null?x.p.toFixed(2).replace(".",","):"?"} € (-${String(x.d).replace(".",",")} %)`)); o.volTab=vt;
+  if(st.length) o.staffel=st.slice(0,6).join(" · ");
   const rl=flat.match(/Release date\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i); if(rl) o.release=`${rl[3]}-${rl[2].padStart(2,"0")}-${rl[1].padStart(2,"0")}`;
   if(o.mfrNo) o.pairs.unshift(["product no. (hersteller)",o.mfrNo]); if(o.staffel) o.pairs.unshift(["staffel",o.staffel]); if(d.hidden) o.bfSpec=String(d.hidden).slice(0,1500); }
 // etron nimmt kein WebP/AVIF (Tommy, 28.11.): im Browser in PNG (mit Transparenz) bzw. JPG umwandeln, höchstens 1920 px
