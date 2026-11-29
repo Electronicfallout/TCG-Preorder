@@ -2168,10 +2168,12 @@ const isWpn = u => /^https:\/\/wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products
 function artPickSup(re){ const h=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>re.test(x.name)); if(h){ ART.f.supplier=String(h.id); artDefSave({supplier:ART.f.supplier}); return true; } return false; }
 // Display erkennen: „… Booster Display (30 Boosters)“ → 30
 function artDispN(o){ const nm=String(o.name||""), all=[nm,String(o.url||""),...(o.pairs||[]).map(p=>p.join(" "))].join(" \n ");
-  if(!/display/i.test(nm+" "+(o.url||""))) return 0; const m=all.match(/(\d{1,3})\s*(?:x\s*)?(?:-\s*)?(?:booster|packs?\b|päckchen)/i); const n=m?+m[1]:0; return n>=2&&n<=200?n:0; }
+  if(!/display/i.test(nm+" "+(o.url||""))) return 0; const m=all.match(/(\d{1,3})\s*(?:x\s*)?(?:-\s*)?(?:booster|packs?\b|päckchen|decks?\b|tins?\b|bundles?\b|blister)/i); const n=m?+m[1]:0; return n>=2&&n<=200?n:0; }
 // passender Booster zum Display in der Liste: „… Booster - EN“ oder „… Booster Pack - EN“ (WPN)
 const artIsBoosterOf = (b, d) => { const bn=artBoosterName(d); return [bn, bn.replace(/\bBooster\b(?!\s*Pack)/i,"Booster Pack")].some(x=>norm(x)===norm(b)); };
-const artBoosterName = n => String(n||"").replace(/\s*[-–(,]?\s*\d{1,3}\s*(?:x\s*)?(?:-\s*)?(?:boosters?|packs?|päckchen)\)?/ig,"").replace(/\bbooster[\s-]*display\b/ig,"Booster").replace(/\bdisplay\b/ig,"Booster").replace(/\s{2,}/g," ").trim();
+// Teiler auch für Decks/Tins (Tommy, 29.11.: „Structure Deck Display (8 Decks)“ → Einzel-Deck)
+const artDispUnit = n => { const t=String(n||""); return /\bdecks?\b/i.test(t)?"Deck":/\btins?\b/i.test(t)?"Tin":/\bbundles?\b/i.test(t)?"Bundle":/\bblister\b/i.test(t)?"Blister":"Booster"; };
+const artBoosterName = n => String(n||"").replace(/\s*[-–(,]?\s*\d{1,3}\s*(?:x\s*)?(?:-\s*)?(?:boosters?|packs?|päckchen|decks?|tins?|bundles?|blister)\)?/ig,"").replace(/\bbooster[\s-]*display\b/ig,"Booster").replace(/\s*\bdisplay\b/ig,m=>artDispUnit(n)==="Booster"?" Booster":"").replace(/^\s+/,"").replace(/\s{2,}/g," ").trim();
 // EAN-Kandidaten auf der WPN-Seite: 12/13-stellige Nummern mit dem Text davor
 function artWpnEans(o){ const T=String(o.text||""), out=[]; const re=/\b(\d{12,13})\b/g; let m;
   while((m=re.exec(T))&&out.length<40){ const ctx=T.slice(Math.max(0,m.index-120),m.index).split(/\n/).filter(x=>x.trim()).slice(-3).join(" · ").trim(); if(!out.some(x=>x.ean===m[1])) out.push({ean:m[1],ctx:ctx.slice(-140)}); }
@@ -2393,13 +2395,13 @@ function renderArtikel(pid){ pid=pid||null;
 // Display als Set aus N Boostern (Tommy, 28.11.): Booster mit anlegen, EK/VK aus dem Display ÷ N, Booster-EAN von WPN
 const artSetRef = () => { try{ return JSON.parse(store("vb.artset")||"null"); }catch(e){ return null; } };
 function artDispHtml(){ const f=ART.f; if(!f.dispN) return ""; const v=k=>esc(f[k]??""), n=parseInt(f.dispN,10)||0, vals=artVals(f), R=artSetRef(), W=ART.wpn;
-  const bek=vals.ek!=null&&n?r2(vals.ek/n):null;
-  return `<div class="note" style="margin:10px 0"><b>Display erkannt</b> <label class="row" style="gap:8px;display:inline-flex"><input type="checkbox" data-af="bOn" ${f.bOn?"checked":""}> Booster als eigenen Artikel mit anlegen und das Display als Set aus</label> <input data-af="dispN" value="${v("dispN")}" inputmode="numeric" style="width:4em"> Boostern
+  const bek=vals.ek!=null&&n?r2(vals.ek/n):null, U=artDispUnit(f.name), Us=U==="Booster"?"Boostern":U+"s";
+  return `<div class="note" style="margin:10px 0"><b>Display erkannt</b> <label class="row" style="gap:8px;display:inline-flex"><input type="checkbox" data-af="bOn" ${f.bOn?"checked":""}> ${U} als eigenen Artikel mit anlegen und das Display als Set aus</label> <input data-af="dispN" value="${v("dispN")}" inputmode="numeric" style="width:4em"> ${Us}
     ${f.bOn?`<div class="form" style="margin-top:8px">
-      <label class="wide">Name Booster<input data-af="bName" value="${v("bName")}"></label>
-      <label>EAN Booster<input data-af="bEan" value="${v("bEan")}" inputmode="numeric" placeholder="von WPN, falls vorhanden"></label>
-      <label>Verkaufspreis Booster<input data-af="bVk" value="${v("bVk")}" placeholder="${vals.vk!=null&&n?esc(String(vkRound(r2(vals.vk/n))).replace(".",",")):"Display-VK ÷ "+n}"></label>
-      <label>Einkaufspreis Booster<input value="${bek!=null?esc(String(bek).replace(".",",")):""}" disabled placeholder="Display-EK ÷ ${n}"></label>
+      <label class="wide">Name ${U}<input data-af="bName" value="${v("bName")}"></label>
+      <label>EAN ${U}<input data-af="bEan" value="${v("bEan")}" inputmode="numeric" placeholder="von WPN, falls vorhanden"></label>
+      <label>Verkaufspreis ${U}<input data-af="bVk" value="${v("bVk")}" placeholder="${vals.vk!=null&&n?esc(String(vkRound(r2(vals.vk/n))).replace(".",",")):"Display-VK ÷ "+n}"></label>
+      <label>Einkaufspreis ${U}<input value="${bek!=null?esc(String(bek).replace(".",",")):""}" disabled placeholder="Display-EK ÷ ${n}"></label>
       <label class="wide">WPN-Seite für die Booster-EAN<span class="row" style="gap:6px;flex-wrap:nowrap"><input data-af="wpn" value="${v("wpn")}" placeholder="https://wpn.wizards.com/en/products/…" style="flex:1"><button type="button" class="sm" id="art-wpn">EAN suchen</button></span></label>
       </div>${W?`<div class="muted" id="art-wpnr">${W.err?`<span class="bad">${esc(W.err)}</span>`:W.list.length?`Gefundene Nummern (bitte die richtige anklicken): ${W.list.map(x=>`<button type="button" class="sm${x.ean===W.best?" pri":""}" data-wean="${x.ean}" title="${esc(x.ctx)}">${x.ean}</button> <span>${esc(x.ctx.slice(-60))}</span>`).join("<br>")}`:"Auf der WPN-Seite wurde keine EAN gefunden."}</div>`:""}
       <p class="muted">Set-Aufbau wie bei: ${R?.type?`${esc(R.name)} (Stückliste Typ „${R.type==="phantom"?"Set":esc(R.type)}“)`:`<span class="bad">noch nicht gelesen</span>`} <input id="art-setq" value="${esc(R?.q||"2113000084647")}" style="width:12em" placeholder="Art.-Nr. eines Displays"> <button type="button" class="sm" id="art-setr">Aufbau aus etron lesen</button></p>
