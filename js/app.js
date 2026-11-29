@@ -2850,10 +2850,15 @@ function artGwParse(rows){ const hi=rows.slice(0,15).findIndex(r=>r.some(c=>/^ss
     const ean0=String(r[C.ean]??"").replace(/\D/g,"");
     // Sprache an den SS Code hängen (Tommy, 29.11.: „98-05 DE“ / „98-05 EN“): aus dem Namen, sonst aus dem Product Code (04… DE, 60… EN)
     const pc=String(r[C.code]??"").trim(), lg=/\((deutsch|deu|german|ger)\)|\bdeutsch\b/i.test(nm)?"DE":/\((english|eng)\)|\benglish\b/i.test(nm)?"EN":/^04/.test(pc)?"DE":/^60/.test(pc)?"EN":"", ssL=lg?ss+" "+lg:ss;
-    out.push({ss:ssL,ssBare:ss,lang:lg,pcode:pc,supcode:ssL,nameRaw:nm,name:artTitleCase(nm),qty,ean:qty>1?"":ean0,eanVE:qty>1?ean0:"",sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
+    out.push({ss:ssL,ssBare:ss,lang:lg,pcode:pc,supcode:ssL,nameRaw:nm,name:artGwPaintName(nm,String(r[C.race]??""))||artTitleCase(nm),qty,ean:qty>1?"":ean0,eanVE:qty>1?ean0:"",sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
   const em=artGwEanStored(); if(em) for(const r of out){ const e=artGwEanFor(r,em); if(e){ r.ean=e; r.eanSrc="Einzel-EAN-Liste"; } }
   return {rows:out,prices:prices.map(x=>x.h)}; }
 // Einzel-EAN-Liste (WH Colour Codes and Barcodes): Pack-SKU / Pack-Code / Pack-Barcode → Einzel-Barcode
+/* Farben (Tommy, 29.11.): Farbart bleibt im Namen („B: AVERLAND SUNSET 12ML ROW X6“ → „Base: Averland Sunset“), Größe/Packung fällt weg. Art aus Race („Paint - WH Colour - Base“). */
+function artGwPaintName(nm,race){ if(!/^paint\b/i.test(race||"")) return ""; const typ=String(race).split(/\s+-\s+/).pop().trim(); if(!typ||/paint/i.test(typ)) return "";
+  let n=String(nm).replace(/^\s*[A-Z]{1,10}\s*:\s*/,"");
+  n=n.replace(/\(?\s*\d+\s*-?\s*(pack|pck|pk)\s*\)?/ig,"").replace(/\brow\s*x\s*\d+\b/ig,"").replace(/\(?\s*\d+\s*(ml|g)\s*\)?/ig,"").replace(/\(\s*\)/g,"").replace(/\s{2,}/g," ").trim();
+  return n?typ.charAt(0).toUpperCase()+typ.slice(1).toLowerCase()+": "+artTitleCase(n):""; }
 function artGwEanMapRead(wb){ const map={}; let n=0, any=false; const dg=v=>String(v??"").replace(/\D/g,"");
   for(const nm of wb.SheetNames){ const R=XLSX.utils.sheet_to_json(wb.Sheets[nm],{header:1,defval:"",raw:false}); const hi=R.slice(0,5).findIndex(r=>r.some(c=>/individual (barcode|code)/i.test(String(c)))); if(hi<0) continue; any=true;
     const H=R[hi].map(c=>String(c).trim()); const ind=H.findIndex(h=>/individual barcode/i.test(h))>=0?H.findIndex(h=>/individual barcode/i.test(h)):H.findIndex(h=>/^barcode$/i.test(h)); if(ind<0) continue;
