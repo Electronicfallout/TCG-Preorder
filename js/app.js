@@ -2175,7 +2175,10 @@ function artWpnBest(list, bname){ const w=norm(bname||"").split(/\s+/).filter(x=
   let best=null, bs=-1; for(const x of list){ const c=norm(x.ctx); let s=w.filter(t=>c.includes(t)).length+(/booster/.test(c)?2:0)-(/display|box|case|bundle/.test(c)?2:0)+(de&&/german|deutsch|\bde\b/.test(c)?2:0)+(en&&/english|\ben\b/.test(c)?2:0); if(s>bs){ bs=s; best=x; } } return best?.ean||""; }
 
 async function artLoadLists(){ ART.loading=true; try{ ART.lists=await etronCall("art_lists",{}); }catch(e){ ART.lists={err:String(e.message||e)}; } ART.loading=false;
-  const f=ART.f; if(!f.supplier&&ART.L?.heo) artPickHeo(); render(); }
+  const f=ART.f; if(!f.supplier&&ART.L?.heo) artPickHeo();
+  // Steuer standardmäßig „UST_022 Normalsteuersatz 20%“ (Tommy, 29.11.)
+  if(!f.tax){ const t=(ART.lists?.tax||[]).find(x=>/UST_022/i.test(x.name))||(ART.lists?.tax||[]).find(x=>/normalsteuersatz\s*20/i.test(x.name)); if(t){ f.tax=String(t.id); artDefSave({tax:f.tax}); } }
+  render(); }
 function artPickHeo(){ const h=(ART.lists?.sup||[]).find(x=>/\bheo\b/i.test(x.name)); if(h) ART.f.supplier=String(h.id); }
 const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<select disabled><option>${ART.loading||!ART.lists?"… lädt aus etron":"in etron nicht verfügbar"}</option></select>`;
   return `<select data-af="${key}"><option value="">${empty}</option>${list.map(x=>`<option value="${x.id}" ${String(x.id)===String(v??"")?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`; };
