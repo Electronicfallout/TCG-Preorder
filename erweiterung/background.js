@@ -150,8 +150,10 @@ async function scrape(url) {
     }
     await wait(700);
     // 1.13: Blackfire – Reiter „Specifications“ und „View volume discount“ öffnen, damit EAN und Staffelpreise im Text stehen
-    if (/blackfire\.eu/i.test(url)) { try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: bfPrep }); await wait(1200); } catch (e) {} }
+    let bfDesc = '';
+    if (/blackfire\.eu/i.test(url)) { try { const [d0] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: bfDescRead }); bfDesc = (d0 && d0.result) || ''; await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: bfPrep }); await wait(1200); } catch (e) {} }
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extract });
+    if (bfDesc && res && res.result) res.result.bfDesc = bfDesc;
     return { ...(res && res.result || {}), timeout: !ready };
   } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
 }
@@ -244,6 +246,11 @@ function bfPrep() { const T = (el) => (el.innerText || el.textContent || '').rep
     const a = el.closest('a'); const h = a ? (a.getAttribute('href') || '') : ''; if (a && h && !/^(#|javascript:)/i.test(h)) continue;
     if (done.some((d) => d.contains(el) || el.contains(d))) continue; try { el.click(); done.push(el); } catch (e) {} }
   return done.length; }
+// 1.17: Blackfire-Langtext = Text unter den Reitern „Description | Specifications“ (vor dem Umschalten), bis zu einem Folgeabschnitt
+function bfDescRead() { const t = document.body ? document.body.innerText : ''; const m = t.match(/\n\s*(?:DESCRIPTION|Description|BESCHREIBUNG|Beschreibung)\s*\n\s*(?:SPECIFICATIONS|Specifications|SPEZIFIKATIONEN|Spezifikationen)\s*\n/);
+  if (!m) return ''; let s = t.slice(m.index + m[0].length, m.index + m[0].length + 6000);
+  const e = s.search(/\n\s*(related products|similar products|you may also like|customers (who )?(also )?bought|recently viewed|newsletter|ähnliche (produkte|artikel)|passende (produkte|artikel)|zuletzt angesehen|kunden kauften auch)\b/i); if (e > 0) s = s.slice(0, e);
+  return s.replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000); }
 // läuft in der heo-Seite
 function probe() { const h = document.querySelector('h1'); const t = (h && h.innerText || '').trim(); const n = (document.body && document.body.innerText || '').length;
   return { ready: t.length > 2 && !/loading|please wait|bitte warten/i.test(t) && n > 400, n }; }

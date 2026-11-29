@@ -2261,8 +2261,8 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.16 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
-function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.17 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+function artParse(d){ if(d&&d.bfDesc&&String(d.bfDesc).length>40) d={...d,desc:d.bfDesc}; const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
     const of=[].concat(prod.offers||[])[0]; if(of&&of.price!=null) o.ek=priceOf(String(of.price)); let im=[].concat(prod.image||[])[0]; if(im&&typeof im==="object") im=im.url; o.img=im||""; }
@@ -2335,10 +2335,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[6-9]|[2-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[7-9]|[2-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.16 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.16.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.17 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.17.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2358,6 +2358,7 @@ function renderArtikel(pid){ pid=pid||null;
     <label class="row" style="gap:8px"><input type="checkbox" id="art-auto" ${artAutoOn()?"checked":""}> <span><b>Direkt anlegen</b> über den Knopf auf der Lieferantenseite (Test). Die App muss dafür offen sein, auch im Hintergrund. Fehlt etwas Wichtiges, öffnet sich wie bisher die App.</span></label>
     <form class="form" id="art-f" autocomplete="off">
       <label class="wide">Name in etron<input data-af="name" value="${v("name")}" required></label>
+      <label>Kategorie${f.categ==="auto"&&f.name?` <span class="muted">→ ${esc((ART.lists?.cat||[]).find(x=>String(x.id)===artAutoCateg(f.name))?.name||"keine passende gefunden")}</span>`:""}${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke"},...Ls.cat]:null,"– Standard von etron –")}${f.categ==="auto"&&f.name&&!artAutoCateg(f.name)?'<span class="bad">bitte wählen</span>':""}</label>
       ${artMap().pub?`<label>Onlineshop-Kategorie${artSel("pub",Ls.pub,"– bitte wählen –")}${ART.pubAuto&&ART.f.pub===ART.pubAuto?'<span class="muted">Vorschlag aus dem Namen</span>':""}${ART.f.pub?"":'<span class="bad">noch keine gewählt</span>'}</label>`:""}
       <label>EAN / Barcode<input data-af="ean" value="${v("ean")}" inputmode="numeric"></label>
       <label>Lieferanten-Art.-Nr.<input data-af="supcode" value="${v("supcode")}"></label>
@@ -2657,13 +2658,13 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]){ f[k]=o[k]; got.push(k); } f.mfrNo=o.mfrNo||""; if(o.mfrNo) got.push("mfrNo");
       if(o.vk!=null){ f.vk=String(vkRound(o.vk)).replace(".",","); got.push("vk"); } if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; f.ek=""; got.push("ek"); } else if(o.ek!=null){ f.ekList=String(o.ek).replace(".",","); f.ek=""; got.push("ek"); }
       if(bf) artPickSup(/blackfire/i); else if(cube) artPickSup(/cube\s*golem/i); else if(!artPickSup(/\bheo\b/i)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); }
-      { const ap=artAutoPub(f.name); if(ap&&(!f.pub||f.pub===ART.pubAuto)){ f.pub=ap; ART.pubAuto=ap; } }
+      { const ap=artAutoPub(f.name); if(!f.pub||f.pub===ART.pubAuto){ f.pub=ap||""; ART.pubAuto=ap||""; } }
       f.maker=o.maker||""; { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; got.push("resp"); } }
       const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.bOn=!!dn; f.bName=dn?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
       // VK vom Knopf auf der Lieferantenseite (Tommy, 29.11.); bei Decks usw. ist er je Stück
-      if(ART.pendVk){ const pv0=String(ART.pendVk).replace(".",","); if(dn&&artDispUnit(f.name)!=="Booster") f.bVk=pv0; else { f.vk=pv0; if(!got.includes("vk")) got.push("vk"); } ART.pendVk=null; }
-      const nm={name:"Name",ean:"EAN",supcode:bf?"Blackfire-Nr.":cube?"Cubegolem-Nr.":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",resp:`Verantwortliche Person ${esc(f.respName||"")}`,mfrNo:`Herstellernummer ${esc(o.mfrNo||"")} (wird Herstellercode)`,vk:"Verkaufspreis (UVP, aufgerundet)",ek:"Einkaufspreis"};
-      ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${sn} angemeldet?).`:""}${o.vk==null?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}${o.staffel?` <b>Staffelrabatt:</b> ${esc(o.staffel)} (übernommen ist der Preis für 1 Stück).`:""}${bf&&!o.ean?" Keine EAN gefunden (Reiter „Specifications“), bitte prüfen.":""}`
+      if(ART.pendVk){ const pv0=String(ART.pendVk).replace(".",","); if(dn&&artDispUnit(f.name)!=="Booster") f.bVk=pv0; else { f.vk=pv0; const i=got.indexOf("vk"); if(i>=0) got.splice(i,1); got.push("vkBtn"); } ART.pendVk=null; }
+      const nm={name:"Name",ean:"EAN",supcode:bf?"Blackfire-Nr.":cube?"Cubegolem-Nr.":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",resp:`Verantwortliche Person ${esc(f.respName||"")}`,mfrNo:`Herstellernummer ${esc(o.mfrNo||"")} (wird Herstellercode)`,vk:"Verkaufspreis (UVP, aufgerundet)",vkBtn:"Verkaufspreis (von dir eingetragen)",ek:"Einkaufspreis"};
+      ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${sn} angemeldet?).`:""}${o.vk==null&&!got.includes("vkBtn")?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}${o.staffel?` <b>Staffelrabatt:</b> ${esc(o.staffel)} (übernommen ist der Preis für 1 Stück).`:""}${bf&&!o.ean?" Keine EAN gefunden (Reiter „Specifications“), bitte prüfen.":""}`
         : `<span class="bad">Auf der Seite wurden keine Artikeldaten gefunden.</span>${o.login?` Bitte in Chrome bei ${sn} anmelden und noch einmal versuchen.`:""}`;
       if(o.pairs.length) ART.scrSt+=` <details><summary>Gelesene Angaben anzeigen</summary><table>${o.pairs.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(x.slice(0,120))}</td></tr>`).join("")}</table></details>`;
       if(bf) ART.bfDiag={url,supcode:o.supcode||"",mfrNo:o.mfrNo||"",ean:o.ean||"",ekList:o.ekList,ekNet:o.ekNet,disc:o.disc,vk:o.vk,staffel:o.staffel||"",release:o.release||"",img:o.img||"",imgs:(ART.lastImgs||[]).slice(0,6),prices:o.textHead||"",spec:o.bfSpec||""};
