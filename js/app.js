@@ -2198,7 +2198,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.10 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.11 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
@@ -2252,10 +2252,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(1[1-9]|[2-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.10 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.10.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.11 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.11.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2372,7 +2372,7 @@ function artAutoCateg(name){ const n=" "+String(name).toLowerCase()+" "; let bes
 // Onlineshop-Kategorie aus dem Namen vorschlagen (Tommy, 29.11.): „Sleeves“ → Standard Sleeves, „Playmat/Play-Mat“ → Playmats usw.
 const artSing = w => w.replace(/(ies)$/,"y").replace(/(?<!s)s$/,"");
 // Produkttyp hat Vorrang vor Spiel/Marke (Tommy, 29.11.: Sidewinder „Middle-earth“ landete bei Games Workshop, Play-Mats bei Magic)
-const ART_TYPES=[[/sleeve|hüllen/i,/sleeve|hüllen/i],[/play-?\s?mat|spielmatte|playmat/i,/play-?\s?mat|spielmatte/i],[/deck\s?-?box|deck\s?case|sidewinder|boulder|flip.?n.?tray|arkhive|deckbox|commander's deck case/i,/deck\s?-?box|deck\s?case|aufbewahrung/i],
+const ART_TYPES=[/* TCG-Produkte (Tommy, 29.11.: Prerelease vor Booster); weich = sonst normale Wortwertung */[/prerelease|pre-release/i,/prerelease|pre-release/i,1],[/display/i,/display/i,1],[/commander/i,/commander/i,1],[/bundle/i,/bundle/i,1],[/booster/i,/booster/i,1],[/sleeve|hüllen/i,/sleeve|hüllen/i],[/play-?\s?mat|spielmatte|playmat/i,/play-?\s?mat|spielmatte/i],[/deck\s?-?box|deck\s?case|sidewinder|boulder|flip.?n.?tray|arkhive|deckbox|commander's deck case/i,/deck\s?-?box|deck\s?case|aufbewahrung/i],
   [/zipfolio|binder|album|portfolio|sammelmappe|ordner/i,/binder|album|portfolio|mappe|ordner/i],[/\bdice\b|würfel|spindown/i,/dice|würfel/i],[/toploader|one-?touch|magnetic|card case/i,/toploader|one.?touch|magnet|card case|kartenschutz/i],[/\btokens?\b/i,/token/i],[/storage|case|tray/i,/aufbewahrung|storage|case/i]];
 const ART_GAMES=[/yu-?gi-?oh/i,/pok[eé]mon/i,/one piece/i,/\bmagic\b|\bmtg\b/i,/lorcana/i,/digimon/i,/flesh (and|&) blood/i,/star wars/i,/riftbound|league of legends/i,/sorcery/i,/dragon ?ball/i,/games workshop|warhammer|middle-earth|herr der ringe/i,/weiss|schwarz/i,/union arena/i,/altered/i,/final fantasy/i,/gundam/i,/vanguard/i];
 function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) return ""; const nm=String(name);
@@ -2382,7 +2382,7 @@ function artAutoPub(name){ const L=ART.lists?.pub||[]; if(!L.length||!name) retu
   const score=x=>{ const seg=String(x.name).toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim(); const ws=[...new Set(seg.split(" ").filter(w=>w.length>=4).map(artSing))]; const hit=ws.filter(w=>n.includes(" "+w+" ")).length;
     return hit*10-(ws.length-hit)+(/standard/.test(seg)&&!/small|japan|mini/i.test(nm)?3:0)+(ART_GAMES.some(g=>g.test(x.name)&&g.test(nm))?4:0); };
   const T=ART_TYPES.find(([re])=>re.test(nm)); const L2=L.filter(okGame);
-  let C=T?L2.filter(x=>T[1].test(String(x.name).split("/").pop())):L2; if(T&&!C.length) C=L2.filter(x=>T[1].test(String(x.name))); if(T&&!C.length) return "";
+  let C=T?L2.filter(x=>T[1].test(String(x.name).split("/").pop())):L2; if(T&&!C.length) C=L2.filter(x=>T[1].test(String(x.name))); if(T&&!C.length){ if(!T[2]) return ""; C=L2; }
   let best=null, bs=T?-1e9:0; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; } } return best?String(best.id):""; }
 // Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
 function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:9em;margin-right:6px"; sel.parentNode.insertBefore(inp,sel);
@@ -2399,14 +2399,16 @@ function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; s
     tmr=setTimeout(()=>{ if(document.activeElement!==inp) return; if(onEnter){ if(n===1) apply(firstHit); } else if(firstHit&&firstHit.value!==sel.value) apply(firstHit); }, 900); };
   inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); clearTimeout(tmr); if(firstHit&&inp.value.trim()) apply(firstHit); } }; }
 // Cubegolem-Suche über die Erweiterung (1.9): erst EAN, dann Name; bester Treffer nach Namens-Wörtern
-async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1\d)/.test(ext)) throw new Error("Für die Cubegolem-Suche braucht es Erweiterung 1.10.");
+async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1[1-9]|[2-9]\d)/.test(ext)) throw new Error("Für die Cubegolem-Suche braucht es Erweiterung 1.11.");
   const words=x=>norm(String(x||"").replace(/^MTG\s*-\s*/i,"").replace(/\s-\s(DE|EN)$/i,"")).split(/[^a-z0-9äöüß]+/).filter(w=>w.length>2);
   const want=words(r.name), lang=(r.lang||"").toLowerCase(), cache=(ART.cubeQ=ART.cubeQ||{});
-  const ask=async q=>{ if(cache[q]) return cache[q]; const o=await extSend({type:"cubefind",q,url:localStorage.getItem("vb.cubesearch")||""}); if(o?.error) throw new Error(o.error); return cache[q]=o; };
+  const ask=async q=>{ if(cache[q]) return cache[q]; const o=await extSend({type:"cubefind",q,url:localStorage.getItem("vb.cubesearch")||""}); if(o?.error) throw new Error(o.error); if(o?.login) throw new Error("Bei Cubegolem nicht angemeldet. Bitte in Chrome bei cubegolem.si einloggen und nochmal klicken."); return cache[q]=o; };
   let o=await ask(r.wotcEan||r.ean); if(!o.hits?.length) o=await ask(words(r.name).join(" "));
-  if(!o.hits?.length) return ""; if(o.hits.length===1) return o.hits[0].url;
-  let best=null, bs=-1; for(const h of o.hits){ const hw=new Set(words(decodeURIComponent(h.url.split("/product/")[1]||"")+" "+h.title)); let sc=want.filter(w=>hw.has(w)).length; if(lang&&hw.has(lang)) sc+=0.5; if(sc>bs){ bs=sc; best=h; } }
-  return best?.url||""; }
+  if(!o.hits?.length) return ""; if(o.direct) return o.hits[0].url;
+  // Treffer nach Namens-Wörtern bewerten; die Such-Seite enthält auch Empfehlungen (base), die echten Treffer können aber auch dort stehen (neue Produkte)
+  const setW=words(ART.L?.setName||"").filter(w=>w.length>3), need=Math.max(2,Math.ceil(want.length*0.6));
+  let best=null, bs=-1; for(const h of o.hits){ const hw=new Set(words(decodeURIComponent(h.url.split("/product/")[1]||"").replace(/-/g," ")+" "+h.title)); let sc=want.filter(w=>hw.has(w)).length; if(setW.length&&!setW.some(w=>hw.has(w))) sc-=5; const tw=want.filter(w=>!setW.includes(w)&&w!=="the"); if(tw.length&&tw.filter(w=>hw.has(w)).length<Math.max(1,Math.ceil(tw.length*0.5))) sc-=5; for(const x of ["collector","prerelease","commander","premium","bundle","draft","display","secret","jumpstart"]) if(hw.has(x)&&!want.includes(x)) sc-=3; if(!h.base) sc+=0.7; if(lang&&hw.has(lang)) sc+=0.5; h.sc=sc; if(sc>bs){ bs=sc; best=h; } }
+  return best&&bs>=need?best.url:""; }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
@@ -2596,7 +2598,7 @@ function artListLoad(rows, src){ rows=(rows||[]).map(r=>r.map(x=>x instanceof Da
 function artListApply(){ const L=ART.L; const body=L.hasHead?L.raw.slice(1):L.raw; const g=(r,k)=>L.map[k]!=null?String(r[L.map[k]]||"").trim():"";
   L.rows=body.slice(0,300).map(r=>({name:g(r,"name"),supcode:g(r,"supcode"),code:g(r,"code"),ean:g(r,"ean").replace(/\D/g,""),ek:priceOf(g(r,"ek")),vk:priceOf(g(r,"vk")),qty:parseInt(g(r,"qty"),10)||null,release:g(r,"release")?isoFix(g(r,"release")):"",on:true,st:""})).filter(r=>r.name||r.supcode||r.code||r.ean);
   L.checked=false; L.more=Math.max(0,body.length-300); }
-function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),heo:/^heo/.test(kind),rows:rows.map(r=>({...r,on:true,st:""})),checked:false}; if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
+function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),rows:rows.map(r=>({...r,on:true,st:""})),checked:false}; if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
   if(/^heo/.test(kind)) setTimeout(()=>$("#artl-det")?.click(),300); }
 function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; if(!ART.lists?.cat&&!ART.loading&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; setTimeout(()=>artLoadLists(),0); } for(const r of L.rows){ if(r.done) continue; if(!r.pub||r.pub===r.pubAuto){ const ap=artAutoPub(r.name); if(ap){ r.pub=ap; r.pubAuto=ap; } }
@@ -2647,7 +2649,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
   const det=$("#artl-det"); if(det) det.onclick=async()=>{ L.busy=true; L.stop=false; drawArtList(); let ok=0;
     for(const r of L.rows){ if(L.stop) break; if(!r.on||r.done) continue;
       // WPN-Liste ohne Link: Cubegolem per EAN suchen (Tommy, 29.11.); Commander-Decks haben alle dieselbe EAN -> Treffer nach Deck-Namen wählen
-      if(L.wpn&&r.url&&/banpresto/i.test(r.url)) r.url=""; if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung/.test(e.message||"")){ L.stop=true; } } drawArtList(); }
+      if(L.wpn&&r.url&&/banpresto/i.test(r.url)) r.url=""; if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
       const url=r.url||(r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${isCube(url)?"Cubegolem":"heo"}-Seite`; drawArtList();
       try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
         r.st=o.unavail?`<span class="bad">beim Lieferanten nicht mehr verfügbar${o.vk==null?", VK bitte selbst eintragen":""}</span> `:o.name||o.ean?'<span class="ok">✓ Details</span> ':(o.login?'<span class="bad">bei heo nicht angemeldet?</span> ':'<span class="bad">keine Daten gefunden</span> '); if(o.name||o.ean) ok++; }
