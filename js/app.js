@@ -2151,8 +2151,10 @@ function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").repl
   set=set.replace(/[\s:–-]+$/,"");
   for(const it of R.items||[]){ const label=lab(it.label.split(" / ").pop()), parent=lab(it.label.split(" / ")[0]); const lines=String(it.text||"").split(/\n/).map(x=>x.trim());
     const found=[]; for(const l of lines){ const re=/\b(EN|DE)\s*:\s*(\d{12,13})\b/g; let m; while((m=re.exec(l))) found.push([m[1].toUpperCase(),m[2]]); }
-    if(!found.length) continue; if(it.sub===undefined&&(R.items||[]).some(x=>x.label.startsWith(it.label+" / "))) continue;
-    const typ=it.sub?`${parent.replace(/\bDecks\b/,"Deck")} - ${label}`:label.replace(/\bDecks\b/,"Deck"); const tx=String(it.text||""), ci=tx.search(/contents|inhalt/i);
+    const hd=(it.heads||[]).map(clean).find(h=>h.startsWith(set+" ")&&h.length>set.length+2); const ht=hd?hd.slice(set.length+1).replace(/\s*[–—]\s*/g," - ").trim():"";
+    if(!found.length) continue; if(!ht&&it.sub===undefined&&(R.items||[]).some(x=>x.label.startsWith(it.label+" / "))) continue;
+    if(ht&&seen.has("T:"+ht)) continue; if(ht) seen.add("T:"+ht);
+    const typ=ht||(it.sub?`${parent.replace(/\bDecks\b/,"Deck")} - ${label}`:label.replace(/\bDecks\b/,"Deck")); const tx=String(it.text||""), ci=tx.search(/contents|inhalt/i);
     const n=/display/i.test(typ)?(((ci>=0?tx.slice(ci):tx).match(/(\d{1,3})\s*(?:play |collector |set |draft )?(?:boosters?|packs?)\b/i)||[])[1]||""):undefined;
     for(const [lg,ean] of found){ const name=`MTG - ${set} ${typ} - ${lg}`; if(seen.has(name)) continue; seen.add(name);
       rows.push({name,ean:artNoEan(name)?"":ean,wotcEan:ean,lang:lg,type:typ,ctx:`${it.label}: ${lg} ${ean}`,dispN:n,on:true,wpn:true}); } }
@@ -2187,7 +2189,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.6 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.7 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
@@ -2241,10 +2243,10 @@ function renderArtikel(pid){ pid=pid||null;
   if(!ART.lists&&!ART.loading) artLoadLists();
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([6-9]|1\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([7-9]|1\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.6 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.6.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.7 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.7.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2508,7 +2510,7 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
-    try{ let TB=null, tbErr=""; try{ TB=await extSend({type:"tabs",url}); if(TB?.error) tbErr=TB.error; }catch(e){ tbErr=String(e.message||e); } ART.wpnTabs={err:tbErr||TB?.err||"",mode:TB?.mode||"",tiles:TB?.tiles||[],n:TB?.items?.length||0}; if(TB?.items?.length){ const W=artWpnTabs(TB); ART.wpnRaw={tabs:TB.items.map(x=>({l:x.label,h:x.heads,e:(String(x.text).match(/\b[A-Z]{2}\s*:\s*\d{12,13}/g)||[]).slice(0,8)})),h1:TB.h1};
+    try{ let TB=null, tbErr=""; try{ TB=await extSend({type:"tabs",url}); if(TB?.error) tbErr=TB.error; }catch(e){ tbErr=String(e.message||e); } ART.wpnTabs={err:tbErr||TB?.err||"",mode:TB?.mode||"",tiles:TB?.tiles||[],n:TB?.items?.length||0}; if(TB?.items?.length){ const W=artWpnTabs(TB); ART.wpnRaw={tabs:TB.items.map(x=>({l:x.label,h:x.heads,d:x.dbg,e:(String(x.text).match(/\b[A-Z]{2}\s*:\s*\d{12,13}/g)||[]).slice(0,8)})),h1:TB.h1};
         if(W.rows.length){ ART.wpnSt=`<span class="ok">✓ ${W.rows.length} Produkte (DE/EN) aus ${TB.items.length} Reitern gelesen (${esc(W.set)}).</span> Bitte Namen, EK und VK prüfen, dann „Mit etron abgleichen“.`; artPickSup(/cube\s*golem/i);
           if(ART.L?.wpn&&ART.L.rows){ const have=new Set(ART.L.rows.map(r=>norm(r.name))); ART.L.rows.push(...W.rows.filter(r=>!have.has(norm(r.name))).map(r=>({...r,st:""}))); ART.L.checked=false; } else { artListSet(W.rows,"WPN-Set",W.set); ART.L.wpn=true; } if(ART.zimgs?.length) zipAssign(ART.L); return render(); } }
       const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,url:o.url,n:String(o.text||"").length,head:String(o.text||"").slice(0,6000),links:(o.links||[]).slice(0,60),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};

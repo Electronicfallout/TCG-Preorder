@@ -80,8 +80,31 @@ async function clickTabs() {
     try { el.click(); } catch (e) { continue; } await sleep(1600); items.push({ label, ...snap() });
     // Unter-Reiter (z. B. 4 Commander-Decks)
     const sub = tiles().filter((x) => !first.some((f) => T(f) === T(x)) && !done.has(label + ' / ' + T(x)));
+    if (!sub.length && /^\d+\s/.test(label)) { const D = (await subDecks(sleep, T, first, items[items.length - 1])).slice(0, +label.match(/^\d+/)[0] + 1); for (const it of D) items.push({ ...it, label: label + ' / ' + it.sub }); continue; }
     for (const s2 of sub.slice(0, 12)) { const l2 = label + ' / ' + T(s2); done.add(l2); try { s2.click(); } catch (e) { continue; } await sleep(1600); items.push({ label: l2, sub: T(s2), ...snap() }); } }
   return { url: location.href, h1: T(document.querySelector('h1')), items, tiles: first.map(T) };
+}
+// 1.7: Unter-Reiter (z. B. 4 Commander-Decks): kleine Bild-Kacheln ohne Text oder kurze neue Textzeilen; jede anklicken, wenn sich die Überschrift ändert, merken
+async function subDecks(sleep, T, first, cur) {
+  const heads = () => [...document.querySelectorAll('h1,h2,h3')].map(T).filter(Boolean).slice(0, 8);
+  const snap = () => ({ heads: heads(), text: (document.body.innerText || '').slice(0, 30000) });
+  const firstEls = new Set(first); const inFirst = (el) => first.some((f) => f === el || f.contains(el) || el.contains(f));
+  const clickable = (el) => el.matches('button,a,[role=tab],[role=button],[role=option],[tabindex],li') || getComputedStyle(el).cursor === 'pointer';
+  const cands = [];
+  for (const el of document.querySelectorAll('button,a,[role=tab],[role=button],[role=option],[tabindex],li,div,figure,img')) {
+    if (el.closest('header,nav,footer') || inFirst(el)) continue; if (!clickable(el)) continue;
+    const r = el.getBoundingClientRect(); if (r.width < 30 || r.height < 30 || r.width > 600) continue;
+    const t = T(el); if (t.length > 60 || /download|log ?in|more about|sign|support/i.test(t)) continue;
+    const a = el.closest('a[href]'); if (a && !/^#|^javascript:/i.test(a.getAttribute('href') || '') && a.href.split('#')[0] !== location.href.split('#')[0]) continue; if (cands.some((c) => c.contains(el))) continue;
+    for (let i = cands.length - 1; i >= 0; i--) if (el.contains(cands[i])) cands.splice(i, 1);
+    cands.push(el); }
+  const dbg = cands.slice(0, 20).map((el) => (el.tagName + ':' + (T(el) || (el.querySelector('img') || el).getAttribute('alt') || '')).slice(0, 50));
+  if (cur) cur.dbg = dbg;
+  const out = [], seenH = new Set([(cur && cur.heads || []).join('|')]);
+  for (const el of cands.slice(0, 16)) { try { el.click(); } catch (e) { continue; } await sleep(1400); const S = snap(); const key = S.heads.join('|');
+    if (seenH.has(key)) continue; seenH.add(key); const h = S.heads.find((x) => /[–—-]/.test(x)) || S.heads[2] || '';
+    out.push({ sub: (h.split(/[–—]/).pop() || T(el) || 'Deck ' + (out.length + 1)).trim(), ...S }); }
+  return out;
 }
 // 1.6: Reiter ohne Bild/Knopf: Reiter-Namen aus dem Seitentext (zwischen Set-Name und „Set + Produkt“-Überschrift), Element mit genau diesem Text anklicken
 async function clickByText(sleep, T) {
