@@ -2896,6 +2896,8 @@ function artGwMargeHtml(r){ const m=artGwMarge(r); if(m==null) return "–"; ret
 // Mindestbestand je nach Auswahl (Tommy, 29.11.)
 const artGwPaint = r => /\bpaint\b|farbe/i.test(r.race+" "+r.sys);
 const artGwMinQ = r => { const G=ART.G||{}, m=G.minMode, pm=Math.max(1,parseInt(G.paintMin,10)||1); return m==="mod1"?(r.mod?(artGwPaint(r)?pm:1):0):m==="mod"?(r.mod?r.qty:0):m==="all"?r.qty:null; };
+/* GW-Kategorien (Tommy, 29.11.): Bücher → „Tabletops / GW Bücher 10%MwSt“, alles andere → „Tabletops / Games Workshop“ */
+function artGwCateg(book){ const cs=ART.lists?.cat||[], f=re=>cs.find(x=>re.test(x.name)); const c=book?(f(/gw\s*b(ü|ue)cher/i)):(f(/tabletop.*\/\s*games\s*workshop\s*$/i)||f(/\/\s*games\s*workshop\s*$/i)); return c?String(c.id):""; }
 function artGwNew(){ const G=ART.G; return G?G.rows.filter(r=>r.checked&&!r.pid&&!r.amb&&r.vk):[]; }
 function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#art-gw"); if(el){ el.innerHTML=artGwHtml(); bindGw(); } };
   const sv=$("#gw-vk"), se=$("#gw-ek"); if(sv) sv.onchange=()=>{ G.vkCol=sv.value; artGwApply(); G.compared=false; draw(); }; if(se) se.onchange=()=>{ G.ekCol=se.value; artGwApply(); G.compared=false; draw(); };
@@ -2907,7 +2909,7 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
   const nm=$("#gw-nmod"), na=$("#gw-nall"), nn=$("#gw-nnone"); if(nm) nm.onclick=()=>{ artGwNew().forEach(r=>r.nOn=!!r.mod); draw(); }; if(na) na.onclick=()=>{ artGwNew().forEach(r=>r.nOn=true); draw(); }; if(nn) nn.onclick=()=>{ artGwNew().forEach(r=>r.nOn=false); draw(); };
   const nad=$("#gw-nadd"); if(nad) nad.onclick=()=>{ const sel=artGwNew().filter(r=>r.nOn); if(!sel.length) return;
     const t10=(ART.lists?.tax||[]).find(x=>/(^|[^\d])10\s*%|ermäßigt|ermaessigt/i.test(x.name)); if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
-    artListSet(sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})),"Games Workshop",G.src);
+    artListSet(sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,book:!!r.book,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})),"Games Workshop",G.src);
     artPickSup(/games\s*workshop/i); toast(`${sel.length} Artikel in die Anlage-Liste übernommen (unten). Jetzt „Mit etron abgleichen“, dann anlegen.`,6000); };
   const ck=$("#gw-chk"); if(ck) ck.onclick=async()=>{ G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
     try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part);
@@ -2942,7 +2944,7 @@ function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),s
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
   if(/^heo/.test(kind)) setTimeout(()=>$("#artl-det")?.click(),300); }
 function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; if(!ART.lists?.cat&&!ART.loading&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; setTimeout(()=>artLoadLists(),0); } for(const r of L.rows){ if(r.done) continue; if(!r.pub||r.pub===r.pubAuto){ const ap=artAutoPub(r.pubHint?r.name+" "+r.pubHint:r.name); if(ap){ r.pub=ap; r.pubAuto=ap; } }
-    if(!r.categ||r.categ===r.categAuto){ const ac=ART.f.categ==="auto"?artAutoCateg(r.pubHint?r.name+" "+r.pubHint:r.name):(ART.f.categ||""); r.categ=ac; r.categAuto=ac; } } const rows=L.rows, n=rows.filter(r=>r.on).length, busy=!!L.busy;
+    if(!r.categ||r.categ===r.categAuto){ const ac=r.gw?artGwCateg(r.book):ART.f.categ==="auto"?artAutoCateg(r.pubHint?r.name+" "+r.pubHint:r.name):(ART.f.categ||""); r.categ=ac; r.categAuto=ac; } } const rows=L.rows, n=rows.filter(r=>r.on).length, busy=!!L.busy;
   const mapUi=L.raw?`<details ${L.checked?"":"open"}><summary>Spalten zuordnen (${esc(L.src)})</summary><div class="form"><label class="row" style="gap:8px"><input type="checkbox" id="artl-head" ${L.hasHead?"checked":""}> Erste Zeile sind Überschriften</label>
     ${ART_COLS.map(([k,lab])=>`<label>${lab}<select data-artmap="${k}"><option value="">– nicht vorhanden –</option>${L.raw[0].map((h,i)=>`<option value="${i}" ${L.map[k]===i?"selected":""}>${esc(L.hasHead?h||"Spalte "+(i+1):"Spalte "+(i+1)+": "+String(h).slice(0,25))}</option>`).join("")}</select></label>`).join("")}</div></details>`:"";
   return `${mapUi}<p><b>${rows.length} Zeilen</b> aus ${esc(L.src)}${L.more?`, ${L.more} weitere nicht übernommen (höchstens 300 auf einmal)`:""}. ${L.heo?"Die Namen in der heo-Bestellung sind gekürzt. „Details von heo holen“ liest für jede Zeile die heo-Seite (voller Name, EAN, UVP, Bild).":""}</p>
