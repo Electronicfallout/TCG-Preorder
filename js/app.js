@@ -1012,7 +1012,7 @@ const EW_ACTIONS = {
     if(id(b.categ)) v.categ_id=id(b.categ); if(id(b.tax)) v.taxes_id=[[6,0,[id(b.tax)]]]; if(id(b.pos)){ v.pos_categ_id=id(b.pos); v.available_in_pos=true; }
     const M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
     const disc=num(b.disc)!=null&&b.disc<100?num(b.disc):null, ekl=num(b.ekList);
-    if(id(b.supplier)){ const line={partner_id:id(b.supplier),min_qty:1,...(ewStr(b.supcode)?{product_code:ewStr(b.supcode,60)}:{})};
+    if(id(b.supplier)){ const line={partner_id:id(b.supplier),min_qty:Math.min(999,Math.max(1,parseInt(b.minQty,10)||1)),...(ewStr(b.supcode)?{product_code:ewStr(b.supcode,60)}:{})};
       if(M.disc&&ekl!=null){ line.price=ekl; if(disc!=null) line.discount=disc; } else if(num(b.ek)!=null) line.price=num(b.ek);
       v.seller_ids=[[0,0,line]]; }
     // Verantwortliche Person (GPSR): eigene Auswahl (z. B. Wizards of the Coast), sonst der Lieferant (Tommy, 29.11.)
@@ -2345,7 +2345,7 @@ function renderArtikel(pid){ pid=pid||null;
     </div>
     ${artMapHtml()}</div>
   <div class="panel"><h2>Ein Artikel</h2>
-    <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="heo-Nummer, heo-, Cubegolem- oder Blackfire-Link" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
+    <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="Link (heo, Cubegolem, Blackfire), heo-Nr., EAN oder Blackfire-/Herstellernummer" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
     <p class="muted" id="art-scrst">${ART.scrSt}</p>
     <form class="form" id="art-f" autocomplete="off">
       <label class="wide">Name in etron<input data-af="name" value="${v("name")}" required></label>
@@ -2396,6 +2396,13 @@ function renderArtikel(pid){ pid=pid||null;
 const artSetRef = () => { try{ return JSON.parse(store("vb.artset")||"null"); }catch(e){ return null; } };
 function artDispHtml(){ const f=ART.f; if(!f.dispN) return ""; const v=k=>esc(f[k]??""), n=parseInt(f.dispN,10)||0, vals=artVals(f), R=artSetRef(), W=ART.wpn;
   const bek=vals.ek!=null&&n?r2(vals.ek/n):null, U=artDispUnit(f.name), Us=U==="Booster"?"Boostern":U+"s";
+  if(U!=="Booster") return `<div class="note" style="margin:10px 0"><b>Verpackungseinheit erkannt</b> <label class="row" style="gap:8px;display:inline-flex"><input type="checkbox" data-af="bOn" ${f.bOn?"checked":""}> Nur das einzelne ${U} anlegen, Einkauf in Einheiten zu</label> <input data-af="dispN" value="${v("dispN")}" inputmode="numeric" style="width:4em"> ${Us}
+    ${f.bOn?`<div class="form" style="margin-top:8px">
+      <label class="wide">Name ${U}<input data-af="bName" value="${v("bName")}"></label>
+      <label>EAN ${U}<input data-af="bEan" value="${v("bEan")}" inputmode="numeric" placeholder="leer: etron vergibt selbst"></label>
+      <label>Verkaufspreis ${U}<input data-af="bVk" value="${v("bVk")}" placeholder="${vals.vk!=null&&n?esc(String(vkRound(r2(vals.vk/n))).replace(".",",")):"bitte eintragen"}"></label>
+      <label>Einkaufspreis ${U}<input value="${bek!=null?esc(String(bek).replace(".",",")):""}" disabled placeholder="EK ÷ ${n}"></label></div>
+      <p class="muted">Angelegt wird nur „${esc(f.bName||"")}“: Listenpreis und EK ÷ ${n}, Rabatt bleibt, Lieferanten-Nr. und Herstellercode wie beim Display, Mindestmenge im Einkauf ${n}. Die EAN des Displays wird nicht übernommen.</p>`:""}</div>`;
   return `<div class="note" style="margin:10px 0"><b>Display erkannt</b> <label class="row" style="gap:8px;display:inline-flex"><input type="checkbox" data-af="bOn" ${f.bOn?"checked":""}> ${U} als eigenen Artikel mit anlegen und das Display als Set aus</label> <input data-af="dispN" value="${v("dispN")}" inputmode="numeric" style="width:4em"> ${Us}
     ${f.bOn?`<div class="form" style="margin-top:8px">
       <label class="wide">Name ${U}<input data-af="bName" value="${v("bName")}"></label>
@@ -2584,7 +2591,13 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
     catch(e){ out.innerHTML=`<span class="bad">${esc(e.message||e)}</span>`; } };
   $("#art-clr").onclick=()=>{ const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; ART.wpn=null; ART.setRef=""; const p=S.products[ART.pid]; if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||""}); render(); };
   $("#art-url").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); $("#art-scr").click(); } };
-  $("#art-scr").onclick=async()=>{ let url=String(f.url||"").trim(); if(/^[A-Z0-9][A-Z0-9-]{3,}$/i.test(url)){ url=HEO_URL(url.toUpperCase()); } const cube=isCube(url), bf=isBf(url), sn=supOfUrl(url); if(!isHeo(url)&&!cube&&!bf) return toast("Bitte eine heo-Nummer (z. B. UGD011897) oder einen Link von heo.com, cubegolem.si bzw. blackfire.eu einfügen.");
+  $("#art-scr").onclick=async()=>{ let url=String(f.url||"").trim();
+    // Nummer statt Link (Tommy, 29.11.): EAN/Blackfire-Nr. (nur Ziffern) oder Lieferant Blackfire gewählt → Blackfire-Suche, sonst heo-Nummer
+    if(/^[A-Z0-9][A-Z0-9.\-\/]{3,}$/i.test(url)){ const supN=((ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>String(x.id)===String(ART.f.supplier))||{}).name||"";
+      if(/^\d{3,14}$/.test(url)||/blackfire/i.test(supN)){ $("#art-scrst").textContent=ART.scrSt=`… suche ${url} bei Blackfire`; const sb=$("#art-scr"); sb.disabled=true;
+        try{ const h=await artBfFind(/^\d{8,14}$/.test(url)?{ean:url}:{supcode:url}); if(!h){ ART.scrSt=`<span class="bad">Bei Blackfire nichts zu „${esc(url)}“ gefunden.</span> Bitte den Link der Produktseite einfügen.`; sb.disabled=false; return render(); } url=h; f.url=h; }
+        catch(e){ ART.scrSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; sb.disabled=false; return render(); } sb.disabled=false; }
+      else url=HEO_URL(url.toUpperCase()); } const cube=isCube(url), bf=isBf(url), sn=supOfUrl(url); if(!isHeo(url)&&!cube&&!bf) return toast("Bitte eine heo-Nummer (z. B. UGD011897) oder einen Link von heo.com, cubegolem.si bzw. blackfire.eu einfügen.");
     const b=$("#art-scr"); b.disabled=true; ART.scrSt=`… ${sn}-Seite wird im Hintergrund geöffnet und gelesen (bis zu 30 Sekunden)`; $("#art-scrst").textContent=ART.scrSt;
     try{ const o=await artScrape(url); const got=[];
       for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]){ f[k]=o[k]; got.push(k); } f.mfrNo=o.mfrNo||""; if(o.mfrNo) got.push("mfrNo");
@@ -2630,7 +2643,9 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
     catch(e){ ART.upd={id,err:String(e.message||e)}; } render(); };
   app.querySelectorAll("[data-artlink]").forEach(b=>b.onclick=async()=>{ const p=S.products[ART.pid]; if(!p) return; const id=b.dataset.artlink;
     if(await write("products",p.id,{etronArtId:String(id),...(b.dataset.code?{articleNo:b.dataset.code}:{})})){ toast("Mit dem vorhandenen etron-Artikel verknüpft"); ART.pid=undefined; location.hash="produkt-"+p.id; } });
-  $("#art-go").onclick=async()=>{ if(ART.busy) return; const vals=artVals(f); if(!vals.name) return toast("Bitte einen Namen eintragen.");
+  $("#art-go").onclick=async()=>{ if(ART.busy) return; const vals=artVals(f);
+    const split=!!(f.dispN&&f.bOn&&artDispUnit(f.name)!=="Booster"), sn=parseInt(f.dispN,10)||0;
+    if(split&&sn>1) Object.assign(vals,{name:String(f.bName||"").trim()||artBoosterName(vals.name), ean:String(f.bEan||"").replace(/\D/g,""), ekList:vals.ekList!=null?r2(vals.ekList/sn):null, ek:vals.ek!=null?r2(vals.ek/sn):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/sn)):null), minQty:sn}); if(!vals.name) return toast("Bitte einen Namen eintragen.");
     if(vals.ean&&!/^\d{8,14}$/.test(vals.ean)) return toast("Die EAN muss 8 bis 14 Ziffern haben.");
     if(String(f.vk||"").trim()&&vals.vk==null) return toast("Verkaufspreis bitte als Zahl, z. B. 14,99."); if(String(f.ek||"").trim()&&vals.ek==null) return toast("Einkaufspreis bitte als Zahl, z. B. 9,59.");
     // Warnung ohne Produkt- bzw. Onlineshop-Kategorie (Tommy, 28.11.)
@@ -2644,7 +2659,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       let note=""; const p=S.products[ART.pid];
       if(p){ await write("products",p.id,{etronArtId:String(r.id),...(r.code?{articleNo:r.code}:{}),...(vals.vk!=null?{etronPrice:vals.vk,...(p.price==null?{price:vals.vk}:{})}:{})}); note=` Das Produkt „${esc(p.name)}“ ist jetzt damit verknüpft.`; }
       else if(f.app){ const a=await artAppProduct(vals.name,r,vals.vk,{release:String(f.release||"").trim()}); note=` <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>.`; }
-      if(f.dispN&&f.bOn){ out.textContent="… lege Booster und Set an"; note+=await artBoosterSet(vals,r,img); }
+      if(f.dispN&&f.bOn&&!split){ out.textContent="… lege Booster und Set an"; note+=await artBoosterSet(vals,r,img); }
       ART.res=`<p class="ok">✓ In etron angelegt: <a href="${esc(r.link||"")}" target="_blank" rel="noopener">„${esc(vals.name)}“ in etron öffnen</a> (Artikel-ID ${r.id}${r.code?", Art.-Nr. "+esc(r.code):""}${img?", mit Bild":f.img&&f.imgOn?", "+esc(ART.imgErr||"Bild nicht ladbar"):", kein Bild auf der Lieferanten-Seite gefunden"}).${note}${artPreBtn(r.id,r.code,vals.name,vals.vk,f.release)}</p>`;
       dlog("INFO",`Artikel in etron angelegt: ID ${r.id}, Vorlage ${r.tmpl}`);
       const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.catWarn=null; }
