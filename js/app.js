@@ -2189,7 +2189,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.8 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.9 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
@@ -2243,10 +2243,10 @@ function renderArtikel(pid){ pid=pid||null;
   if(!ART.lists&&!ART.loading) artLoadLists();
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([89]|1\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(9|1\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.8 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.8.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.9 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.9.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2389,6 +2389,15 @@ function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; s
   inp.oninput=()=>{ const q=filt(); clearTimeout(tmr); if(onEnter&&!(q&&n===1)) sel.value=""; if(!q) return;
     tmr=setTimeout(()=>{ if(document.activeElement!==inp) return; if(onEnter){ if(n===1) apply(firstHit); } else if(firstHit&&firstHit.value!==sel.value) apply(firstHit); }, 900); };
   inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); clearTimeout(tmr); if(firstHit&&inp.value.trim()) apply(firstHit); } }; }
+// Cubegolem-Suche über die Erweiterung (1.9): erst EAN, dann Name; bester Treffer nach Namens-Wörtern
+async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(9|1\d)/.test(ext)) throw new Error("Für die Cubegolem-Suche braucht es Erweiterung 1.9.");
+  const words=x=>norm(String(x||"").replace(/^MTG\s*-\s*/i,"").replace(/\s-\s(DE|EN)$/i,"")).split(/[^a-z0-9äöüß]+/).filter(w=>w.length>2);
+  const want=words(r.name), lang=(r.lang||"").toLowerCase(), cache=(ART.cubeQ=ART.cubeQ||{});
+  const ask=async q=>{ if(cache[q]) return cache[q]; const o=await extSend({type:"cubefind",q,url:localStorage.getItem("vb.cubesearch")||""}); if(o?.error) throw new Error(o.error); return cache[q]=o; };
+  let o=await ask(r.wotcEan||r.ean); if(!o.hits?.length) o=await ask(words(r.name).join(" "));
+  if(!o.hits?.length) return ""; if(o.hits.length===1) return o.hits[0].url;
+  let best=null, bs=-1; for(const h of o.hits){ const hw=new Set(words(decodeURIComponent(h.url.split("/product/")[1]||"")+" "+h.title)); let sc=want.filter(w=>hw.has(w)).length; if(lang&&hw.has(lang)) sc+=0.5; if(sc>bs){ bs=sc; best=h; } }
+  return best?.url||""; }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
@@ -2585,7 +2594,7 @@ function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; for(const r of
   const mapUi=L.raw?`<details ${L.checked?"":"open"}><summary>Spalten zuordnen (${esc(L.src)})</summary><div class="form"><label class="row" style="gap:8px"><input type="checkbox" id="artl-head" ${L.hasHead?"checked":""}> Erste Zeile sind Überschriften</label>
     ${ART_COLS.map(([k,lab])=>`<label>${lab}<select data-artmap="${k}"><option value="">– nicht vorhanden –</option>${L.raw[0].map((h,i)=>`<option value="${i}" ${L.map[k]===i?"selected":""}>${esc(L.hasHead?h||"Spalte "+(i+1):"Spalte "+(i+1)+": "+String(h).slice(0,25))}</option>`).join("")}</select></label>`).join("")}</div></details>`:"";
   return `${mapUi}<p><b>${rows.length} Zeilen</b> aus ${esc(L.src)}${L.more?`, ${L.more} weitere nicht übernommen (höchstens 300 auf einmal)`:""}. ${L.heo?"Die Namen in der heo-Bestellung sind gekürzt. „Details von heo holen“ liest für jede Zeile die heo-Seite (voller Name, EAN, UVP, Bild).":""}</p>
-    <div class="row">${L.heo||rows.some(r=>r.url)?`<button type="button" id="artl-det" ${busy?"disabled":""}>Details von ${L.wpn?"Cubegolem":"heo"} holen</button>`:""}<button type="button" id="artl-chk" ${busy?"disabled":""}>Mit etron abgleichen</button>
+    <div class="row">${L.heo||L.wpn||rows.some(r=>r.url)?`<button type="button" id="artl-det" ${busy?"disabled":""}>${L.wpn?"EK und Details von Cubegolem holen":"Details von heo holen"}</button>`:""}<button type="button" id="artl-chk" ${busy?"disabled":""}>Mit etron abgleichen</button>
       <button type="button" class="pri" id="artl-go" ${!L.checked||!n||busy?"disabled":""} title="${L.checked?"":"Bitte zuerst mit etron abgleichen"}">Ausgewählte anlegen (${n})</button>${busy?`<button type="button" id="artl-stop">Anhalten</button>`:""}${L.checked&&rows.some(r=>artHard(r.dup).length&&!r.upDone)?`<button type="button" id="artl-upd" ${busy?"disabled":""}>${L.updReady?`Vorschau übernehmen: ${rows.filter(r=>r.upd?.length&&!r.upDone).length} vorhandene ergänzen`:`Vorhandene ergänzen (${rows.filter(r=>artHard(r.dup).length&&!r.upDone).length}): Vorschau`}</button>`:""}<button type="button" id="artl-x" ${busy?"disabled":""}>Liste verwerfen</button></div>
     <p class="muted">${L.checked?"Abgeglichen. Zeilen, die es in etron schon gibt, sind abgewählt.":"Noch nicht abgeglichen."} Neue Verkaufspreise ohne UVP bitte in der Tabelle eintragen. Lieferant, Kategorie, Steuer und Typ kommen aus „Gemeinsame Einstellungen“ oben.</p>
     ${artMap().pub&&ART.lists?.pub?`<p class="row" style="gap:6px">Produktkategorie für alle ausgewählten Zeilen: <select id="artl-catall"><option value="">– wählen –</option>${(ART.lists?.cat||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></p><p class="row" style="gap:6px">Onlineshop-Kategorie für alle ausgewählten Zeilen: <select id="artl-puball"><option value="">– wählen –</option>${ART.lists.pub.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></p>`:""}
@@ -2626,7 +2635,10 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
   const pa=$("#artl-puball"); if(pa) pa.onchange=()=>{ if(!pa.value) return; L.rows.forEach(r=>{ if(r.on&&!r.done) r.pub=pa.value; }); drawArtList(); };
   const stop=$("#artl-stop"); if(stop) stop.onclick=()=>{ L.stop=true; stop.disabled=true; };
   const det=$("#artl-det"); if(det) det.onclick=async()=>{ L.busy=true; L.stop=false; drawArtList(); let ok=0;
-    for(const r of L.rows){ if(L.stop) break; if(!r.on||r.done) continue; const url=r.url||(r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${isCube(url)?"Cubegolem":"heo"}-Seite`; drawArtList();
+    for(const r of L.rows){ if(L.stop) break; if(!r.on||r.done) continue;
+      // WPN-Liste ohne Link: Cubegolem per EAN suchen (Tommy, 29.11.); Commander-Decks haben alle dieselbe EAN -> Treffer nach Deck-Namen wählen
+      if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h) r.url=h; else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung/.test(e.message||"")){ L.stop=true; } } drawArtList(); }
+      const url=r.url||(r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${isCube(url)?"Cubegolem":"heo"}-Seite`; drawArtList();
       try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
         r.st=o.unavail?`<span class="bad">beim Lieferanten nicht mehr verfügbar${o.vk==null?", VK bitte selbst eintragen":""}</span> `:o.name||o.ean?'<span class="ok">✓ Details</span> ':(o.login?'<span class="bad">bei heo nicht angemeldet?</span> ':'<span class="bad">keine Daten gefunden</span> '); if(o.name||o.ean) ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung/.test(e.message||"")){ L.stop=true; } }

@@ -17,6 +17,11 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url) || !/wpn\.wizards\.com|127\.0\.0\.1:8792\/wpn/.test(msg.url)) { reply({ error: 'Nur WPN-Produktseiten.' }); return; }
     scrapeTabs(msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
+  // 1.9: Cubegolem-Suche (EAN oder Name) -> Produkt-Links
+  if (msg && msg.type === 'cubefind') {
+    const q = String(msg.q || '').trim().slice(0, 80); if (!q) { reply({ error: 'leer' }); return; }
+    cubeFind(q, msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+  }
   if (msg && msg.type === 'scrape') {
     if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si und wpn.wizards.com können gelesen werden.' }); return; }
     scrape(msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
@@ -37,6 +42,27 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   return true; // Antwort kommt asynchron
 });
 
+async function cubeFind(q, tpl) {
+  const list = []; if (typeof tpl === 'string' && /^https:\/\/(www\.)?cubegolem\.si\/[^\s]*\{q\}/.test(tpl)) list.push(tpl.replace('{q}', encodeURIComponent(q)));
+  list.push('https://cubegolem.si/search/' + encodeURIComponent(q).replace(/%20/g, '+') + '?search_category=magic-the-gathering', 'https://cubegolem.si/search/' + encodeURIComponent(q).replace(/%20/g, '+'));
+  let last = null;
+  for (const u of list) { let r; try { r = await fetch(u, { credentials: 'include', redirect: 'follow' }); } catch (e) { last = String(e.message || e); continue; } const html = await r.text();
+    if (/\/product\//.test(r.url)) return { hits: [{ url: r.url.split('#')[0], title: ((html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() }], via: u, direct: true };
+    const hits = [], seen = new Set(), re = /<a[^>]+href="(https:\/\/(?:www\.)?cubegolem\.si\/(?:[a-z]{2}\/)?product\/[^"#?]+)"[^>]*>([\s\S]{0,400}?)<\/a>/gi; let m;
+    while ((m = re.exec(html)) && hits.length < 30) { const url = m[1]; const t = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); const h = seen.has(url) ? hits.find((x) => x.url === url) : null; if (h) { if (!h.title && t) h.title = t; continue; } seen.add(url); hits.push({ url, title: t }); }
+    if (hits.length) return { hits, via: u }; last = 'keine Treffer (' + r.status + ')';
+    // Ergebnisliste wird evtl. erst per JavaScript gebaut: Seite im Hintergrund-Tab öffnen und Links lesen
+    const tab = await chrome.tabs.create({ url: u, active: false });
+    try { for (let i = 0; i < 12; i++) { await wait(1000); let res; try { [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
+          const out = [], seen = new Set(); if (/\/product\//.test(location.pathname)) return { direct: location.href.split('#')[0], title: (document.querySelector('h1') || {}).innerText || '' };
+          for (const a of document.querySelectorAll('a[href*="/product/"]')) { if (a.closest('header,nav,footer')) continue; const url = a.href.split(/[?#]/)[0]; const t = (a.innerText || a.title || (a.querySelector('img') || {}).alt || '').replace(/\s+/g, ' ').trim();
+            if (seen.has(url)) { const h = out.find((x) => x.url === url); if (h && !h.title && t) h.title = t; continue; } seen.add(url); out.push({ url, title: t }); }
+          return { hits: out.slice(0, 30), done: document.readyState === 'complete' }; } }); } catch (e) { continue; }
+        const o = res && res.result; if (!o) continue; if (o.direct) return { hits: [{ url: o.direct, title: o.title }], via: u, direct: true }; if (o.hits.length && o.done) return { hits: o.hits, via: u, tab: true }; if (o.done && i >= 6) break; }
+    } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
+    break; }
+  return { hits: [], err: last };
+}
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function scrape(url) {
   const tab = await chrome.tabs.create({ url, active: false });
