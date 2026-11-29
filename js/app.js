@@ -2148,7 +2148,9 @@ function artWpnSet(o){ const set=String(o.h1||o.title||"").replace(/\s*[|–-]\s
   const out=[], seen=new Set(); let from=0;
   lines.forEach((l,i)=>{ const eans=l.match(/\b\d{12,13}\b/g); if(!eans) return; const blk=lines.slice(Math.max(from,i-8),i+1); from=i+1;
     for(const ean of eans){
-      const all=blk.join(" · "), lg=/\b(german|deutsch|de)\b/i.test(all)?"DE":/\b(english|englisch|en)\b/i.test(all)?"EN":/\b(french|français|fr)\b/i.test(all)?"FR":/\b(italian|italiano|it)\b/i.test(all)?"IT":/\b(spanish|español|es)\b/i.test(all)?"ES":/\b(japanese|jp|ja)\b/i.test(all)?"JP":/\b(portuguese|pt)\b/i.test(all)?"PT":/\b(chinese|korean|russian)\b/i.test(all)?"XX":"";
+      // WPN zeigt „EN: 1951…  DE: 5010…“: Sprache steht direkt vor der Nummer (Tommy, 29.11.)
+      const pre=(l.slice(0,l.indexOf(ean)).match(/\b(EN|DE|FR|IT|JP|JA|ES|PT|KO|ZH|RU)\s*[:\-]?\s*$/i)||[])[1]||(i>0&&(lines[i-1].match(/^(EN|DE|FR|IT|JP|JA|ES|PT|KO|ZH|RU)\s*:?$/i)||[])[1])||"";
+      const all=blk.join(" · "), lg=pre?pre.toUpperCase().replace("JA","JP"):/\b(german|deutsch|de)\b/i.test(all)?"DE":/\b(english|englisch|en)\b/i.test(all)?"EN":/\b(french|français|fr)\b/i.test(all)?"FR":/\b(italian|italiano|it)\b/i.test(all)?"IT":/\b(spanish|español|es)\b/i.test(all)?"ES":/\b(japanese|jp|ja)\b/i.test(all)?"JP":/\b(portuguese|pt)\b/i.test(all)?"PT":/\b(chinese|korean|russian)\b/i.test(all)?"XX":"";
       const tl=blk.filter(x=>WPN_TYPE.test(x)&&!/^(upc|ean|gtin|sku|language|sprache)\b/i.test(x)&&x.length<90); let type=tl.find(x=>!/^\d+\s/.test(x))||tl[0]||""; type=type.replace(/\b(upc|ean|gtin)\b.*$/i,"").replace(set,"").replace(/^[\s:–-]+|[\s:–-]+$/g,"").trim();
       const nm=String(set+" "+type).replace(/\s{2,}/g," ").trim(), n=(all.match(/(\d{1,3})\s*(?:play |collector |set |draft |jumpstart )?(?:boosters?|packs?)\b/i)||[])[1];
       const img=(o.imgs||[]).find(x=>type.length>4&&norm(x.alt||"").includes(norm(type).slice(0,20)))?.u||"";
@@ -2165,7 +2167,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.4 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com können/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.5 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
   if(prod){ o.name=prod.name; o.ean=prod.gtin13||prod.gtin||prod.gtin14||prod.gtin12||prod.gtin8||""; o.supcode=prod.sku||prod.mpn||""; o.desc=prod.description||"";
@@ -2219,10 +2221,10 @@ function renderArtikel(pid){ pid=pid||null;
   if(!ART.lists&&!ART.loading) artLoadLists();
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([4-9]|1\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([5-9]|1\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.4 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.4.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo- und Cubegolem-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.5 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.5.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
     <div class="form">
@@ -2483,7 +2485,7 @@ function bindArtikel(){ const f=ART.f; app.querySelectorAll('select[data-af="cat
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
-    try{ const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,n:String(o.text||"").length,head:String(o.text||"").slice(0,3000),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};
+    try{ const o=await extSend({type:"scrape",url}); if(o?.error) throw new Error(o.error); ART.wpnRaw={h1:o.h1,url:o.url,n:String(o.text||"").length,head:String(o.text||"").slice(0,6000),links:(o.links||[]).slice(0,60),imgs:(o.imgs||[]).slice(0,10).map(x=>x.alt+" "+x.u)};
       const W=artWpnSet(o); ART.wpnSt=W.rows.length?`<span class="ok">✓ ${W.rows.length} Produkte mit EAN gefunden (${esc(W.set)}).</span> DE und EN sind vorausgewählt. Bitte Namen, EK und VK prüfen, dann „Mit etron abgleichen“.`:`<span class="bad">Auf der WPN-Seite wurden keine EAN gefunden.</span> Bitte „Diagnose kopieren“ und mir schicken.`;
       if(W.rows.length){ if(!artPickSup(/cube\s*golem/i)) {}
         // zweiter WPN-Link (z. B. deutsche Seite): neue Zeilen an die vorhandene Liste anhängen statt sie zu ersetzen

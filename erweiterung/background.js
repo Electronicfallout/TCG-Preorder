@@ -71,5 +71,7 @@ function extract() {
   const ds = [...document.querySelectorAll('[class*="descr" i],[id*="descr" i],[class*="beschreib" i],[id*="beschreib" i],[class*="longtext" i],[class*="product-text" i]')].map((e) => (e.innerText || '').trim()).filter((t) => t.length > 60).sort((a, b) => b.length - a.length);
   out.desc = (ds[0] || '').slice(0, 4000);
   out.text = (document.body && document.body.innerText || '').slice(0, 30000);
+  // 1.5: Links der Seite (WPN: einzelne Produkte über ?product=…)
+  out.links = [...document.querySelectorAll('a[href]')].map((a) => ({ u: a.href, t: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80) })).filter((x) => /^https:/.test(x.u) && /product/i.test(x.u)).slice(0, 150);
   return out;
 }
