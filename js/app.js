@@ -1033,6 +1033,18 @@ const EW_ACTIONS = {
     const tid=etronIdOf(await ewCall(c,"POST","/create/product.template",null,{values:v})); if(!tid) throw new Error("etron hat keine Nummer für den neuen Artikel zurückgegeben");
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",["active","in",[true,false]],["product_tmpl_id","=",tid]],fields:["id","default_code"],limit:2}));
     return {tmpl:tid,id:pp[0]?.id||null,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
+  // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
+  async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,code:ewStr(x.code,60)})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
+    const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v, sup=parseInt(b.supplier,10)||null;
+    const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",its.map(x=>x.id)]],fields:["id","product_tmpl_id","name","list_price","standard_price","active"],limit:200}));
+    let si=[]; if(sup){ try{ si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","in",pp.map(p=>t0(p.product_tmpl_id))]],fields:["id","product_tmpl_id","price","product_code"],limit:400})); }catch(e){} }
+    const out=[]; for(const x of its){ const p=pp.find(q=>q.id===x.id); if(!p){ out.push({id:x.id,err:"nicht gefunden"}); continue; } const tid=t0(p.product_tmpl_id), w={}, ch=[];
+      if(x.vk!=null&&Math.abs((p.list_price||0)-x.vk)>=0.005){ w.list_price=x.vk; ch.push("VK"); } if(x.ek!=null&&Math.abs((p.standard_price||0)-x.ek)>=0.005){ w.standard_price=x.ek; ch.push("EK"); }
+      const line=si.find(l=>t0(l.product_tmpl_id)===tid), lw={}; if(line&&x.ek!=null&&Math.abs((line.price||0)-x.ek)>=0.005) lw.price=x.ek; if(line&&x.code&&!line.product_code) lw.product_code=x.code;
+      if(!b.dry){ if(Object.keys(w).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[w],kwargs:{}}); if(Object.keys(lw).length) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[line.id],args:[lw],kwargs:{}}); }
+      out.push({id:x.id,name:ewStr(p.name,120),active:p.active!==false,oldVk:p.list_price,newVk:x.vk,oldEk:p.standard_price,newEk:x.ek,ch,line:!!line,lineCh:Object.keys(lw)}); }
+    if(!b.dry) dlog("INFO",`Preisabgleich: ${out.filter(o=>o.ch?.length||o.lineCh?.length).length} Artikel geändert`);
+    return {rows:out}; },
   // Display = Set-Artikel aus N Boostern (Tommy, 28.11.): Aufbau eines vorhandenen Displays nur lesen
   async art_bom_ref(c,b){ const q=ewStr(b.q,60); if(!q) throw new Error("Bitte die Artikelnummer eines vorhandenen Displays eintragen."); const A=["active","in",[true,false]];
     const t=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,"|",["default_code","=",q],["barcode","=",q]],fields:["id","name","default_code","list_price"],limit:2}))[0];
@@ -2386,6 +2398,7 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row"><button type="button" id="art-pok">Eingefügten Text einlesen</button></div>
     <div class="row" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
     <p class="muted" id="art-wpnst">${ART.wpnSt||""}</p>
+    <div id="art-gw">${artGwHtml()}</div>
     <div id="art-list">${artListHtml()}</div>
     <p><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p>
     ${sup?`<details id="art-fixd" ${ART.fix?"open":""}><summary><b>Lieferant korrigieren</b> <span class="muted">(Artikel mit falschem Lieferanten angelegt)</span></summary>
@@ -2519,7 +2532,7 @@ function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; s
   inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); clearTimeout(tmr); if(firstHit&&inp.value.trim()) apply(firstHit); } }; }
 // Verantwortliche Person (GPSR) nach Marke/Hersteller (Tommy, 29.11.: YGO = Konami Digital Entertainment B.V. Germany).
 // Gemerkt in vb.respmap; unbekannte Marken werden einmal in etron gesucht; manuelle Auswahl wird für die Marke gemerkt.
-const RESP_Q=[[/\bYGO\b|yu-?gi-?oh/i,"YGO","Konami"],[/\bMTG\b|magic:? the gathering/i,"MTG","Wizards"],[/pok[eé]mon/i,"Pokémon","Pokémon"],[/one piece|dragon ?ball|digimon|gundam|union arena/i,"Bandai","Bandai"],[/riftbound/i,"Riftbound","Riot"],[/lorcana/i,"Lorcana","Ravensburger"],[/star wars:? unlimited/i,"SWU","Fantasy Flight"],[/dragon shield/i,"Dragon Shield","Arcane Tinmen"],[/ultimate guard/i,"Ultimate Guard","Ultimate Guard"],[/gamegenic/i,"Gamegenic","Gamegenic"]];
+const RESP_Q=[[/games workshop|warhammer|citadel|black library|age of sigmar|kill team|necromunda|blood bowl|horus heresy|middle-earth strategy/i,"GW","Games Workshop"],[/\bYGO\b|yu-?gi-?oh/i,"YGO","Konami"],[/\bMTG\b|magic:? the gathering/i,"MTG","Wizards"],[/pok[eé]mon/i,"Pokémon","Pokémon"],[/one piece|dragon ?ball|digimon|gundam|union arena/i,"Bandai","Bandai"],[/riftbound/i,"Riftbound","Riot"],[/lorcana/i,"Lorcana","Ravensburger"],[/star wars:? unlimited/i,"SWU","Fantasy Flight"],[/dragon shield/i,"Dragon Shield","Arcane Tinmen"],[/ultimate guard/i,"Ultimate Guard","Ultimate Guard"],[/gamegenic/i,"Gamegenic","Gamegenic"]];
 const artRespKey = (name, maker) => { const h=RESP_Q.find(([re])=>re.test(String(name||""))); return h?{key:h[1],q:h[2]}:maker?{key:"M:"+String(maker).toLowerCase().trim(),q:String(maker).trim()}:null; };
 const artRespMap = () => { try{ return JSON.parse(store("vb.respmap")||"{}")||{}; }catch(e){ return {}; } };
 async function artRespFor(name, maker){ const k=artRespKey(name,maker); if(!k) return null; const M=artRespMap(); if(M[k.key]) return M[k.key]; if(M[k.key]===null) return null;
@@ -2734,6 +2747,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
   const fl=$("#art-file"); if(fl) fl.onchange=async e=>{ const file=e.target.files[0]; if(!file) return; try{ let rows;
       if(/\.pdf$/i.test(file.name)){ const t=artTextRows((await pdfLines(await file.arrayBuffer())).join("\n")); if(!t) return toast("In diesem PDF wurden keine Rechnungs- oder Bestellzeilen erkannt."); return artListSet(t.rows,t.kind,file.name); }
       if(/\.(csv|txt)$/i.test(file.name)) rows=parseCsv(await file.text()); else { await loadXlsx(); const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true}); rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); }
+      const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,rows:gw.rows,prices:gw.prices,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); render(); return; }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
@@ -2750,7 +2764,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
     catch(e){ ART.wpnSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } render(); };
   const pk=$("#art-pok"); if(pk) pk.onclick=()=>{ const t=$("#art-paste").value; if(!t.trim()) return toast("Bitte zuerst die Bestellung in das Feld einfügen.");
     const x=artTextRows(t); if(x) artListSet(x.rows,x.kind,"eingefügter Text"); else artListLoad(parseCsv(t),"eingefügter Text"); $("#art-paste").value=""; };
-  bindArtList(); }
+  bindArtList(); bindGw(); }
 
 // ---- Liste / Bestellung
 const ART_COLS = [["name","Name"],["supcode","Lieferanten-Art.-Nr."],["ean","EAN"],["ek","Einkaufspreis"],["vk","Verkaufspreis"],["qty","Menge"],["release","Release"]];
@@ -2803,6 +2817,75 @@ function artTextRows(t){ const lines=String(t).split(/\r?\n/);
   // nur heo-Nummern (eine oder mehrere, durch Zeilen, Leerzeichen oder Kommas getrennt)
   const toks=String(t).split(/[\s,;]+/).filter(Boolean); if(toks.length&&toks.length<=300&&toks.every(x=>/^[A-Z]{2,6}[A-Z0-9-]*\d{3,}[A-Z0-9-]*$/i.test(x))) return {rows:[...new Set(toks.map(x=>x.toUpperCase()))].map(c=>({supcode:c,name:"",short:true,url:HEO_URL(c)})),kind:"heo-Nummern"}; if(/blackfire/i.test(t)){ const b=artBfParse(lines); if(b.length) return {rows:b,kind:/Invoice|Rechnung/i.test(t.slice(0,400))?"Blackfire-Rechnung":"Blackfire-Bestellung"}; }
   let rows=artHeoParse(t); if(rows.length) return {rows,kind:"heo-Bestellung"}; rows=artHeoPreParse(t); if(rows.length>=1) return {rows,kind:"heo-Vorbestellung"}; rows=artInvParse(lines); if(rows.length) return {rows,kind:"heo-Rechnung"}; return null; }
+// Games-Workshop-Preisliste (Tommy, 29.11.): Kopfzeile mit „Product Code“, „Qty in Pack“, „GMR“/„EUD“. EK = Händlerpreis ÷ Packungsmenge, VK pro Stück.
+function artGwParse(rows){ const hi=rows.slice(0,15).findIndex(r=>r.some(c=>/^ss code$/i.test(String(c||"").trim()))&&r.some(c=>/^qty in pack$/i.test(String(c||"").trim()))); if(hi<0) return null;
+  const H=rows[hi].map(c=>String(c||"").trim()), col=re=>H.findIndex(h=>re.test(h)); const C={code:col(/^product code$/i),ss:col(/^ss code$/i),name:col(/^description$/i),qty:col(/^qty in pack$/i),ean:col(/^barcode$/i),sys:col(/^system$/i),race:col(/^race$/i),rel:col(/^release date/i),mod:col(/^module$/i),hs:col(/^commodity code$/i)};
+  const prices=H.map((h,i)=>({h,i})).filter(x=>/^[A-Z]{3}$/.test(x.h)&&x.h!=="RSL"); const out=[];
+  for(const r of rows.slice(hi+1)){ const ss=String(r[C.ss]??"").trim(), nm=String(r[C.name]??"").trim(); if(!ss||!nm) continue; const qty=Math.max(1,parseInt(r[C.qty],10)||1);
+    const pr={}; for(const {h,i} of prices){ const v=typeof r[i]==="number"?r[i]:priceOf(String(r[i]??"")); if(v!=null) pr[h]=v; }
+    let rel=r[C.rel]; rel=rel instanceof Date?rel.toISOString().slice(0,10):/^\d{4}-\d{2}-\d{2}/.test(String(rel||""))?String(rel).slice(0,10):"";
+    const mod=String(r[C.mod]??"").trim();
+    out.push({ss,pcode:String(r[C.code]??"").trim(),supcode:ss,nameRaw:nm,name:artTitleCase(nm),qty,ean:String(r[C.ean]??"").replace(/\D/g,""),sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
+  return {rows:out,prices:prices.map(x=>x.h)}; }
+// GROSSSCHRIFT der GW-Liste in normale Schreibweise (Tommy, 29.11.); bleibt bearbeitbar
+const GW_KEEP=/^(AOS|WH40K|40K|HH|GW|TOW|MESBG|LOTR|NPC|XL|XXL|II|III|IV|VI|VII|VIII|IX|XI|XII|UK|US|EU|DE|EN|FR|IT|ES|PL|RU|CN|JP|D6|D3|MDF|HD|LED|USB)$/;
+const GW_SMALL=new Set("of the and in on to a an for with at by from or vs der die das des dem den und von mit für im in auf zu zum zur ein eine einer eines oder".split(" "));
+function artTitleCase(t){ let first=true; return String(t||"").toLowerCase().replace(/[A-Za-zÀ-ÿ0-9'’.-]+/g,(w,off,all)=>{ const up=w.toUpperCase(); const prev=all.slice(0,off).trimEnd(); const start=first||/[:(\-–]$/.test(prev); first=false;
+    if(/^\d+(ml|g|kg|mm|cm|m)$/i.test(w)) return w.toLowerCase(); if(/^x\d+$/i.test(w)) return w.toLowerCase(); if(GW_KEEP.test(up.replace(/[.]/g,""))||/\d/.test(w)&&/[a-z]/i.test(w)&&w.length<=5) return up; if(!start&&GW_SMALL.has(w)) return w; return w.split("-").map(p=>p?p[0].toUpperCase()+p.slice(1):p).join("-"); }); }
+// Buch mit 10 % USt: Zollcode 4901 (gedruckte Bücher) oder die Marge passt mit 10 % viel besser zu ~34 % als mit 20 % (Tommy, 29.11.)
+function artGwBook(r){ if(/^4901/.test(r.hs)) return true; if(r.vk==null||r.ek==null||!r.vk) return false; const m=t=>1-r.ek/(r.vk/(1+t)); return Math.abs(m(0.1)-0.34)+0.03<Math.abs(m(0.2)-0.34); }
+const artGwMarge = r => r.vk&&r.ek!=null?1-r.ek/(r.vk/(r.book?1.1:1.2)):null;
+function artGwApply(){ const G=ART.G; if(!G) return; for(const r of G.rows){ const vk=r.pr[G.vkCol], ekp=r.pr[G.ekCol]; r.vk=vk?r2(vk):null; r.ek=ekp?r2(ekp/r.qty):null; r.book=artGwBook(r); } }
+function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits=G.rows.filter(r=>r.pid), ch=hits.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length)), sel=ch.filter(r=>r.on!==false&&!r.done);
+  const f2=x=>x==null?"–":esc(fmtPrice(x));
+  return `<div class="panel" style="margin-top:10px"><h3>Games-Workshop-Liste (${G.rows.length} Artikel): Preise abgleichen und fehlende anlegen</h3>
+    <div class="form"><label>Verkaufspreis pro Stück aus Spalte<select id="gw-vk">${G.prices.map(h=>`<option ${h===G.vkCol?"selected":""}>${h}</option>`).join("")}</select></label>
+      <label>Einkaufspreis pro Packung aus Spalte<select id="gw-ek">${G.prices.map(h=>`<option ${h===G.ekCol?"selected":""}>${h}</option>`).join("")}</select></label></div>
+    <p class="muted">EK pro Stück = Spalte ${esc(G.ekCol)} ÷ „Qty in Pack“ (z. B. Farben ×6). Beispiel: ${(()=>{ const r=G.rows.find(x=>x.qty>1)||G.rows[0]; return r?`${esc(r.name)}: ${G.ekCol} ${f2(r.pr[G.ekCol])} ÷ ${r.qty} = EK ${f2(r.ek)}, VK ${f2(r.vk)}`:""; })()}. Lieferant für die Einkaufszeile: der oben gewählte (${esc((ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>String(x.id)===String(ART.f.supplier))?.name||"keiner")}).</p>
+    <div class="row"><button type="button" id="gw-chk" ${busy?"disabled":""}>1. Mit etron abgleichen</button><button type="button" id="gw-pv" ${busy||!G.checked||!hits.length?"disabled":""}>2. Preise vergleichen (${hits.length})</button><button type="button" class="pri" id="gw-go" ${busy||!G.compared||!sel.length?"disabled":""}>3. Preise übernehmen (${sel.length})</button>${busy?`<button type="button" id="gw-stop">Anhalten</button>`:""}<button type="button" id="gw-x" ${busy?"disabled":""}>Verwerfen</button></div>
+    <p>${G.st||""}</p>
+    ${G.checked?`<p class="muted">In etron gefunden: <b>${hits.length}</b> · nicht gefunden: ${G.rows.filter(r=>r.checked&&!r.pid&&!r.amb).length} · mehrdeutig (übersprungen): ${G.rows.filter(r=>r.amb).length}${G.compared?` · mit geänderten Preisen: <b>${ch.length}</b>`:""}</p>`:""}
+    ${G.compared&&ch.length?`<div class="tablebox" style="max-height:520px"><table><thead><tr><th><input type="checkbox" id="gw-all" ${sel.length===ch.filter(r=>!r.done).length?"checked":""}></th><th>Artikel in etron</th><th>GW-Code</th><th>Menge</th><th>VK alt → neu</th><th>EK alt → neu</th><th>Marge</th><th>Status</th></tr></thead><tbody>
+      ${ch.map(r=>{ const i=G.rows.indexOf(r), p=r.pv; return `<tr${r.done?' class="dim"':""}><td><input type="checkbox" data-gw="${i}" ${r.on!==false&&!r.done?"checked":""} ${r.done?"disabled":""}></td><td>${esc(p.name)}${p.active?"":' <span class="bad">archiviert</span>'}${artLink(r.pid)}</td><td class="mono">${esc(r.supcode)}</td><td>${r.qty}</td>
+        <td>${p.ch.includes("VK")?`${f2(p.oldVk)} → <b>${f2(p.newVk)}</b>`:f2(p.oldVk)}</td><td>${p.ch.includes("EK")?`${f2(p.oldEk)} → <b>${f2(p.newEk)}</b>`:f2(p.oldEk)}${p.lineCh.length?' <span class="muted">+ Einkaufszeile</span>':""}</td><td>${artGwMargeHtml(r)}</td><td>${r.done?'<span class="ok">✓ übernommen</span>':r.err?`<span class="bad">${esc(r.err)}</span>`:""}</td></tr>`; }).join("")}</tbody></table></div>`:""}
+    ${G.checked?(()=>{ const nw=artGwNew(), sel=nw.filter(r=>r.nOn); return `<h4>Neu anlegen (${nw.length} nicht in etron)</h4>
+      <p class="muted">Artikel mit Module (z. B. BS:F) müssen immer angelegt sein und sind vorausgewählt. Namen sind aus der GROSSSCHRIFT umgewandelt, in der Anlage-Liste kannst du sie noch ändern. Herstellercode und Lief.-Nr. = SS Code, EK = ${esc(G.ekCol)} ÷ Qty in Pack (Mindestmenge im Einkauf), VK = ${esc(G.vkCol)}, Webshop-Kategorie aus System/Race, Bücher mit 10 % USt.</p>
+      <div class="row" style="gap:6px"><button type="button" class="sm" id="gw-nmod">nur Module (${nw.filter(r=>r.mod).length})</button><button type="button" class="sm" id="gw-nall">alle</button><button type="button" class="sm" id="gw-nnone">keine</button><button type="button" class="pri" id="gw-nadd" ${sel.length?"":"disabled"}>${sel.length} in die Anlage-Liste übernehmen</button></div>
+      <div class="tablebox" style="max-height:420px"><table><thead><tr><th></th><th>Name</th><th>Module</th><th>System / Race</th><th>SS Code</th><th>Barcode</th><th>Qty</th><th>EK</th><th>VK</th><th>Marge</th></tr></thead><tbody>
+      ${nw.slice(0,600).map(r=>{ const i=G.rows.indexOf(r); return `<tr><td><input type="checkbox" data-gwn="${i}" ${r.nOn?"checked":""}></td><td>${esc(r.name)}</td><td>${esc(r.mod)}</td><td class="muted">${esc(r.sys)} / ${esc(r.race)}</td><td class="mono">${esc(r.ss)}</td><td class="mono">${esc(r.ean)}</td><td>${r.qty}</td><td>${f2(r.ek)}</td><td>${f2(r.vk)}</td><td>${artGwMargeHtml(r)}</td></tr>`; }).join("")}</tbody></table></div>${nw.length>600?`<p class="muted">… nur die ersten 600 angezeigt.</p>`:""}`; })():""}</div>`; }
+function artGwMargeHtml(r){ const m=artGwMarge(r); if(m==null) return "–"; return `<span class="${m<0.30?"bad":"ok"}">${Math.round(m*100)} %</span>${r.book?' <span class="muted">Buch 10 %</span>':""}`; }
+function artGwNew(){ const G=ART.G; return G?G.rows.filter(r=>r.checked&&!r.pid&&!r.amb&&r.vk):[]; }
+function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#art-gw"); if(el){ el.innerHTML=artGwHtml(); bindGw(); } };
+  const sv=$("#gw-vk"), se=$("#gw-ek"); if(sv) sv.onchange=()=>{ G.vkCol=sv.value; artGwApply(); G.compared=false; draw(); }; if(se) se.onchange=()=>{ G.ekCol=se.value; artGwApply(); G.compared=false; draw(); };
+  const x=$("#gw-x"); if(x) x.onclick=()=>{ ART.G=null; draw(); }; const st=$("#gw-stop"); if(st) st.onclick=()=>{ G.stop=true; };
+  const all=$("#gw-all"); if(all) all.onchange=()=>{ G.rows.forEach(r=>{ if(r.pv&&!r.done) r.on=all.checked; }); draw(); };
+  app.querySelectorAll("[data-gw]").forEach(c=>c.onchange=()=>{ G.rows[+c.dataset.gw].on=c.checked; });
+  app.querySelectorAll("[data-gwn]").forEach(c=>c.onchange=()=>{ G.rows[+c.dataset.gwn].nOn=c.checked; draw(); });
+  const nm=$("#gw-nmod"), na=$("#gw-nall"), nn=$("#gw-nnone"); if(nm) nm.onclick=()=>{ artGwNew().forEach(r=>r.nOn=!!r.mod); draw(); }; if(na) na.onclick=()=>{ artGwNew().forEach(r=>r.nOn=true); draw(); }; if(nn) nn.onclick=()=>{ artGwNew().forEach(r=>r.nOn=false); draw(); };
+  const nad=$("#gw-nadd"); if(nad) nad.onclick=()=>{ const sel=artGwNew().filter(r=>r.nOn); if(!sel.length) return;
+    const t10=(ART.lists?.tax||[]).find(x=>/(^|[^\d])10\s*%|ermäßigt|ermaessigt/i.test(x.name)); if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
+    artListSet(sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})),"Games Workshop",G.src);
+    artPickSup(/games\s*workshop/i); toast(`${sel.length} Artikel in die Anlage-Liste übernommen (unten). Jetzt „Mit etron abgleichen“, dann anlegen.`,6000); };
+  const ck=$("#gw-chk"); if(ck) ck.onclick=async()=>{ G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
+    try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part);
+        part.forEach((r,j)=>{ const H=artHard(d[j]), he=H.filter(x=>/EAN/.test(x.why)); let h=[...new Set((he.length?he:H).map(x=>x.id))];
+          // gleicher SS Code, aber andere EAN (DE/EN-Ausgabe): kein Treffer
+          if(!he.length&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)) h=[];
+          r.checked=true; r.pid=h.length===1?h[0]:null; r.amb=h.length>1; r.pv=null; r.done=false; if(r.pid) n++; }); }
+      G.checked=true; artGwNew().forEach(r=>{ if(r.nOn==null) r.nOn=!!r.mod; }); G.st=`<span class="ok">✓ Abgleich fertig: ${n} Artikel in etron gefunden, ${artGwNew().length} nicht.</span> Vorhandene: „Preise vergleichen“. Fehlende: unten auswählen und übernehmen.`; }
+    catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
+  const pv=$("#gw-pv"); if(pv) pv.onclick=async()=>{ const hits=G.rows.filter(r=>r.pid); G.busy=true; G.stop=false; draw();
+    try{ for(let i=0;i<hits.length&&!G.stop;i+=50){ const part=hits.slice(i,i+50); G.st=`… lese Preise aus etron: ${i} von ${hits.length}`; draw();
+        const res=await etronCall("art_prices",{dry:true,supplier:ART.f.supplier||"",items:part.map(r=>({id:r.pid,vk:r.vk,ek:r.ek,code:r.supcode}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ r.pv=o.err?null:o; r.on=o.active!==false; } } }
+      G.compared=true; const ch=hits.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length)).length; G.st=`<span class="ok">✓ Verglichen: ${ch} von ${hits.length} Artikeln haben andere Preise.</span> Bitte prüfen, dann „Preise übernehmen“.`; }
+    catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
+  const go=$("#gw-go"); if(go) go.onclick=async()=>{ const todo=G.rows.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length)&&r.on!==false&&!r.done); if(!todo.length) return;
+    if(!G.sure){ G.sure=true; go.textContent=`Wirklich ${todo.length} Artikel in etron ändern?`; return; } G.sure=false; G.busy=true; G.stop=false; draw(); let ok=0;
+    for(let i=0;i<todo.length&&!G.stop;i+=20){ const part=todo.slice(i,i+20); G.st=`… übernehme: ${i} von ${todo.length}`; draw();
+      try{ const res=await etronCall("art_prices",{supplier:ART.f.supplier||"",items:part.map(r=>({id:r.pid,vk:r.pv.ch.includes("VK")?r.vk:null,ek:r.pv.ch.includes("EK")||r.pv.lineCh.length?r.ek:null,code:r.supcode}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ if(o.err) r.err=o.err; else { r.done=true; ok++; } } } }
+      catch(e){ part.forEach(r=>r.err=String(e.message||e)); } }
+    G.busy=false; G.st=`<span class="ok">✓ ${ok} Artikel in etron aktualisiert.</span>`; dlog("INFO",`GW-Preisabgleich: ${ok} Artikel aktualisiert`); draw(); };
+}
 function artListLoad(rows, src){ rows=(rows||[]).map(r=>r.map(x=>x instanceof Date?x.toISOString().slice(0,10):String(x??"").trim())).filter(r=>r.some(Boolean)); if(!rows.length) return toast("Keine Zeilen gefunden.");
   const head=rows[0], hits=ART_COLS.filter(([k])=>head.some(h=>ART_GUESS[k].test(h))).length, hasHead=hits>=2;
   const map={}; const used=new Set(); if(hasHead) for(const [k] of ART_COLS){ const i=head.findIndex((h,j)=>!used.has(j)&&ART_GUESS[k].test(h)); if(i>=0){ map[k]=i; used.add(i); } }
@@ -2813,8 +2896,8 @@ function artListApply(){ const L=ART.L; const body=L.hasHead?L.raw.slice(1):L.ra
 function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),bf:/^Blackfire/.test(kind),rows:rows.map(r=>({...r,on:true,st:""})),checked:false}; if(/^Blackfire/.test(kind)) artPickSup(/blackfire/i); if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
   if(/^heo/.test(kind)) setTimeout(()=>$("#artl-det")?.click(),300); }
-function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; if(!ART.lists?.cat&&!ART.loading&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; setTimeout(()=>artLoadLists(),0); } for(const r of L.rows){ if(r.done) continue; if(!r.pub||r.pub===r.pubAuto){ const ap=artAutoPub(r.name); if(ap){ r.pub=ap; r.pubAuto=ap; } }
-    if(!r.categ||r.categ===r.categAuto){ const ac=ART.f.categ==="auto"?artAutoCateg(r.name):(ART.f.categ||""); r.categ=ac; r.categAuto=ac; } } const rows=L.rows, n=rows.filter(r=>r.on).length, busy=!!L.busy;
+function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; if(!ART.lists?.cat&&!ART.loading&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; setTimeout(()=>artLoadLists(),0); } for(const r of L.rows){ if(r.done) continue; if(!r.pub||r.pub===r.pubAuto){ const ap=artAutoPub(r.pubHint?r.name+" "+r.pubHint:r.name); if(ap){ r.pub=ap; r.pubAuto=ap; } }
+    if(!r.categ||r.categ===r.categAuto){ const ac=ART.f.categ==="auto"?artAutoCateg(r.pubHint?r.name+" "+r.pubHint:r.name):(ART.f.categ||""); r.categ=ac; r.categAuto=ac; } } const rows=L.rows, n=rows.filter(r=>r.on).length, busy=!!L.busy;
   const mapUi=L.raw?`<details ${L.checked?"":"open"}><summary>Spalten zuordnen (${esc(L.src)})</summary><div class="form"><label class="row" style="gap:8px"><input type="checkbox" id="artl-head" ${L.hasHead?"checked":""}> Erste Zeile sind Überschriften</label>
     ${ART_COLS.map(([k,lab])=>`<label>${lab}<select data-artmap="${k}"><option value="">– nicht vorhanden –</option>${L.raw[0].map((h,i)=>`<option value="${i}" ${L.map[k]===i?"selected":""}>${esc(L.hasHead?h||"Spalte "+(i+1):"Spalte "+(i+1)+": "+String(h).slice(0,25))}</option>`).join("")}</select></label>`).join("")}</div></details>`:"";
   return `${mapUi}<p><b>${rows.length} Zeilen</b> aus ${esc(L.src)}${L.more?`, ${L.more} weitere nicht übernommen (höchstens 300 auf einmal)`:""}. ${L.heo?"Die Namen in der heo-Bestellung sind gekürzt. „Details von heo holen“ liest für jede Zeile die heo-Seite (voller Name, EAN, UVP, Bild).":""}</p>
@@ -2841,7 +2924,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
   // Vorhandene Artikel aus der Liste ergänzen (Tommy, 28.11.): erst Vorschau, dann übernehmen; nur leere Felder
   const sr=$("#artl-suprepl"); if(sr) sr.onchange=()=>{ ART.supRepl=sr.checked; L.updReady=false; L.rows.forEach(r=>{ if(!r.upDone){ r.upd=null; r.upMsg=""; } }); drawArtList(); };
   const up=$("#artl-upd"); if(up) up.onclick=async()=>{ const ex=L.rows.filter(r=>artHard(r.dup).length&&!r.upDone); L.busy=true; drawArtList();
-    for(const r of ex){ if(L.stop) break; const id=artHard(r.dup)[0].id; const vals={...artVals({}),pub:r.pub||"",categ:r.categ||"",name:r.name,ean:r.ean||"",supcode:r.supcode||"",mfr:r.mfrNo||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,disc:r.disc??null,desc:r.desc||""};
+    for(const r of ex){ if(L.stop) break; const id=artHard(r.dup)[0].id; const vals={...artVals({}),pub:r.pub||"",categ:r.categ||"",name:r.name,ean:r.ean||"",supcode:r.supcode||"",mfr:r.mfrNo||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,disc:r.disc??null,desc:r.desc||"",...(r.tax?{tax:r.tax}:{}),...(r.minQty>1?{minQty:r.minQty}:{})};
       try{ if(!L.updReady){ r.upMsg="… prüfe"; drawArtList(); const p=await etronCall("art_update",{...vals,id,dry:true,hasImg:!!r.img||r.zimg!=null}); r.upd=p.changes;
           r.upMsg=p.changes.length?`<span>Würde ergänzen: <b>${esc(p.changes.join(", "))}</b></span>`:`<span class="ok">nichts zu ergänzen</span>`; if(p.skip?.length) r.upMsg+=` <span class="muted">(nicht: ${esc(p.skip.join(" · "))})</span>`; }
         else if(r.upd?.length){ r.upMsg="… ergänze"; drawArtList(); const img=r.zimg!=null?await zipB64(r.zimg):r.img&&ART.f.imgOn!==false?await artImage(r.img):null;
@@ -2885,7 +2968,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
     // Booster-EK/VK aus dem Display ÷ N, wenn beim Booster nichts eingetragen ist (Tommy, 28.11.)
     for(const d of todo.filter(isD)){ const n=parseInt(d.dispN,10), b=L.rows.find(x=>x!==d&&artIsBoosterOf(x.name,d.name)); if(!b) continue; if(b.ek==null&&d.ek!=null) b.ek=r2(d.ek/n); if(b.vk==null&&d.vk!=null) b.vk=vkRound(r2(d.vk/n)); }
     for(const r of todo){ if(L.stop) break; r.st="… lege an"; drawArtList();
-      try{ if(!r.name) throw new Error("Name fehlt"); const vals={...artVals({}),pub:r.pub||"",categ:r.categ||"",name:r.name,code:r.code||"",ean:r.ean||"",supcode:r.supcode||"",mfr:r.mfrNo||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,disc:r.disc??null,desc:r.desc||""};
+      try{ if(!r.name) throw new Error("Name fehlt"); const vals={...artVals({}),pub:r.pub||"",categ:r.categ||"",name:r.name,code:r.code||"",ean:r.ean||"",supcode:r.supcode||"",mfr:r.mfrNo||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,disc:r.disc??null,desc:r.desc||"",...(r.tax?{tax:r.tax}:{}),...(r.minQty>1?{minQty:r.minQty}:{})};
         const img=r.zimg!=null?await zipB64(r.zimg):r.img&&ART.f.imgOn!==false?await artImage(r.img):null; { const rp=await artRespFor(r.name,r.maker); if(rp) vals.resp=String(rp.id); } const res=await artCreate(vals,img); if(!res.id) throw new Error("keine Artikel-ID zurück (Vorlage "+res.tmpl+")");
         let note=""; if(ART.f.app){ const a=await artAppProduct(r.name,res,r.vk,{release:r.release||"",supplierOrdered:r.qty}); note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
         r.resId=res.id;
