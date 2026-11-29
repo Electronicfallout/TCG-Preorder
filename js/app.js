@@ -784,10 +784,13 @@ async function ewToken1(c){
   const j=JSON.parse(r.text); if(!j.access_token) throw new Error("etron-Anmeldung: unerwartete Antwort"); EW.tok=j.access_token; EW.until=Date.now()+Math.max(60,(j.expires_in||3600)-60)*1000; return EW.tok; }
 const ewQuery = p => p ? "?"+Object.keys(p).sort().map(k=>k+"="+encodeURIComponent(typeof p[k]==="string"?p[k]:JSON.stringify(p[k]))).join("&") : "";
 async function ewCall(c,method,path,params,body){
+  // etron liefert gelegentlich sofort „500 Internal Server Error“ (HTML, ~50 ms), bei der nächsten Anfrage klappt es: lesende Aufrufe bis zu 3-mal wiederholen (Log Tommy, 29.11.)
+  const ro=method==="GET"||/\/(fields_get|search_read|search_extract|read)$/.test(path); let r5=0;
   for(let a=0;a<2;a++){ const t=await ewToken(c,a>0); const t0=Date.now();
     const r=await ewFetch(ewBase(c)+path+ewQuery(params),{method,headers:{Authorization:"Bearer "+t,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
     dlog("INFO",`ETRON ${method} ${path}${path.includes("product.")&&params?.domain?" Suche "+JSON.stringify(params.domain):""} -> HTTP ${r.status}, ${Date.now()-t0} ms, Antwort: ${ewShape(r.text)}`);
     if(r.status===401&&a===0) continue;
+    if(ro&&r.status>=500&&/^\s*</.test(r.text)&&r5<3){ r5++; a--; await new Promise(z=>setTimeout(z,400*r5)); continue; }
     if(r.status>=300){ dlog("WARN","ETRON Fehlertext: "+r.text.slice(0,600)); throw Object.assign(new Error(ewNice(r.status,r.text)),{etron:r.status}); }
     try{ return JSON.parse(r.text); }catch(e){ return r.text; } }
   throw new Error("etron: Anmeldung abgelaufen"); }
