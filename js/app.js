@@ -1034,15 +1034,18 @@ const EW_ACTIONS = {
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",["active","in",[true,false]],["product_tmpl_id","=",tid]],fields:["id","default_code"],limit:2}));
     return {tmpl:tid,id:pp[0]?.id||null,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
-  async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,code:ewStr(x.code,60),name:ewStr(x.name,200),minq:parseInt(x.minq,10)>=0?Math.min(9999,parseInt(x.minq,10)):null})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
+  async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,code:ewStr(x.code,60),name:ewStr(x.name,200),herst:ewStr(x.herst,60),minq:parseInt(x.minq,10)>=0?Math.min(9999,parseInt(x.minq,10)):null})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
     const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v, sup=parseInt(b.supplier,10)||null;
     let route=null; if(its.some(x=>x.minq)){ try{ const R=ewList(await ewCall(c,"GET","/search_read/stock.route",{domain:["|",["name","ilike","einkauf"],["name","ilike","buy"]],fields:["id","name"],limit:5})); route=(R.find(r=>/^einkauf|^buy$/i.test(r.name))||R[0]||{}).id||null; }catch(e){} }
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",its.map(x=>x.id)]],fields:["id","product_tmpl_id","name","list_price","standard_price","active"],limit:200}));
+    // Herstellercode (z. B. GW „98-05 DE“, Tommy 29.11.) nur wenn das Feld bekannt ist
+    const hf=/^[a-z_][a-z0-9_]{1,60}$/.test(String(b.hf||""))?b.hf:""; let HT={}; if(hf&&its.some(x=>x.herst)){ try{ for(const t of ewList(await ewCall(c,"GET","/search_read/product.template",{domain:[["id","in",pp.map(p=>t0(p.product_tmpl_id))]],fields:["id",hf],limit:200}))) HT[t.id]=t[hf]||""; }catch(e){} }
     let si=[]; if(sup){ try{ si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","in",pp.map(p=>t0(p.product_tmpl_id))]],fields:["id","product_tmpl_id","price","product_code"],limit:400})); }catch(e){} }
     const out=[]; for(const x of its){ const p=pp.find(q=>q.id===x.id); if(!p){ out.push({id:x.id,err:"nicht gefunden"}); continue; } const tid=t0(p.product_tmpl_id), w={}, ch=[];
       if(x.vk!=null&&Math.abs((p.list_price||0)-x.vk)>=0.005){ w.list_price=x.vk; ch.push("VK"); } if(x.ek!=null&&Math.abs((p.standard_price||0)-x.ek)>=0.005){ w.standard_price=x.ek; ch.push("EK"); }
       // Name (nur wenn gewünscht) und Mindestbestand = Nachbestellregel „Min.“ (Tommy, 29.11.)
       if(x.name&&x.name!==p.name){ w.name=x.name; ch.push("Name"); }
+      if(hf&&x.herst&&(tid in HT)&&String(HT[tid]||"")!==x.herst){ w[hf]=x.herst; ch.push("Herstellercode"); }
       // Nachbestellregel (Tommy, 29.11.): Module-Artikel → Regel mit Route „Einkaufen“, bevorzugtem Lieferanten und Min.; sonst Regel archivieren (nicht löschen)
       let opCh=""; if(x.minq!=null){ let op=null; try{ op=ewList(await ewCall(c,"GET","/search_read/stock.warehouse.orderpoint",{domain:["&",["active","in",[true,false]],["product_id","=",x.id]],fields:["id","product_min_qty","product_max_qty","active","route_id","supplier_id"],limit:1}))[0]||null; }catch(e){ opCh="Fehler: "+String(e.message||e).slice(0,100); }
         if(!opCh){ const sl=si.find(l=>t0(l.product_tmpl_id)===tid);
@@ -1053,7 +1056,7 @@ const EW_ACTIONS = {
               if(!b.dry){ try{ if(op) await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:[op.id],args:[want],kwargs:{}}); else await ewCall(c,"POST","/create/stock.warehouse.orderpoint",null,{values:{product_id:x.id,...want}}); }catch(e){ opCh="Fehler: "+String(e.message||e).slice(0,100); } } } } } }
       const line=si.find(l=>t0(l.product_tmpl_id)===tid), lw={}; if(line&&x.ek!=null&&Math.abs((line.price||0)-x.ek)>=0.005) lw.price=x.ek; if(line&&x.code&&!line.product_code) lw.product_code=x.code;
       if(!b.dry){ if(Object.keys(w).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[w],kwargs:{}}); if(Object.keys(lw).length) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[line.id],args:[lw],kwargs:{}}); }
-      out.push({id:x.id,name:ewStr(p.name,120),active:p.active!==false,oldVk:p.list_price,newVk:x.vk,oldEk:p.standard_price,newEk:x.ek,newName:x.name||"",opCh,ch,line:!!line,lineCh:Object.keys(lw)}); }
+      out.push({id:x.id,name:ewStr(p.name,120),active:p.active!==false,oldVk:p.list_price,newVk:x.vk,oldEk:p.standard_price,newEk:x.ek,newName:x.name||"",oldHerst:hf&&(tid in HT)?String(HT[tid]||""):"",newHerst:x.herst||"",opCh,ch,line:!!line,lineCh:Object.keys(lw)}); }
     if(!b.dry) dlog("INFO",`Preisabgleich: ${out.filter(o=>o.ch?.length||o.lineCh?.length).length} Artikel geändert`);
     return {rows:out}; },
   // Display = Set-Artikel aus N Boostern (Tommy, 28.11.): Aufbau eines vorhandenen Displays nur lesen
@@ -2845,7 +2848,9 @@ function artGwParse(rows){ const hi=rows.slice(0,15).findIndex(r=>r.some(c=>/^ss
     const mod=String(r[C.mod]??"").trim();
     // Farben/Sprays (Qty in Pack > 1): Barcode gehört zur Verpackungseinheit, nicht zum Einzelartikel (Tommy, 29.11.) → nicht verwenden, Abgleich über SS Code
     const ean0=String(r[C.ean]??"").replace(/\D/g,"");
-    out.push({ss,pcode:String(r[C.code]??"").trim(),supcode:ss,nameRaw:nm,name:artTitleCase(nm),qty,ean:qty>1?"":ean0,eanVE:qty>1?ean0:"",sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
+    // Sprache an den SS Code hängen (Tommy, 29.11.: „98-05 DE“ / „98-05 EN“): aus dem Namen, sonst aus dem Product Code (04… DE, 60… EN)
+    const pc=String(r[C.code]??"").trim(), lg=/\((deutsch|deu|german|ger)\)|\bdeutsch\b/i.test(nm)?"DE":/\((english|eng)\)|\benglish\b/i.test(nm)?"EN":/^04/.test(pc)?"DE":/^60/.test(pc)?"EN":"", ssL=lg?ss+" "+lg:ss;
+    out.push({ss:ssL,ssBare:ss,lang:lg,pcode:pc,supcode:ssL,nameRaw:nm,name:artTitleCase(nm),qty,ean:qty>1?"":ean0,eanVE:qty>1?ean0:"",sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
   const em=artGwEanStored(); if(em) for(const r of out){ const e=artGwEanFor(r,em); if(e){ r.ean=e; r.eanSrc="Einzel-EAN-Liste"; } }
   return {rows:out,prices:prices.map(x=>x.h)}; }
 // Einzel-EAN-Liste (WH Colour Codes and Barcodes): Pack-SKU / Pack-Code / Pack-Barcode → Einzel-Barcode
@@ -2880,7 +2885,7 @@ function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits
     <p>${G.st||""}</p>
     ${G.checked?`<p class="muted">In etron gefunden: <b>${hits.length}</b> · nicht gefunden: ${G.rows.filter(r=>r.checked&&!r.pid&&!r.amb).length} · mehrdeutig (übersprungen): ${G.rows.filter(r=>r.amb).length}${G.compared?` · mit geänderten Preisen: <b>${ch.length}</b>`:""}</p>`:""}
     ${G.compared&&ch.length?`<div class="tablebox" style="max-height:520px"><table><thead><tr><th><input type="checkbox" id="gw-all" ${sel.length===ch.filter(r=>!r.done).length?"checked":""}></th><th>Artikel in etron</th><th>GW-Code</th><th>Menge</th><th>VK alt → neu</th><th>EK alt → neu</th><th>Marge</th><th>Status</th></tr></thead><tbody>
-      ${ch.map(r=>{ const i=G.rows.indexOf(r), p=r.pv; return `<tr${r.done?' class="dim"':""}><td><input type="checkbox" data-gw="${i}" ${r.on!==false&&!r.done?"checked":""} ${r.done?"disabled":""}></td><td>${p.ch.includes("Name")?`${esc(p.name)} → <b>${esc(p.newName)}</b>`:esc(p.name)}${p.opCh?` <span class="muted">Mindestbestand ${esc(p.opCh)}</span>`:""}${p.active?"":' <span class="bad">archiviert</span>'}${artLink(r.pid)}</td><td class="mono">${esc(r.supcode)}</td><td>${r.qty}</td>
+      ${ch.map(r=>{ const i=G.rows.indexOf(r), p=r.pv; return `<tr${r.done?' class="dim"':""}><td><input type="checkbox" data-gw="${i}" ${r.on!==false&&!r.done?"checked":""} ${r.done?"disabled":""}></td><td>${p.ch.includes("Name")?`${esc(p.name)} → <b>${esc(p.newName)}</b>`:esc(p.name)}${p.opCh?` <span class="muted">Mindestbestand ${esc(p.opCh)}</span>`:""}${p.ch.includes("Herstellercode")?` <span class="muted">Herstellercode ${esc(p.oldHerst||"–")} → ${esc(p.newHerst)}</span>`:""}${p.active?"":' <span class="bad">archiviert</span>'}${artLink(r.pid)}</td><td class="mono">${esc(r.supcode)}</td><td>${r.qty}</td>
         <td>${p.ch.includes("VK")?`${f2(p.oldVk)} → <b>${f2(p.newVk)}</b>`:f2(p.oldVk)}</td><td>${p.ch.includes("EK")?`${f2(p.oldEk)} → <b>${f2(p.newEk)}</b>`:f2(p.oldEk)}${p.lineCh.length?' <span class="muted">+ Einkaufszeile</span>':""}</td><td>${artGwMargeHtml(r)}</td><td>${r.done?'<span class="ok">✓ übernommen</span>':r.err?`<span class="bad">${esc(r.err)}</span>`:""}</td></tr>`; }).join("")}</tbody></table></div>`:""}
     ${G.checked?(()=>{ const nw=artGwNew(), sel=nw.filter(r=>r.nOn); return `<h4>Neu anlegen (${nw.length} nicht in etron)</h4>
       <p class="muted">Artikel mit Module (z. B. BS:F) müssen immer angelegt sein und sind vorausgewählt. Namen sind aus der GROSSSCHRIFT umgewandelt, in der Anlage-Liste kannst du sie noch ändern. Herstellercode und Lief.-Nr. = SS Code, EK = ${esc(G.ekCol)} ÷ Qty in Pack (Mindestmenge im Einkauf), VK = ${esc(G.vkCol)}, Webshop-Kategorie aus System/Race, Bücher mit 10 % USt.</p>
@@ -2916,13 +2921,13 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
     catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
   const pv=$("#gw-pv"); if(pv) pv.onclick=async()=>{ const hits=G.rows.filter(r=>r.pid); G.busy=true; G.stop=false; draw();
     try{ for(let i=0;i<hits.length&&!G.stop;i+=50){ const part=hits.slice(i,i+50); G.st=`… lese Preise aus etron: ${i} von ${hits.length}`; draw();
-        const res=await etronCall("art_prices",{dry:true,supplier:ART.f.supplier||"",items:part.map(r=>({id:r.pid,vk:r.vk,ek:r.ek,code:r.supcode,name:G.names?r.name:"",minq:artGwMinQ(r)}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ r.pv=o.err?null:o; r.on=o.active!==false; } } }
+        const res=await etronCall("art_prices",{dry:true,supplier:ART.f.supplier||"",hf:artMap().herst||"",items:part.map(r=>({id:r.pid,vk:r.vk,ek:r.ek,code:r.supcode,name:G.names?r.name:"",herst:r.ss,minq:artGwMinQ(r)}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ r.pv=o.err?null:o; r.on=o.active!==false; } } }
       G.compared=true; const ch=hits.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length)).length; G.st=`<span class="ok">✓ Verglichen: ${ch} von ${hits.length} Artikeln haben andere Preise.</span> Bitte prüfen, dann „Preise übernehmen“.`; }
     catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
   const go=$("#gw-go"); if(go) go.onclick=async()=>{ const todo=G.rows.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length)&&r.on!==false&&!r.done); if(!todo.length) return;
     if(!G.sure){ G.sure=true; go.textContent=`Wirklich ${todo.length} Artikel in etron ändern?`; return; } G.sure=false; G.busy=true; G.stop=false; draw(); let ok=0;
     for(let i=0;i<todo.length&&!G.stop;i+=20){ const part=todo.slice(i,i+20); G.st=`… übernehme: ${i} von ${todo.length}`; draw();
-      try{ const res=await etronCall("art_prices",{supplier:ART.f.supplier||"",items:part.map(r=>({id:r.pid,vk:r.pv.ch.includes("VK")?r.vk:null,ek:r.pv.ch.includes("EK")||r.pv.lineCh.length?r.ek:null,code:r.supcode,name:r.pv.ch.includes("Name")?r.name:"",minq:r.pv.ch.includes("Min")?artGwMinQ(r):null}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ if(o.err) r.err=o.err; else { r.done=true; ok++; } } } }
+      try{ const res=await etronCall("art_prices",{supplier:ART.f.supplier||"",hf:artMap().herst||"",items:part.map(r=>({id:r.pid,vk:r.pv.ch.includes("VK")?r.vk:null,ek:r.pv.ch.includes("EK")||r.pv.lineCh.length?r.ek:null,code:r.supcode,name:r.pv.ch.includes("Name")?r.name:"",herst:r.pv.ch.includes("Herstellercode")?r.ss:"",minq:r.pv.ch.includes("Min")?artGwMinQ(r):null}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ if(o.err) r.err=o.err; else { r.done=true; ok++; } } } }
       catch(e){ part.forEach(r=>r.err=String(e.message||e)); } }
     G.busy=false; G.st=`<span class="ok">✓ ${ok} Artikel in etron aktualisiert.</span>`; dlog("INFO",`GW-Preisabgleich: ${ok} Artikel aktualisiert`); draw(); };
 }
