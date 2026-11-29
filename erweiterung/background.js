@@ -67,9 +67,10 @@ async function clickTabs() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const T = (el) => (el && el.innerText || '').replace(/\s+/g, ' ').trim();
   const tiles = () => { const seen = new Set(), out = [];
-    for (const el of document.querySelectorAll('button,[role=tab],[role=button],[role=option],a,li,[tabindex]')) {
-      if (el.closest('header,nav,footer')) continue; if (!el.querySelector('img,picture')) continue; const t = T(el); if (t.length < 2 || t.length > 45) continue;
-      if ([...el.querySelectorAll('button,[role=tab],[role=button],a,li')].some((c) => c !== el && c.querySelector('img') && T(c) === t)) continue;
+    const click = (el) => el.matches('button,[role=tab],[role=button],[role=option],a,li,[tabindex]') || getComputedStyle(el).cursor === 'pointer';
+    for (const el of document.querySelectorAll('button,[role=tab],[role=button],[role=option],a,li,[tabindex],div,article,figure')) {
+      if (el.closest('header,nav,footer')) continue; if (!el.querySelector('img,picture')) continue; const t = T(el); if (t.length < 2 || t.length > 45) continue; if (!click(el)) continue;
+      if ([...el.querySelectorAll('*')].some((c) => c !== el && c.querySelector('img,picture') && T(c) === t && click(c))) continue;
       if (seen.has(t)) continue; seen.add(t); out.push(el); }
     return out; };
   const snap = () => ({ heads: [...document.querySelectorAll('h1,h2,h3')].map(T).filter(Boolean).slice(0, 8), text: (document.body.innerText || '').slice(0, 30000) });
@@ -79,7 +80,7 @@ async function clickTabs() {
     // Unter-Reiter (z. B. 4 Commander-Decks)
     const sub = tiles().filter((x) => !first.some((f) => T(f) === T(x)) && !done.has(label + ' / ' + T(x)));
     for (const s2 of sub.slice(0, 12)) { const l2 = label + ' / ' + T(s2); done.add(l2); try { s2.click(); } catch (e) { continue; } await sleep(1600); items.push({ label: l2, sub: T(s2), ...snap() }); } }
-  return { url: location.href, h1: T(document.querySelector('h1')), items };
+  return { url: location.href, h1: T(document.querySelector('h1')), items, tiles: first.map(T) };
 }
 // läuft in der heo-Seite
 function probe() { const h = document.querySelector('h1'); const t = (h && h.innerText || '').trim(); const n = (document.body && document.body.innerText || '').length;
