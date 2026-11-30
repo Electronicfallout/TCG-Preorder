@@ -1049,6 +1049,14 @@ const EW_ACTIONS = {
     return {tmpl:tid,id:pp[0]?.id||null,attrMiss,attrSet:(v.attribute_line_ids||[]).length,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
   // GW-Bilder (vb-v203): welche Artikel haben noch kein Bild?
+  // GW-Bestellung (Tommy, 30.11.): offene Angebotsanfragen an GW + Rückstandsliste (offene Wareneingänge von GW)
+  async gw_order(c,b){ const sup=parseInt(b.supplier,10); if(!(sup>0)) throw new Error("Lieferant Games Workshop fehlt"); const t0=v=>Array.isArray(v)?v[0]:v, nm=v=>Array.isArray(v)?String(v[1]||""):"";
+    const po=ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:["&",["partner_id","=",sup],["state","in",["draft","sent","to approve"]]],fields:["id","name","date_order","state"],limit:200}));
+    const pl=po.length?ewList(await ewCall(c,"GET","/search_read/purchase.order.line",{domain:[["order_id","in",po.map(x=>x.id)]],fields:["order_id","product_id","product_qty"],limit:5000})):[];
+    const F=["product_id","product_uom_qty","quantity_done","origin","reference","create_date","date"], ST=["state","not in",["done","cancel","draft"]]; let mv=[], mvErr="";
+    for(const d of [["&","&",["picking_code","=","incoming"],ST,["picking_id.partner_id","=",sup]],["&","&",["picking_type_id.code","=","incoming"],ST,["picking_id.partner_id","=",sup]]]){ try{ mv=ewList(await ewCall(c,"GET","/search_read/stock.move",{domain:d,fields:F,limit:5000})); mvErr=""; break; }catch(e){ mvErr=String(e.message||e).slice(0,200); } }
+    return {po:po.map(x=>({name:x.name,date:String(x.date_order||"").slice(0,10),state:x.state})), rfq:pl.filter(l=>t0(l.product_id)).map(l=>({pid:t0(l.product_id),pname:nm(l.product_id),qty:+l.product_qty||0,po:nm(l.order_id)})),
+      back:mv.map(m=>({pid:t0(m.product_id),pname:nm(m.product_id),qty:Math.max(0,(+m.product_uom_qty||0)-(+m.quantity_done||0)),ref:String(m.reference||""),origin:String(m.origin||""),date:String(m.create_date||m.date||"").slice(0,10)})).filter(x=>x.qty>0&&x.pid),mvErr}; },
   async art_noimg(c,b){ const ids=(b.ids||[]).map(x=>parseInt(x,10)).filter(x=>x>0).slice(0,60); if(!ids.length) return {ids:[]}; const A=["active","in",[true,false]];
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",ids]],fields:["id","image_128"],limit:100})); return {ids:pp.filter(x=>!x.image_128).map(x=>x.id),imgs:b.withImg?pp.filter(x=>x.image_128).map(x=>({id:x.id,img:String(x.image_128)})):undefined}; },
   async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,code:ewStr(x.code,60),name:ewStr(x.name,200),herst:ewStr(x.herst,60),minq:parseInt(x.minq,10)>=0?Math.min(9999,parseInt(x.minq,10)):null})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
@@ -2883,8 +2891,8 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
         // GW-Liste mit Einzel-EANs für Farben/Sprays/Pinsel (Tommy, 29.11.): wird auf diesem PC gemerkt und bei jeder GW-Liste verwendet
         const em=artGwEanMapRead(wb); if(em){ store("vb.gwean",JSON.stringify(em.map)); let n=0; if(ART.G) for(const r of ART.G.rows){ const e=artGwEanFor(r,em.map); if(e&&r.ean!==e){ r.ean=e; r.checked=false; n++; } } if(ART.G&&n){ ART.G.checked=false; ART.G.compared=false; }
           toast(`${em.n} Einzel-EANs gespeichert${ART.G?`, ${n} Artikel der GW-Liste damit ergänzt. Bitte nochmal „Mit etron abgleichen“.`:". Sie werden bei der nächsten GW-Liste verwendet."}`,8000); render(); return; }
-        rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); }
-      const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); render(); return; }
+        rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); const ws0=wb.Sheets[wb.SheetNames[0]]; if(ws0&&ws0["!ref"]){ const R0=XLSX.utils.decode_range(ws0["!ref"]).s; rows.xlsx={buf:await file.arrayBuffer(),r0:R0.r,c0:R0.c}; } }
+      const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,xlsx:rows.xlsx||null,ordCol:gw.ordCol,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); render(); return; }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
@@ -2987,9 +2995,9 @@ function artGwParse(rows){ const hi=rows.slice(0,15).findIndex(r=>r.some(c=>/^ss
     const ean0=String(r[C.ean]??"").replace(/\D/g,"");
     // Sprache an den SS Code hängen (Tommy, 29.11.: „98-05 DE“ / „98-05 EN“): aus dem Namen, sonst aus dem Product Code (04… DE, 60… EN)
     const pc=String(r[C.code]??"").trim(), lg=/\((deutsch|deu|german|ger)\)|\bdeutsch\b/i.test(nm)?"DE":/\((english|eng)\)|\benglish\b/i.test(nm)?"EN":/^04/.test(pc)?"DE":/^60/.test(pc)?"EN":"", ssL=lg?ss+" "+lg:ss;
-    out.push({ss:ssL,ssBare:ss,lang:lg,pcode:pc,supcode:ssL,nameRaw:nm,name:artGwPaintName(nm,String(r[C.race]??""))||artTitleCase(nm),qty,ean:qty>1?"":ean0,eanVE:qty>1?ean0:"",sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
+    out.push({ri:rows.indexOf(r),ss:ssL,ssBare:ss,lang:lg,pcode:pc,supcode:ssL,nameRaw:nm,name:artGwPaintName(nm,String(r[C.race]??""))||artTitleCase(nm),qty,ean:qty>1?"":ean0,eanVE:qty>1?ean0:"",sys:String(r[C.sys]??"").trim(),race:String(r[C.race]??"").trim(),mod:/^(none|null|-)?$/i.test(mod)?"":mod,hs:String(r[C.hs]??"").trim(),release:rel,pr}); }
   const em=artGwEanStored(); if(em) for(const r of out){ const e=artGwEanFor(r,em); if(e){ r.ean=e; r.eanSrc="Einzel-EAN-Liste"; } }
-  return {rows:out,prices:prices.map(x=>x.h)}; }
+  return {rows:out,prices:prices.map(x=>x.h),ordCol:H.findIndex(h=>/^order$/i.test(h))}; }
 // Einzel-EAN-Liste (WH Colour Codes and Barcodes): Pack-SKU / Pack-Code / Pack-Barcode → Einzel-Barcode
 /* Farben (Tommy, 29.11.): Farbart bleibt im Namen („B: AVERLAND SUNSET 12ML ROW X6“ → „Base: Averland Sunset“), Größe/Packung fällt weg. Art aus Race („Paint - WH Colour - Base“). */
 function artGwPaintName(nm,race){ if(!/^paint\b/i.test(race||"")) return ""; const typ=String(race).split(/\s+-\s+/).pop().trim(); if(!typ||/paint/i.test(typ)) return "";
@@ -3031,11 +3039,70 @@ function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits
     ${G.compared&&ch.length?`<details class="gwsec" data-gwsec="up" ${G.secUp===false?"":"open"}><summary>Vorhandene Artikel aktualisieren (${ch.length} mit Änderungen, ${sel.length} ausgewählt)</summary><div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th><input type="checkbox" id="gw-all" ${sel.length===ch.filter(r=>!r.done).length?"checked":""}></th><th>Artikel in etron</th><th>GW-Code</th><th>Menge</th><th>VK alt → neu</th><th>EK alt → neu</th><th>Marge</th><th>Status</th></tr></thead><tbody>
       ${ch.map(r=>{ const i=G.rows.indexOf(r), p=r.pv; return `<tr${r.done?' class="dim"':""}><td><input type="checkbox" data-gw="${i}" ${r.on!==false&&!r.done?"checked":""} ${r.done?"disabled":""}></td><td>${p.ch.includes("Name")?`${esc(p.name)} → <b>${esc(p.newName)}</b>`:esc(p.name)}${p.opCh?` <span class="muted">Mindestbestand ${esc(p.opCh)}</span>`:""}${p.ch.includes("Herstellercode")?` <span class="muted">Herstellercode ${esc(p.oldHerst||"–")} → ${esc(p.newHerst)}</span>`:""}${p.active?"":' <span class="bad">archiviert</span>'}${artLink(r.pid)}</td><td class="mono">${esc(r.supcode)}</td><td>${r.qty}</td>
         <td>${p.ch.includes("VK")?`${f2(p.oldVk)} → <b>${f2(p.newVk)}</b>`:f2(p.oldVk)}</td><td>${p.ch.includes("EK")?`${f2(p.oldEk)} → <b>${f2(p.newEk)}</b>`:f2(p.oldEk)}${p.lineCh.length?' <span class="muted">+ Einkaufszeile</span>':""}</td><td>${artGwMargeHtml(r)}</td><td>${r.done?'<span class="ok">✓ übernommen</span>':r.err?`<span class="bad">${esc(r.err)}</span>`:""}</td></tr>`; }).join("")}</tbody></table></div></details>`:""}
+    ${G.checked?artGwOrdHtml():""}
     ${G.checked?(()=>{ const nw=artGwNew(), sel=nw.filter(r=>r.nOn); return `<details class="gwsec" data-gwsec="new" ${G.secNew===false?"":"open"}><summary>Neu anlegen (${nw.length} nicht in etron, ${sel.length} ausgewählt)</summary>
       <p class="muted">Artikel aus den oben gewählten Modulen müssen immer angelegt sein und sind vorausgewählt. Namen sind aus der GROSSSCHRIFT umgewandelt, in der Anlage-Liste kannst du sie noch ändern. Herstellercode und Lief.-Nr. = SS Code, EK = ${esc(G.ekCol)} ÷ Qty in Pack (Mindestmenge im Einkauf), VK = ${esc(G.vkCol)}, Webshop-Kategorie aus System/Race, Bücher mit 10 % USt.</p>
       <div class="row" style="gap:6px"><button type="button" class="sm" id="gw-nmod">nur gewählte Module (${nw.filter(artGwModOn).length})</button><button type="button" class="sm" id="gw-nall">alle</button><button type="button" class="sm" id="gw-nnone">keine</button><button type="button" class="pri" id="gw-nadd" ${sel.length?"":"disabled"}>${sel.length} in die Anlage-Liste übernehmen</button></div>
       <div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th></th><th>Name</th><th>Module</th><th>System / Race</th><th>SS Code</th><th>Barcode</th><th>Qty</th><th>EK</th><th>VK</th><th>Marge</th></tr></thead><tbody>
       ${nw.slice(0,600).map(r=>{ const i=G.rows.indexOf(r); return `<tr><td><input type="checkbox" data-gwn="${i}" ${r.nOn?"checked":""}></td><td>${esc(r.name)}</td><td>${esc(r.mod)}</td><td class="muted">${esc(r.sys)} / ${esc(r.race)}</td><td class="mono">${esc(r.ss)}</td><td class="mono">${esc(r.ean)}</td><td>${r.qty}</td><td>${f2(r.ek)}</td><td>${f2(r.vk)}</td><td>${artGwMargeHtml(r)}</td></tr>`; }).join("")}</tbody></table></div>${nw.length>600?`<p class="muted">… nur die ersten 600 angezeigt.</p>`:""}</details>`; })():""}</div>`; }
+// ---------- GW-Bestellung (Tommy, 30.11.): GW will wöchentlich die Order-Pad-Excel mit Spalte „Order“ (Packungen) zurück.
+// Basis: offene Angebotsanfragen an GW + Rückstandsliste (offene GW-Wareneingänge, erst ab X Tagen, weil die Lieferung der Vorwoche meist noch unterwegs ist).
+const gwDays = d => { const t=Date.parse(d); return isFinite(t)?Math.floor((Date.now()-t)/864e5):null; };
+function artGwOrdCalc(){ const G=ART.G, O=G&&G.ord; if(!O) return null; const minD=G.ordDays??10, byPid=new Map(); for(const r of G.rows) if(r.pid&&!byPid.has(String(r.pid))) byPid.set(String(r.pid),r);
+  const M=new Map(), miss=new Map(), add=(pid,pname,k,x)=>{ const r=byPid.get(String(pid)); if(!r){ const m=miss.get(pid)||{pname,rfq:0,back:0}; m[k]+=x.qty; miss.set(pid,m); return; } const e=M.get(r)||{r,rfq:0,back:0,backAll:0,refs:[],pos:new Set(),age:null}; M.set(r,e);
+    if(k==="rfq"){ e.rfq+=x.qty; e.pos.add(x.po); } else { const a=gwDays(x.date); e.backAll+=x.qty; e.refs.push({qty:x.qty,ref:x.origin||x.ref,age:a}); if(a==null||a>=minD) e.back+=x.qty; if(a!=null&&(e.age==null||a>e.age)) e.age=a; } };
+  for(const x of O.rfq) add(x.pid,x.pname,"rfq",x); if(G.ordBack!==false) for(const x of O.back) add(x.pid,x.pname,"back",x);
+  const L=[...M.values()].map(e=>{ const q=Math.max(1,e.r.packQty??e.r.qty??1), st=e.rfq+e.back, auto=st>0?Math.ceil(st/q):0, man=G.ordMan?.[e.r.ri]; return {...e,q,st,auto,ord:man!=null?man:auto}; }).sort((a,b)=>String(a.r.ss).localeCompare(String(b.r.ss)));
+  return {L,miss:[...miss.entries()].map(([pid,m])=>({pid,...m}))}; }
+function artGwOrdHtml(){ const G=ART.G, C=artGwOrdCalc(), busy=!!G.busy, n=C?C.L.filter(e=>e.ord>0).length:0;
+  return `<details class="gwsec" data-gwsec="ord" ${G.secOrd?"open":""}><summary>Bestellung für GW: Spalte „Order“ ausfüllen${C?` (${n} Artikel, ${C.L.reduce((s,e)=>s+(e.ord||0),0)} Packungen)`:""}</summary>
+    <p class="muted">Holt alle offenen <b>Angebotsanfragen</b> an Games Workshop und die <b>Rückstandsliste</b> (offene Wareneingänge von GW) aus etron. Order = Stück ÷ „Qty in Pack“, aufgerundet (z. B. 4 Farben bei Qty 6 → 1). Rückstände zählen erst, wenn sie älter sind als die eingestellten Tage, die Lieferung der Vorwoche ist meist noch unterwegs.</p>
+    <div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" id="gwo-get" ${busy?"disabled":""}>Aus etron holen</button>
+      <label class="row" style="gap:6px"><input type="checkbox" id="gwo-back" ${G.ordBack!==false?"checked":""}> Rückstände mitnehmen, älter als <input id="gwo-days" value="${G.ordDays??10}" inputmode="numeric" style="width:3.5em"> Tage</label>
+      <button type="button" class="pri" id="gwo-dl" ${!C||!n||!G.xlsx||G.ordCol<0?"disabled":""}>Excel mit Order-Spalte herunterladen</button></div>
+    ${G.ordSt?`<p>${G.ordSt}</p>`:""}${!G.xlsx?`<p class="muted">Zum Herunterladen die GW-Liste als Excel-Datei laden (nicht eingefügt).</p>`:G.ordCol<0?`<p class="bad">In der Liste gibt es keine Spalte „Order“.</p>`:""}
+    ${C?`<div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th>SS Code</th><th>Artikel</th><th>Qty in Pack</th><th>Angebotsanfrage (Stk.)</th><th>Rückstand (Stk.)</th><th>Order (Packungen)</th></tr></thead><tbody>
+      ${C.L.map(e=>`<tr${e.ord>0?"":' class="dim"'}><td class="mono">${esc(e.r.ss)}</td><td>${esc(e.r.name)}${artLink(e.r.pid)}</td><td>${e.q}</td><td>${e.rfq||"–"}${e.pos.size?` <span class="muted">${esc([...e.pos].join(", "))}</span>`:""}</td>
+        <td>${e.backAll?`${e.back}${e.back!==e.backAll?` <span class="muted">von ${e.backAll}</span>`:""}${e.refs.map(x=>` <span class="${x.age!=null&&x.age>=21?"bad":"muted"}">${x.qty}× ${esc(x.ref)} seit ${x.age??"?"} Tagen</span>`).join("")}`:"–"}</td>
+        <td><input data-gwo="${e.r.ri}" value="${e.ord||""}" inputmode="numeric" style="width:4em">${G.ordMan?.[e.r.ri]!=null?' <span class="muted">(von Hand)</span>':""}</td></tr>`).join("")}</tbody></table></div>
+      ${C.miss.length?`<p class="bad">Nicht in der GW-Liste gefunden (bitte selbst eintragen): ${C.miss.map(m=>`${esc(m.pname)} (${m.rfq?m.rfq+" Stk. Anfrage":""}${m.rfq&&m.back?", ":""}${m.back?m.back+" Stk. Rückstand":""})`).join(" · ")}</p>`:""}`:""}</details>`; }
+function artGwOrdBind(draw){ const G=ART.G; if(!G) return; const g=$("#gwo-get"), b=$("#gwo-back"), d=$("#gwo-days"), dl=$("#gwo-dl");
+  if(g) g.onclick=async()=>{ const sup=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>/games\s*workshop/i.test(x.name)); if(!sup) return toast("Lieferant „Games Workshop“ in etron nicht gefunden (oben bei Lieferant suchen).",6000);
+    G.busy=true; G.ordSt="… lese Angebotsanfragen und Rückstandsliste"; G.secOrd=true; draw();
+    try{ const r=await etronCall("gw_order",{supplier:sup.id}); G.ord=r; G.ordMan={}; G.ordSt=`<span class="ok">✓ ${r.po.length} offene Angebotsanfrage(n)${r.po.length?" ("+esc(r.po.map(x=>x.name).join(", "))+")":""}, ${r.back.length} offene Rückstands-Positionen.</span>${r.mvErr?` <span class="bad">Rückstandsliste nicht lesbar: ${esc(r.mvErr)}</span>`:""}`; }
+    catch(e){ G.ordSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
+  if(b) b.onchange=()=>{ G.ordBack=b.checked; draw(); }; if(d) d.onchange=()=>{ G.ordDays=Math.max(0,parseInt(d.value,10)||0); draw(); };
+  app.querySelectorAll("[data-gwo]").forEach(i=>i.onchange=()=>{ (G.ordMan=G.ordMan||{})[i.dataset.gwo]=Math.max(0,parseInt(i.value,10)||0); draw(); });
+  if(dl) dl.onclick=async()=>{ try{ const C=artGwOrdCalc(), X=G.xlsx; const col=XLSX.utils.encode_col(X.c0+G.ordCol), set={}; for(const e of C.L) if(e.ord>0) set[X.r0+e.r.ri+1]=e.ord;
+      const blob=await xlsxSetCol(X.buf,col,set); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=String(G.src||"GW Order Pad.xlsx").replace(/(\.xlsx)?$/i," - Bestellung "+new Date().toISOString().slice(0,10)+".xlsx"); document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000);
+      toast(`Excel mit ${Object.keys(set).length} Zeilen in Spalte „Order“ gespeichert. Formatierung und Filter der Original-Datei bleiben.`,6000); }
+    catch(e){ toast("Excel nicht erstellbar: "+(e.message||e),8000); } }; }
+// Eine Spalte in der Original-xlsx setzen, ohne Formatierung zu verlieren: Tabellen-XML im ZIP ändern, übrige Dateien unverändert übernehmen
+const CRC_T=(()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0; } return t; })();
+const crc32 = b => { let c=0xFFFFFFFF; for(let i=0;i<b.length;i++) c=CRC_T[(c^b[i])&255]^(c>>>8); return (c^0xFFFFFFFF)>>>0; };
+async function zipEntries(buf){ const u=new Uint8Array(buf), dv=new DataView(u.buffer,u.byteOffset,u.byteLength); let e=-1; for(let i=u.length-22;i>=Math.max(0,u.length-70000);i--) if(dv.getUint32(i,true)===0x06054b50){ e=i; break; } if(e<0) throw new Error("keine gültige xlsx-Datei");
+  const n=dv.getUint16(e+10,true); let off=dv.getUint32(e+16,true); const out=[], dec=new TextDecoder();
+  for(let k=0;k<n;k++){ if(dv.getUint32(off,true)!==0x02014b50) throw new Error("xlsx-Verzeichnis defekt"); const flag=dv.getUint16(off+8,true), meth=dv.getUint16(off+10,true), time=dv.getUint16(off+12,true), date=dv.getUint16(off+14,true), crc=dv.getUint32(off+16,true), csz=dv.getUint32(off+20,true), usz=dv.getUint32(off+24,true), nl=dv.getUint16(off+28,true), xl=dv.getUint16(off+30,true), cl=dv.getUint16(off+32,true), lo=dv.getUint32(off+42,true);
+    const nameB=u.slice(off+46,off+46+nl), name=dec.decode(nameB); off+=46+nl+xl+cl; const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true); out.push({name,nameB,flag:flag&0x0800,meth,time,date,crc,csz,usz,data:u.slice(ds,ds+csz)}); }
+  return out; }
+const zipText = async E => E.meth===0?new TextDecoder().decode(E.data):await new Response(new Blob([E.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+async function zipBuild(E){ const parts=[], cen=[]; let off=0; const le=(n,b)=>{ const a=new Uint8Array(b); for(let i=0;i<b;i++) a[i]=(n>>>(8*i))&255; return a; };
+  for(const x of E){ const h=[le(0x04034b50,4),le(20,2),le(x.flag,2),le(x.meth,2),le(x.time,2),le(x.date,2),le(x.crc,4),le(x.csz,4),le(x.usz,4),le(x.nameB.length,2),le(0,2),x.nameB];
+    const c=[le(0x02014b50,4),le(20,2),le(20,2),le(x.flag,2),le(x.meth,2),le(x.time,2),le(x.date,2),le(x.crc,4),le(x.csz,4),le(x.usz,4),le(x.nameB.length,2),le(0,2),le(0,2),le(0,2),le(0,2),le(0,4),le(off,4),x.nameB];
+    for(const p of h) { parts.push(p); off+=p.length; } parts.push(x.data); off+=x.data.length; cen.push(...c); }
+  const cs=cen.reduce((s,p)=>s+p.length,0); return new Blob([...parts,...cen,le(0x06054b50,4),le(0,2),le(0,2),le(E.length,2),le(E.length,2),le(cs,4),le(off,4),le(0,2)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}); }
+async function xlsxSetCol(buf,col,set){ const E=await zipEntries(buf), get=n=>E.find(x=>x.name===n);
+  // erstes Tabellenblatt über workbook.xml + Beziehungen finden
+  let path="xl/worksheets/sheet1.xml"; try{ const wb=await zipText(get("xl/workbook.xml")), rid=(wb.match(/<sheet\b[^>]*\br:id="([^"]+)"/)||[])[1], rels=await zipText(get("xl/_rels/workbook.xml.rels"));
+    const t=(rels.match(new RegExp(`<Relationship\\b[^>]*Id="${rid}"[^>]*Target="([^"]+)"`))||rels.match(new RegExp(`<Relationship\\b[^>]*Target="([^"]+)"[^>]*Id="${rid}"`))||[])[1]; if(t) path=t.startsWith("/")?t.slice(1):"xl/"+t.replace(/^\.\//,""); }catch(e){}
+  const S=get(path); if(!S) throw new Error("Tabellenblatt nicht gefunden"); let xml=await zipText(S), miss=0; const ci=XLSX.utils.decode_col(col);
+  for(const [rn,v] of Object.entries(set)){ const ref=col+rn, rowRe=new RegExp(`<row\\b[^>]*\\br="${rn}"[^>]*?(?:/>|>([\\s\\S]*?)</row>)`); const m=xml.match(rowRe); if(!m){ miss++; continue; }
+    let row=m[0]; const cRe=new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*?(?:/>|>[\\s\\S]*?</c>)`), cm=row.match(cRe), st=cm?((cm[0].match(/\bs="(\d+)"/)||[])[1]):null, cell=`<c r="${ref}"${st?` s="${st}"`:""}><v>${+v}</v></c>`;
+    if(cm) row=row.replace(cm[0],cell); else if(/\/>$/.test(row)&&!/<\/row>$/.test(row)) row=row.replace(/\/>$/,">"+cell+"</row>"); else { const cells=[...row.matchAll(/<c\b[^>]*\br="([A-Z]+)\d+"/g)], nx=cells.find(x=>XLSX.utils.decode_col(x[1])>ci); row=nx?row.slice(0,nx.index)+cell+row.slice(nx.index):row.replace(/<\/row>$/,cell+"</row>"); }
+    xml=xml.replace(m[0],row); }
+  const data=new TextEncoder().encode(xml), comp=new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+  Object.assign(S,{meth:8,crc:crc32(data),usz:data.length,csz:comp.length,data:comp}); if(miss) dlog("WARN",`GW-Excel: ${miss} Zeilen nicht gefunden`);
+  return zipBuild(E); }
 function artGwMargeHtml(r){ const m=artGwMarge(r); if(m==null) return "–"; return `<span class="${m<0.30?"bad":"ok"}">${Math.round(m*100)} %</span>${r.book?' <span class="muted">Buch 10 %</span>':""}`; }
 // Module, die immer lagernd sein müssen (Tommy, 29.11.): Auswahl in localStorage vb.gwmods; nichts gespeichert = alle Module
 function artGwModSel(){ try{ const v=JSON.parse(localStorage.getItem("vb.gwmods")||"null"); return Array.isArray(v)?v:null; }catch(e){ return null; } }
@@ -3063,7 +3130,8 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
   const all=$("#gw-all"); if(all) all.onchange=()=>{ G.rows.forEach(r=>{ if(r.pv&&!r.done) r.on=all.checked; }); draw(); };
   app.querySelectorAll("[data-gw]").forEach(c=>c.onchange=()=>{ G.rows[+c.dataset.gw].on=c.checked; });
   app.querySelectorAll("[data-gwn]").forEach(c=>c.onchange=()=>{ G.rows[+c.dataset.gwn].nOn=c.checked; draw(); });
-  document.querySelectorAll("[data-gwsec]").forEach(d=>d.ontoggle=()=>{ if(ART.G) ART.G[d.dataset.gwsec==="up"?"secUp":"secNew"]=d.open; });
+  document.querySelectorAll("[data-gwsec]").forEach(d=>d.ontoggle=()=>{ if(ART.G) ART.G[{up:"secUp",new:"secNew",ord:"secOrd"}[d.dataset.gwsec]]=d.open; });
+  artGwOrdBind(draw);
   const nm=$("#gw-nmod"), na=$("#gw-nall"), nn=$("#gw-nnone"); if(nm) nm.onclick=()=>{ artGwNew().forEach(r=>r.nOn=artGwModOn(r)); draw(); }; if(na) na.onclick=()=>{ artGwNew().forEach(r=>r.nOn=true); draw(); }; if(nn) nn.onclick=()=>{ artGwNew().forEach(r=>r.nOn=false); draw(); };
   const nad=$("#gw-nadd"); if(nad) nad.onclick=()=>{ const sel=artGwNew().filter(r=>r.nOn); if(!sel.length) return;
     artListSet(artGwListRows(sel),"Games Workshop",G.src);
