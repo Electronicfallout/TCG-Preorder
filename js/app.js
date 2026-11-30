@@ -2319,10 +2319,12 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
   if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.25 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
-function artParse(d){ if(d&&isBf(d.url)&&!(d.bfDesc&&String(d.bfDesc).length>40)){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i>0){ const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } if(out.join(" ").length>40) d={...d,bfDesc:out.join("\n")}; } }
+// Blackfire-Langtext aus dem Text über „Read full description“ (auch wenn der Beschreibungs-Reiter nichts Brauchbares lieferte, Tommy 30.11.: Riftbound Binder)
+function artBfDescTxt(d){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i<=0) return ""; const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].replace(/[›‹]\s*$/,"").trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } const t=out.join("\n"); return t.length>40?t:""; }
+function artParse(d){ if(d&&isBf(d.url)&&!(d.bfDesc&&String(d.bfDesc).length>40)){ const t=artBfDescTxt(d); if(t) d={...d,bfDesc:t}; }
   // Blackfire: nie den allgemeinen „Beschreibung“-Block nehmen, der stammt oft von einem anderen Artikel weiter unten (Tommy, 29.11.: Arrakis … 5 Piece)
   // ohne Description (Tommy, 29.11.): keine Spezifikations-Tabelle, keine Artikel-Kacheln („… 5 Piece“) als Langtext
-  if(d&&d.bfDesc&&(/\b(GTIN|Herstellernummer|Manufacturer Code|Sales Status)\b/i.test(d.bfDesc)||/^\s*\d+\s*\n\s*(Piece|Stück)\b/im.test(d.bfDesc)||/add to basket|in den warenkorb/i.test(d.bfDesc))) d={...d,bfDesc:""};
+  if(d&&d.bfDesc&&(/\b(GTIN|Herstellernummer|Manufacturer Code|Sales Status)\b/i.test(d.bfDesc)||/^\s*\d+\s*\n\s*(Piece|Stück)\b/im.test(d.bfDesc)||/add to basket|in den warenkorb/i.test(d.bfDesc))) d={...d,bfDesc:artBfDescTxt(d)};
   if(d&&isAsm(d.url)) d={...d,desc:d.asm&&String(d.asm.desc||"").length>30?d.asm.desc:""};
   if(d&&isBf(d.url)) d={...d,desc:d.bfDesc&&String(d.bfDesc).length>40?d.bfDesc:""}; const o={pairs:[]}; const flat=x=>Array.isArray(x)?x.flatMap(flat):x&&x["@graph"]?flat(x["@graph"]):x?[x]:[];
   const prod=flat(d.ld||[]).find(x=>x&&/Product/i.test([].concat(x["@type"]||"").join(" ")));
