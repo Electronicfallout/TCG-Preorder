@@ -1,7 +1,7 @@
 // 1.12: Knöpfe „In etron anlegen“ und „Zur Liste“ auf Produktseiten von heo und Cubegolem (Tommy, 29.11.), ab 1.13 auch Blackfire.
 // Übergeben wird nur der Link der Seite und der angezeigte Produktname, an die eigene Erweiterung; nichts geht an Dritte.
 (() => {
-  const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8})([?#].*)?$/i;
+  const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html)([?#].*)?$/i;
   let box = null;
   const name = () => ((document.querySelector('h1') || document.querySelector('[itemprop="name"]') || {}).textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const send = (mode, btn) => {
@@ -19,6 +19,8 @@
   const pr = (t) => { const x = String(t || '').trim().replace(/[€\s]/g, ''); if (!x) return null; const v = +(x.includes(',') ? x.replace(/\./g, '').replace(',', '.') : x); return isNaN(v) || v <= 0 ? null : v; };
   const ekGuess = () => { const T = (document.body.innerText || '').replace(/[ \t\u00a0]+/g, ' '); const P = /(?:€\s*(\d{1,5}(?:\.\d{3})*,\d{2})|(\d{1,5}(?:\.\d{3})*,\d{2})\s*€)/g; const all = (seg) => [...seg.matchAll(P)].map((m) => pr(m[1] || m[2])).filter(Boolean);
     if (/blackfire\.eu/.test(location.host)) { const i = T.search(/\n\s*Price\s*\n/i); if (i < 0) return null; let seg = T.slice(i, i + 400); const j = seg.search(/price per|excl\.?\s*tax/i); if (j > 0) seg = seg.slice(0, j); seg = seg.replace(/(\d),\s*\n?\s*(\d{2})\b/g, '$1,$2'); const p = all(seg); return p.length >= 2 && p[0] > p[1] ? p[1] : p[0] || null; }
+    // Asmodee: Netto-Preis vor „Exkl. … MwSt.“, Rabatt aus „Der Rabatt von 11% …“
+    if (/asmodee\.de/.test(location.host)) { const m = T.match(/(\d{1,5}(?:\.\d{3})*,\d{2})\s*€\s*\n?\s*Exkl/i); if (!m) return null; const d = T.match(/Rabatt von (\d{1,2}(?:,\d+)?)\s*%/i); const p = pr(m[1]); return d ? Math.round(p * (100 - pr(d[1])) ) / 100 : p; }
     if (/heo\.com/.test(location.host)) { const L = T.split('\n').filter((l) => /\d,\d{2}\s*€/.test(l)); const bi = L.findIndex((l) => /basispreis/i.test(l)); const l = bi > 0 ? L[bi - 1] : L[0]; return l ? all(l)[0] || null : null; }
     return null; };
   const unitN = () => { const m = name().match(/\((\d{1,3})\s*(decks?|tins?|bundles?|blister)\)/i); return m && +m[1] > 1 ? { n: +m[1], u: /deck/i.test(m[2]) ? 'Deck' : /tin/i.test(m[2]) ? 'Tin' : /bundle/i.test(m[2]) ? 'Bundle' : 'Blister' } : null; };
@@ -41,7 +43,8 @@
     setTimeout(tick, 1500); };
   const show = () => {
     if (document.hidden) return; // Hintergrund-Tabs (Auslesen durch die App) bekommen keine Knöpfe
-    const on = PRODUCT.test(location.href);
+    // Asmodee: .html sind auch Kategorieseiten → nur mit „SKU#“ und Warenkorb-Knopf
+    const on = PRODUCT.test(location.href) && (!/asmodee\.de$/.test(location.host) || (/SKU#?\s*:/i.test(document.body.innerText || '') && /in den warenkorb/i.test(document.body.innerText || '')));
     if (!on) { if (box) { box.remove(); box = null; } return; }
     if (box && document.body.contains(box)) return;
     box = document.createElement('div');

@@ -6,12 +6,12 @@ const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
 const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
 // 1.13: Artikelseiten von blackfire.eu (Knöpfe, Auslesen inkl. Specifications/Staffel)
 // 1.4: zusätzlich Artikelseiten von cubegolem.si und Produktseiten von wpn.wizards.com (Booster-EAN)
-const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8})([?#].*)?$/i;
-const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|([a-z0-9-]+\.)*blackfire\.eu|images\.ctfassets\.net)\//i;
+const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html)([?#].*)?$/i;
+const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|([a-z0-9-]+\.)*blackfire\.eu|images\.ctfassets\.net|([a-z0-9-]+\.)*asmodee\.de)\//i;
 
 // 1.12: Warteschlange von den Lieferanten-Seiten (content.js) -> App holt sie ab
 const APP_URL = 'https://electronicfallout.github.io/TCG-Preorder/';
-const PRODUCT_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8})([?#].*)?$/i;
+const PRODUCT_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html)([?#].*)?$/i;
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'queue_add' || sender.id !== chrome.runtime.id) return;
   if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
@@ -76,8 +76,13 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     const ss = String(msg.ss || '').trim(); if (!/^[A-Z0-9]{1,6}-?\d{1,4}$/i.test(ss.replace(/\s+/g, ''))) { reply({ error: 'SS Code ungültig' }); return; }
     gwQ = gwQ.then(() => gwImg(ss, msg.base)).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
+  // 1.22: Asmodee-Suche (EAN oder Artikelnummer) -> Produkt-Links
+  if (msg && msg.type === 'asmfind') {
+    const q = String(msg.q || '').trim().slice(0, 80); if (!q) { reply({ error: 'leer' }); return; }
+    asmFind(q, msg.base).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+  }
   if (msg && msg.type === 'scrape') {
-    if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si, blackfire.eu und wpn.wizards.com können gelesen werden.' }); return; }
+    if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si, blackfire.eu, retail.asmodee.de und wpn.wizards.com können gelesen werden.' }); return; }
     scrape(msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
   if (msg && msg.type === 'img') {
@@ -144,6 +149,37 @@ async function bfFind(q, base) {
   return { hits: [], via: u, err: 'Zeitüberschreitung' };
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// 1.22: Asmodee (retail.asmodee.de, Magento). Reiter „Details“, „Weitere Informationen“, „GPSR“ nacheinander öffnen und lesen.
+async function asmRead() { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const T = (e) => (e && (e.innerText || e.textContent) || '').replace(/[ \t\u00a0]+/g, ' ').trim();
+  const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const tabEl = (re) => [...document.querySelectorAll('a,button,[role=tab],li,div,span')].filter((e) => e.children.length <= 2 && re.test((e.textContent || '').replace(/\s+/g, ' ').trim()))[0] || null;
+  const panelOf = (e) => { if (!e) return null; const a = e.closest('a') || e.querySelector('a'); const h = a && a.getAttribute('href') || ''; if (/^#./.test(h)) { const p = document.getElementById(h.slice(1)); if (p) return p; }
+    const c = e.closest('[aria-controls]') || (e.querySelector && e.querySelector('[aria-controls]')); if (c) { const p = document.getElementById(c.getAttribute('aria-controls')); if (p) return p; }
+    const t = e.closest('.data.item.title,[data-role=collapsible]'); if (t && t.nextElementSibling) return t.nextElementSibling; return null; };
+  const open = async (re) => { const e = tabEl(re); if (!e) return null; try { (e.closest('a,button,[role=tab]') || e).click(); } catch (x) {} await sleep(500); return panelOf(e); };
+  const out = { desc: '', gpsr: '', pairs: [], tabs: 0 };
+  const pd = await open(/^details$/i); if (pd) { out.tabs++; let d = vis(pd) ? pd.innerText : pd.textContent; d = String(d || '').replace(/\n\s*Kategorien[\s\S]*$/i, '').trim(); out.desc = d.slice(0, 4000); }
+  const pi = await open(/^weitere informationen$/i) || document.querySelector('#additional,#product-attribute-specs-table');
+  if (pi) { out.tabs++; for (const tr of pi.querySelectorAll('tr')) { const c = [...tr.children].map((x) => (x.textContent || '').replace(/\s+/g, ' ').trim()); if (c.length >= 2 && c[0] && c[1]) out.pairs.push([c[0], c[1].slice(0, 300)]); } }
+  const pg = await open(/^gpsr$/i); if (pg) { out.tabs++; out.gpsr = String(vis(pg) ? pg.innerText : pg.textContent).replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500); }
+  const pd2 = tabEl(/^details$/i); if (pd2) try { (pd2.closest('a,button,[role=tab]') || pd2).click(); } catch (x) {}
+  return out; }
+async function asmFind(q, base) {
+  const root = typeof base === 'string' && /^http:\/\/127\.0\.0\.1:8792\/asm\/$/.test(base) ? base : 'https://retail.asmodee.de/';
+  const u = root + 'catalogsearch/result/?q=' + encodeURIComponent(q);
+  const tab = await chrome.tabs.create({ url: u, active: false });
+  try { for (let i = 0; i < 15; i++) { await wait(1000); let res;
+      try { [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => { const T = (e) => (e && e.innerText || '').replace(/\s+/g, ' ').trim();
+          const login = /customer\/account\/login/i.test(location.pathname) || [...document.querySelectorAll('input[type=password]')].some((e) => e.offsetWidth);
+          const t = T(document.body); if (/SKU#?:/i.test(t) && /in den warenkorb/i.test(t) && !/suchergebnisse/i.test(T(document.querySelector('h1')))) return { direct: location.href.split(/[?#]/)[0], title: T(document.querySelector('h1')), done: document.readyState === 'complete' };
+          const out = [], seen = new Set();
+          for (const it of document.querySelectorAll('.product-item,li.item.product,[class*="product-item" i]')) { const a = it.querySelector('a.product-item-link') || [...it.querySelectorAll('a[href]')].find((x) => /\.html(\?|$)/.test(x.getAttribute('href') || ''));
+            if (!a) continue; const url = a.href.split(/[?#]/)[0]; if (seen.has(url)) continue; seen.add(url); out.push({ url, title: T(a).slice(0, 200), info: T(it).slice(0, 500) }); }
+          return { hits: out.slice(0, 20), login, none: /keine (ergebnisse|treffer|produkte)|ihre suche (lieferte|ergab) keine|no results/i.test(t), done: document.readyState === 'complete' }; } }); } catch (e) { continue; }
+      const o = res && res.result; if (!o) continue; if (o.login) return { hits: [], login: true }; if (o.direct && o.done) return { hits: [{ url: o.direct, title: o.title, info: '' }], direct: true, via: u };
+      if (o.hits && o.hits.length && o.done) return { hits: o.hits, via: u }; if (o.done && (o.none || i >= 8)) return { hits: [], via: u, none: !!o.none }; }
+  } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
+  return { hits: [], via: u, err: 'Zeitüberschreitung' }; }
 // 1.19: GW-Trade-Portal. Ein Tab wird für mehrere Suchen wiederverwendet und nach 90 s ohne Anfrage geschlossen.
 let gwQ = Promise.resolve(), gwTab = null, gwTimer = null;
 function gwPage(ss, go) { // läuft in der GW-Seite
@@ -217,8 +253,10 @@ async function scrape(url) {
     // 1.13: Blackfire – Reiter „Specifications“ und „View volume discount“ öffnen, damit EAN und Staffelpreise im Text stehen
     let bfDesc = '';
     if (/blackfire\.eu/i.test(url)) { try { const [d0] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: bfDescRead }); bfDesc = (d0 && d0.result) || ''; await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: bfPrep }); await wait(1200); } catch (e) {} }
+    let asm = null; if (/asmodee\.de|127\.0\.0\.1:8792\/asm\//i.test(url)) { try { const [a0] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: asmRead }); asm = a0 && a0.result || null; } catch (e) {} }
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extract });
     if (bfDesc && res && res.result) res.result.bfDesc = bfDesc;
+    if (asm && res && res.result) res.result.asm = asm;
     return { ...(res && res.result || {}), timeout: !ready };
   } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
 }
