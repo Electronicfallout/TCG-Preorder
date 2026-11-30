@@ -2314,8 +2314,12 @@ const zipThumb = i => { const z=(ART.zimgs||[])[i]; if(!z) return ""; if(!z.url)
 // WPN mit Produkt-Reitern (Tommy, 29.11.): je Reiter die Zeilen „EN: 1951…“ / „DE: 5010…“; nur DE und EN
 function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").replace(/\s+/g," ").trim(); const rows=[], seen=new Set();
   const lab=x=>clean(x).replace(/^\d+\s+/,"");
-  let set=clean(R.h1); for(const it of (R.items||[]).filter(x=>x.sub===undefined)){ const h=(it.heads||[]).map(clean).find(h=>h.endsWith(lab(it.label))&&h.length>lab(it.label).length+3); if(h){ set=h.slice(0,h.length-lab(it.label).length); break; } }
-  set=set.replace(/[\s:–-]+$/,"").replace(/^Magic:?\s*The Gathering\s*[|:–-]\s*/i,"");
+  let set=clean(R.h1); for(const it of (R.items||[]).filter(x=>x.sub===undefined)){ const h=(it.heads||[]).map(clean).find(h=>h.endsWith(lab(it.label))&&h.length>lab(it.label).length+3); if(h){ const c=h.slice(0,h.length-lab(it.label).length).replace(/[\s:|–-]+$/,"").replace(/^Magic:?\s*The Gathering\s*[|:–-]?\s*/i,""); if(c.length>2){ set=c; break; } } }
+  set=set.replace(/[\s:|–-]+$/,"").replace(/^Magic:?\s*The Gathering\s*[|:–-]?\s*/i,"");
+  // Setname fehlt (Tommy, 30.11.: Marvel Darkhold Destiny → „MTG - Bundle - EN“): aus dem Link …/products/marvel-darkhold-destiny, Schreibweise aus dem Seitentext
+  if(set.length<3||/^(products?|magic)$/i.test(set)){ const slug=(String(R.url||"").match(/\/products\/([a-z0-9-]+)/i)||[])[1]||""; const w=slug.split("-").filter(Boolean);
+    if(w.length){ const re=new RegExp("\\b"+w.map(x=>x.replace(/[^a-z0-9]/gi,"")).join("[\\s:'’,.|–-]{1,4}")+"\\b","i"); const txt=[R.h1,...(R.items||[]).flatMap(it=>[...(it.heads||[]),it.text||""])].map(clean).join("\n"); const m=txt.match(re);
+      set=m?m[0]:w.map(x=>x[0].toUpperCase()+x.slice(1)).join(" "); } }
   for(const it of R.items||[]){ const label=lab(it.label.split(" / ").pop()), parent=lab(it.label.split(" / ")[0]); const lines=String(it.text||"").split(/\n/).map(x=>x.trim());
     const found=[], sku={}; for(const l of lines){ const re=/\b(EN|DE)\s*:\s*(\d{12,13})\b/g; let m; while((m=re.exec(l))) found.push([m[1].toUpperCase(),m[2]]); const k=l.match(/^(EN|DE)\s*:\s*([A-Z]\d{6,10}[A-Z]?)\s*$/i); if(k&&!sku[k[1].toUpperCase()]) sku[k[1].toUpperCase()]=k[2].toUpperCase(); }
     // ohne „EN:/DE:“ (Tommy, 30.11.: Marvel Darkhold Destiny zeigt nur „UPC: 1951…“ und „Languages: English, French, …“) → eine Nummer, Sprache EN
