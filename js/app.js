@@ -2236,6 +2236,8 @@ function artDispN(o){ const nm=String(o.name||""), all=[nm,String(o.url||""),...
 // passender Booster zum Display in der Liste: „… Booster - EN“ oder „… Booster Pack - EN“ (WPN)
 const artIsBoosterOf = (b, d) => { const bn=artBoosterName(d); return [bn, bn.replace(/\bBooster\b(?!\s*Pack)/i,"Booster Pack")].some(x=>norm(x)===norm(b)); };
 // Teiler auch für Decks/Tins (Tommy, 29.11.: „Structure Deck Display (8 Decks)“ → Einzel-Deck)
+// TCG-Display ohne erkennbare Booster-Anzahl (Tommy, 30.11.): trotzdem Booster + Display-Set anbieten, Anzahl trägt man selbst ein
+const artIsTcgDisplay = n => { const t=String(n||""); return /display/i.test(t)&&!/games\s*workshop|warhammer|citadel/i.test(t)&&(/booster|tcg|\bccg\b|trading card|sammelkarten/i.test(t)||ART_GAMES.some(g=>g.test(artAlias(t)))); };
 const artDispUnit = n => { const t=String(n||""); return /\bdecks?\b/i.test(t)?"Deck":/\btins?\b/i.test(t)?"Tin":/\bbundles?\b/i.test(t)?"Bundle":/\bblister\b/i.test(t)?"Blister":"Booster"; };
 const artBoosterName = n => String(n||"").replace(/\s*[-–(,]?\s*\d{1,3}\s*(?:x\s*)?(?:-\s*)?(?:boosters?|packs?|päckchen|decks?|tins?|bundles?|blister)\)?/ig,"").replace(/\bbooster[\s-]*display\b/ig,"Booster").replace(/\s*\bdisplay\b/ig,m=>artDispUnit(n)==="Booster"?" Booster":"").replace(/^\s+/,"").replace(/\s{2,}/g," ").trim();
 // EAN-Kandidaten auf der WPN-Seite: 12/13-stellige Nummern mit dem Text davor
@@ -2529,7 +2531,7 @@ function renderArtikel(pid){ pid=pid||null;
 function artMargeTxt(f){ const v=artVals(f); if(v.vk==null||v.ek==null) return ""; const net=v.vk/1.2, m=net-v.ek; return `<span class="${m<0?"bad":"ok"}">Marge ${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)</span>`; }
 // Display als Set aus N Boostern (Tommy, 28.11.): Booster mit anlegen, EK/VK aus dem Display ÷ N, Booster-EAN von WPN
 const artSetRef = () => { try{ return JSON.parse(store("vb.artset")||"null"); }catch(e){ return null; } };
-function artDispHtml(){ const f=ART.f; if(!f.dispN) return ""; const v=k=>esc(f[k]??""), n=parseInt(f.dispN,10)||0, vals=artVals(f), R=artSetRef(), W=ART.wpn;
+function artDispHtml(){ const f=ART.f; if(!f.dispN&&!f.dispAsk) return ""; const v=k=>esc(f[k]??""), n=parseInt(f.dispN,10)||0, vals=artVals(f), R=artSetRef(), W=ART.wpn;
   const bek=vals.ek!=null&&n?r2(vals.ek/n):null, U=artDispUnit(f.name), Us=U==="Booster"?"Boostern":U+"s";
   if(U!=="Booster") return `<div class="note" style="margin:10px 0"><b>Verpackungseinheit erkannt</b> <label class="row" style="gap:8px;display:inline-flex"><input type="checkbox" data-af="bOn" ${f.bOn?"checked":""}> Nur das einzelne ${U} anlegen, Einkauf in Einheiten zu</label> <input data-af="dispN" value="${v("dispN")}" inputmode="numeric" style="width:4em"> ${Us}
     ${f.bOn?`<div class="form" style="margin-top:8px">
@@ -2665,7 +2667,8 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     artPickFor(url); f.attrs=o.attrs||[];
     { const ap=artAutoPub(f.name); if(ap) f.pub=ap; } { const ac0=artAutoCateg(f.name); if(ac0) f.categ=ac0; /* Name passt zu einer Kategorie (z. B. Riftbound): vor der Vorgabe (Tommy, 30.11.) */ } if(isAsm(url)){ f.pub=artAsmPubFix(f.pub); const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ){ f.categ=ac.categ; ART.f.categ=ac.categ; } if(ac.pub) f.pub=ac.pub; } f.resp=""; const rp=await artAsmResp(o,f.name); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } } else { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } }
     const dn=artDispN({...o,url}), U=artDispUnit(f.name);
-    if(dn&&U==="Booster") return open(`Display mit ${dn} Boostern: bitte in der App anlegen (Set). App geöffnet.`);
+    if(dn&&U==="Booster") return open(`Display mit ${dn} Boostern: bitte in der App anlegen (Booster + Display-Set). App geöffnet.`);
+    if(!dn&&artIsTcgDisplay(f.name)) return open("Display erkannt: Booster und Display-Set bitte in der App anlegen (Booster-Anzahl eintragen). App geöffnet.");
     if(it.vk){ const v0=String(it.vk).replace(".",","); if(dn) f.bVk=v0; else f.vk=v0; } if(it.pub) f.pub=String(it.pub);
     const vals=artVals(f);
     if(dn){ const n=dn; Object.assign(vals,{name:artBoosterName(vals.name), ean:"", ekList:vals.ekList!=null?r2(vals.ekList/n):null, ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), minQty:n}); }
@@ -2826,7 +2829,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       f.attrs=o.attrs||[]; f.maker=o.maker||""; let rpVia="";
       if(asm){ f.pub=artAsmPubFix(f.pub); ART.pubAuto=f.pub; const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ) f.categ=ac.categ; if(ac.pub){ f.pub=ac.pub; ART.pubAuto=ac.pub; } } f.resp=""; f.respName=""; const rp=await artAsmResp(o,f.name); if(rp){ f.resp=String(rp.id); f.respName=rp.name; rpVia=rp.via; got.push("resp"); } }
       else { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; got.push("resp"); } }
-      const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.bOn=!!dn; f.bName=dn?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
+      const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.dispAsk=!dn&&artIsTcgDisplay(f.name); f.bOn=!!dn; f.bName=dn||f.dispAsk?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
       // VK vom Knopf auf der Lieferantenseite (Tommy, 29.11.); bei Decks usw. ist er je Stück
       if(ART.pendPub){ f.pub=ART.pendPub; ART.pubAuto=""; ART.pendPub=null; }
       if(ART.pendVk){ const pv0=String(ART.pendVk).replace(".",","); if(dn&&artDispUnit(f.name)!=="Booster") f.bVk=pv0; else { f.vk=pv0; const i=got.indexOf("vk"); if(i>=0) got.splice(i,1); got.push("vkBtn"); } ART.pendVk=null; }
@@ -2869,7 +2872,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
   app.querySelectorAll("[data-artlink]").forEach(b=>b.onclick=async()=>{ const p=S.products[ART.pid]; if(!p) return; const id=b.dataset.artlink;
     if(await write("products",p.id,{etronArtId:String(id),...(b.dataset.code?{articleNo:b.dataset.code}:{})})){ toast("Mit dem vorhandenen etron-Artikel verknüpft"); ART.pid=undefined; location.hash="produkt-"+p.id; } });
   $("#art-go").onclick=async()=>{ if(ART.busy) return; const vals=artVals(f);
-    const split=!!(f.dispN&&f.bOn&&artDispUnit(f.name)!=="Booster"), sn=parseInt(f.dispN,10)||0;
+    const split=!!(f.dispN&&f.bOn&&artDispUnit(f.name)!=="Booster"), sn=parseInt(f.dispN,10)||0; if(f.bOn&&sn<2) return toast("Bitte eintragen, aus wie vielen Boostern das Display besteht (mindestens 2).",6000);
     if(split&&sn>1) Object.assign(vals,{name:String(f.bName||"").trim()||artBoosterName(vals.name), ean:String(f.bEan||"").replace(/\D/g,""), ekList:vals.ekList!=null?r2(vals.ekList/sn):null, ek:vals.ek!=null?r2(vals.ek/sn):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/sn)):null), minQty:sn}); if(!vals.name) return toast("Bitte einen Namen eintragen.");
     if(vals.ean&&!/^\d{8,14}$/.test(vals.ean)) return toast("Die EAN muss 8 bis 14 Ziffern haben.");
     if(String(f.vk||"").trim()&&vals.vk==null) return toast("Verkaufspreis bitte als Zahl, z. B. 14,99."); if(String(f.ek||"").trim()&&vals.ek==null) return toast("Einkaufspreis bitte als Zahl, z. B. 9,59.");
