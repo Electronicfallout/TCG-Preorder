@@ -2446,9 +2446,9 @@ function artParseAmigo(o,T){ const flat=T.replace(/[ \t\u00a0]+/g," "), g=re=>(f
   const an=g(/Artikelnummer\s*:?\s*([A-Z0-9-]{2,20})/i); if(an){ o.supcode=an; o.mfrNo=""; }
   // führende 0 bei Pokémon-EANs (UPC mit 0 davor) nicht übernehmen (Tommy, 30.11.)
   let ean=g(/\bEAN\s*:?\s*(\d{8,14})/i); if(/^0\d{12}$/.test(ean)) ean=ean.slice(1); if(ean) o.ean=ean;
-  const mq=parseInt(g(/Mindestmenge\s*:?\s*(\d{1,4})/i),10); if(mq>1) o.minQty=mq;
+  // Mindestmenge/MBE gilt nur für Bestellungen bei Amigo → nicht nach etron (Tommy, 30.11.)
   // „MBE3“ im Namen = Mindestbestellmenge/VE (Tommy, 30.11.): aus dem Namen entfernen, als Mindestmenge nehmen; „PKM“ bleibt
-  if(o.name){ const mb=o.name.match(/\s*\bMBE\s*(\d{1,4})\b/i); if(mb){ o.name=o.name.replace(mb[0]," ").replace(/\s{2,}/g," ").trim(); if(!o.minQty&&+mb[1]>1) o.minQty=+mb[1]; } }
+  if(o.name){ const mb=o.name.match(/\s*\bMBE\s*(\d{1,4})\b/i); if(mb){ o.name=o.name.replace(mb[0]," ").replace(/\s{2,}/g," ").trim(); } }
   const net=priceOf(g(/Nettoeinzelpreis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i)), hnp=priceOf(g(/\bHNP\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i)), uvp=priceOf(g(/\bUVP\*?\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i));
   o.ek=null; if(hnp!=null&&net!=null&&net<hnp-0.004){ o.ekList=hnp; o.ekNet=net; const d=(1-net/hnp)*100; o.disc=Math.round(d*100)/100; } else if(net!=null||hnp!=null){ o.ekList=net??hnp; o.disc=0; o.ekNet=o.ekList; }
   if(uvp!=null) o.vk=uvp;
