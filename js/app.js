@@ -2390,18 +2390,28 @@ function renderArtikel(pid){ pid=pid||null;
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
   ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem- und Blackfire-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.21 (jetzt: ${esc(ext)}; neu: GW-Bilder-Suche korrigiert). <a href="download/erweiterung-1.21.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
-  <div class="panel"><h2>Gemeinsame Einstellungen</h2><p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
-    <div class="form">
-      <label>Lieferant${artSel("supplier",sup,"– kein Lieferant –")}<span class="row" style="gap:6px;flex-wrap:nowrap"><input id="art-sq" placeholder="anderen Lieferanten suchen" style="flex:1"><button type="button" class="sm" id="art-sqb">Suchen</button></span><span id="art-sqr" class="muted"></span></label>
-      <label>Verantwortliche Person (GPSR)<span class="row" style="gap:6px;flex-wrap:nowrap"><select data-af="resp"><option value="">wie Lieferant</option>${f.resp?`<option value="${esc(f.resp)}" selected>${esc(f.respName||"Firma "+f.resp)}</option>`:""}</select><input id="art-rq" placeholder="Hersteller suchen (wird je Marke gemerkt)" style="flex:1"><button type="button" class="sm" id="art-rqb">Suchen</button></span><span id="art-rqr" class="muted"></span></label>
+  ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
+    const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
+    return `<details class="panel artset" id="art-set" ${open?"open":""}><summary><h2 style="display:inline">Gemeinsame Einstellungen</h2> <span class="muted artsum">${sum}</span> <span class="muted artsum-chg">ändern ▸</span></summary>
+    <p class="muted">Gelten für den einzelnen Artikel und für alle Zeilen einer Liste. Die Auswahl merkt sich die App auf diesem PC.</p>
+    <h4 class="artgh">Einkauf</h4>
+    <div class="artgrid">
+      <label>Lieferant${artSel("supplier",sup,"– kein Lieferant –")}<span class="selrow"><input id="art-sq" placeholder="anderen Lieferanten suchen"><button type="button" class="sm" id="art-sqb">Suchen</button></span><span id="art-sqr" class="muted"></span></label>
+      <label>Verantwortliche Person (GPSR)<select data-af="resp"><option value="">wie Lieferant</option>${f.resp?`<option value="${esc(f.resp)}" selected>${esc(f.respName||"Firma "+f.resp)}</option>`:""}</select><span class="selrow"><input id="art-rq" placeholder="Hersteller suchen (je Marke gemerkt)"><button type="button" class="sm" id="art-rqb">Suchen</button></span><span id="art-rqr" class="muted"></span></label>
+    </div>
+    <h4 class="artgh">Artikel</h4>
+    <div class="artgrid">
       <label>Kategorie${f.categ==="auto"&&f.name?` <span class="muted">→ ${esc((ART.lists?.cat||[]).find(x=>String(x.id)===artAutoCateg(f.name))?.name||"keine passende gefunden")}</span>`:""}${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke (z. B. Zubehör / Ultimate Guard)"},...Ls.cat]:null,"– Standard von etron –")}</label>
       <label>Steuer (Verkauf)${artSel("tax",Ls.tax,"– Standard von etron –")}</label>
       <label>Kassenkategorie${artSel("pos",Ls.pos,"– keine –")}</label>
-      <label class="row" style="gap:8px"><input type="checkbox" data-af="publish" ${f.publish?"checked":""}> Im Webshop veröffentlichen („Ist veröffentlicht“), auch beim Ergänzen${artMap().publ?"":' <span class="bad">(Feld in etron noch nicht erkannt)</span>'}</label>
-      <label class="row" style="gap:8px"><input type="checkbox" data-af="imgRepl" ${f.imgRepl?"checked":""}> Beim Ergänzen vorhandene Bilder ersetzen (z. B. Miniansicht durch großes Bild)</label>
       <label>Artikeltyp<select data-af="type">${[["product","Lagerartikel"],["consu","Verbrauchsartikel"],["service","Dienstleistung"]].map(([k,n])=>`<option value="${k}" ${f.type===k?"selected":""}>${n}</option>`).join("")}</select></label>
     </div>
-    ${artMapHtml()}</div>
+    <h4 class="artgh">Optionen</h4>
+    <div class="artopts">
+      <label><input type="checkbox" data-af="publish" ${f.publish?"checked":""}> Im Webshop veröffentlichen <span class="hint" title="Setzt „Ist veröffentlicht“, auch beim Ergänzen vorhandener Artikel.">?</span>${artMap().publ?"":' <span class="bad">(Feld in etron noch nicht erkannt)</span>'}</label>
+      <label><input type="checkbox" data-af="imgRepl" ${f.imgRepl?"checked":""}> Vorhandene Bilder beim Ergänzen ersetzen <span class="hint" title="Z. B. eine Miniansicht durch das große Bild des Lieferanten ersetzen.">?</span></label>
+    </div>
+    ${artMapHtml()}</details>`; })()}
   <div class="panel"><h2>Ein Artikel</h2>
     <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="Link (heo, Cubegolem, Blackfire), heo-Nr., EAN oder Blackfire-/Herstellernummer" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
     <p class="muted" id="art-scrst">${ART.scrSt}</p>
@@ -2554,7 +2564,7 @@ function artAutoPub(name,only){ const L=(ART.lists?.pub||[]).filter(x=>!only||on
   let C=T?L2.filter(x=>T[1].test(String(x.name).split("/").pop())):L2; if(T&&!C.length) C=L2.filter(x=>T[1].test(String(x.name))); if(T&&!C.length){ if(!T[2]) return ""; C=L2; }
   let best=null, bs=T?-1e9:0; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; } } return best?String(best.id):""; }
 // Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
-function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:9em;margin-right:6px"; sel.parentNode.insertBefore(inp,sel);
+function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:7.5em;flex:0 0 auto"; const wrap=document.createElement("span"); wrap.className="selrow"; sel.parentNode.insertBefore(wrap,sel); wrap.appendChild(inp); wrap.appendChild(sel); sel.style.flex="1"; sel.style.minWidth="0";
   // Suche: filtert sofort; übernommen wird erst nach kurzer Tipp-Pause (bei genau einem Treffer bzw. ohne onEnter der erste Treffer) oder mit Enter/Anklicken.
   // Nach dem Übernehmen wird neu gezeichnet: Fokus und Suchtext im neuen Feld wiederherstellen (Tommy, 29.11.)
   const key=sel.id?"#"+sel.id:(sel.dataset.af?`select[data-af="${sel.dataset.af}"]`:""); let firstHit=null, n=0, tmr=null;
@@ -2683,7 +2693,7 @@ function bindSetFix(){ const sd=$("#sfix-since"); if(sd) sd.onchange=()=>{ ART.s
     try{ const r=await etronCall("art_setfix",{items:sel.map(x=>({tmpl:x.tmpl,comp:x.booster.id,n:x.n})),type:R.type,kind:R.kind||{}}); const ok=r.out.filter(x=>x.ok).length, bad=r.out.filter(x=>x.err);
       ART.sfix.msg=`<span class="ok">✓ ${ok} Displays als Set eingerichtet${r.out.find(x=>x.kindSet)?` (Produktart: ${esc(r.out.find(x=>x.kindSet).kindSet)})`:""}.</span>${bad.length?` <span class="bad">${bad.length} Fehler: ${esc(bad.map(x=>x.err).join("; "))}</span>`:""}`; ART.sfix.items=null; }catch(e){ ART.sfix.err=String(e.message||e); } render(); }; }
 function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
-  if(ART.pendUrl&&$("#art-scr")){ f.url=ART.pendUrl; ART.pendUrl=null; const u=$("#art-url"); if(u) u.value=f.url; setTimeout(()=>{ $("#art-scr")?.click(); $("#art-url")?.scrollIntoView({block:"center"}); },50); } app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x));
+  if(ART.pendUrl&&$("#art-scr")){ f.url=ART.pendUrl; ART.pendUrl=null; const u=$("#art-url"); if(u) u.value=f.url; setTimeout(()=>{ $("#art-scr")?.click(); $("#art-url")?.scrollIntoView({block:"center"}); },50); } app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x)); { const asd=$("#art-set"); if(asd) asd.ontoggle=()=>store("vb.artsetopen",asd.open?"1":"0"); }
   app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
     el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); if(["vk","ekList","disc","ek"].includes(k)) el.addEventListener("input",()=>{ const m=$("#art-marge"); if(m) m.innerHTML=artMargeTxt(f); }); });
   app.querySelectorAll("[data-amap]").forEach(el=>el.onchange=()=>{ const M=artMap(); M[el.dataset.amap]=el.type==="checkbox"?el.checked:el.value.trim(); const MS=artMapStored(); MS[el.dataset.amap]=M[el.dataset.amap]; store("vb.artmap",JSON.stringify(MS)); if(el.dataset.amap==="pub") render(); });
