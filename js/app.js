@@ -3,6 +3,7 @@
 import { LS, LocalProvider, DropboxProvider, DiskProvider, desktopInfo, desk, startDropboxLogin, finishDropboxLogin, makeInvite, parseInvite, redirectUri } from './storage.js';
 import { SyncDoc, DATA_PATH, emptyData, now, stable, clone, merge } from './store.js';
 import { APP_VERSION } from './version.js';
+import { renderVerkauf } from './verkauf.js';
 
 const STATUSES = ["Offen","Zugeteilt","Auftrag angelegt","Abgeholt","Warteliste","Storniert"];
 const LOCKED = new Set(["Auftrag angelegt","Abgeholt"]);
@@ -273,6 +274,7 @@ function renderNow(){
   else if (h==="export") renderExport();
   else if (h==="einstellungen") renderSettings();
   else if (h==="protokoll") renderLog();
+  else if (h==="verkauf") renderVerkauf(app, VK_CTX);
   else if (h==="gw") { ART.tab="gw"; renderArtikel(""); }
   else if (h==="etartikel"||h.startsWith("etartikel-")) { ART.tab=""; renderArtikel(h.slice(10)); }
   else renderProducts();
@@ -786,6 +788,8 @@ async function etronCall(action, data){
   let j=null; try{ j=await r.json(); }catch(e){}
   if(!r.ok){ const x=new Error((j&&j.error)||("HTTP "+r.status)); x.http=r.status; x.etron=j&&j.status; throw x; } return j; }
 const etronOn = () => !!(S.desktop || S.extOk);
+// Verkäufe je Set (js/verkauf.js) bekommt nur diese Helfer
+const VK_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:v=>ewList(v), esc:v=>esc(v), store:(k,v)=>store(k,v), toast:(...a)=>toast(...a), dlog:(...a)=>dlog(...a), loadXlsx:()=>loadXlsx(), etronOn:()=>etronOn(), extCheck:()=>extCheck(), rerender:()=>{ if(h0()==="verkauf") render(); }, get version(){ return APP_VERSION; } };
 
 // ---------- etron in der Web-Version: über die Chrome-Erweiterung „TCG Vorbestellungen – etron-Verbindung“ (Ordner erweiterung/)
 // Die Erweiterung reicht nur Anfragen an https://<instanz>.wawi.onretail.eu/api/… weiter. Zugang (Adresse, Key, Secret) liegt in der Dropbox.

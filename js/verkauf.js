@@ -1,0 +1,246 @@
+// Verkäufe je Set (Tommy, 30.11.): wie viel wurde von welchem Set verkauft, über welchen Kanal, geliefert vs. lagernd.
+// Die Daten kommen im Browser direkt aus etron (über die Erweiterung). Nichts davon wird gespeichert oder ins Repo geschrieben.
+// Es werden keine Kundendaten gelesen: nur Artikel, Mengen, Preise, Datum, Team/Webshop/Kasse der Aufträge.
+// Erweiterbar: weitere Spiele unter SALES_GAMES eintragen (Erkennung + Set aus dem Namen).
+
+// ---------- Spiele
+const MTG_TYPES = /\b(play[- ]?boosters?|collector[- ]?boosters?|set[- ]?boosters?|draft[- ]?boosters?|jumpstart[- ]?boosters?|gift[- ]?bundle|bundle|commander[- ]?(?:decks?|precons?|collection)|commander|prerelease(?:[- ]?pack|[- ]?kit)?|starter[- ]?(?:kit|decks?)|beginner[- ]?box|scene[- ]?box|booster[- ]?(?:display|box|pack)|boosters?|display|collector|deck|precons?|kit|fat[- ]?pack|secret[- ]?lair|box|case|sleeve|vorab|mini)\b/ig;
+export const SALES_GAMES = {
+  mtg: {
+    name: "Magic",
+    // Artikel inkl. archivierter: „MTG“ im Namen oder Kategorie mit „Magic“
+    productDomain: ["&", ["active", "in", [true, false]], "|", ["name", "ilike", "MTG"], ["categ_id.complete_name", "ilike", "Magic"]],
+    setOf(name) {
+      let n = cleanName(name).replace(/^\s*(MTG|Magic(:? the gathering)?)\s*[-–:|]?\s*/i, "");
+      n = n.replace(/\s*[-–(]\s*(EN|DE|ENG|GER|DEU|EN\/DE|DE\/EN|JP|JPN|FR|IT|ES)\s*\)?\s*$/i, "").trim();
+      const hits = [...n.matchAll(MTG_TYPES)];
+      // erster Produkttyp, der nicht am Anfang steht (z. B. „Commander Masters Bundle“ → „Commander Masters“)
+      const h = hits.find(m => m.index > 0) || null;
+      if (!h) return { set: n || "(ohne Set)", type: "" };
+      const set = n.slice(0, h.index).replace(/[\s\-–:|,]+$/, "").trim();
+      return { set: set || "(ohne Set)", type: n.slice(h.index).replace(/^[\s\-–:|]+/, "").trim() };
+    },
+  },
+};
+const cleanName = s => String(s || "").replace(/^\s*\[[^\]]*\]\s*/, "").trim();
+
+// ---------- Kanäle
+const CH = ["Kassa", "Lokal", "Cardmarket", "Webshop", "Sonstige", "Nicht zählen"];
+const CH_SHOW = CH.filter(c => c !== "Nicht zählen");
+const chGuess = key => /cardmarket|mkm|magiccardmarket/i.test(key) ? "Cardmarket" : /^Kasse/i.test(key) ? "Kassa" : /webshop|website|online|shop/i.test(key) ? "Webshop" : "Lokal";
+
+const V = { game: "mtg", from: "", to: "", busy: false, prog: "", err: "", data: null, open: new Set(), sort: "amt", q: "", notes: [] };
+
+export function renderVerkauf(app, X) {
+  const { esc, store } = X;
+  if (!V.from) { V.from = store("vb.vk.from") || "2020-01-01"; V.to = ""; }
+  if (!X.etronOn()) {
+    app.innerHTML = `<div class="panel"><h1>Verkäufe je Set</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`;
+    X.extCheck().then(v => v && X.rerender()); return;
+  }
+  const map = chMap(X);
+  const d = V.data;
+  const agg = d ? aggregate(d, map) : null;
+  const pct = (a, b) => b ? Math.round(a * 100 / b) + " %" : "";
+  const money = x => x == null ? "" : Number(x).toLocaleString("de-AT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+  const n0 = x => x == null ? "" : Number(x).toLocaleString("de-AT", { maximumFractionDigits: 2 });
+  const q = V.q.trim().toLowerCase();
+  let sets = agg ? [...agg.sets.values()] : [];
+  if (q) sets = sets.filter(s => s.set.toLowerCase().includes(q) || [...s.prods.values()].some(p => p.name.toLowerCase().includes(q)));
+  const sorters = { amt: (a, b) => b.amt - a.amt, qty: (a, b) => b.qty - a.qty, name: (a, b) => a.set.localeCompare(b.set), first: (a, b) => (b.first || "").localeCompare(a.first || "") };
+  sets.sort(sorters[V.sort] || sorters.amt);
+  const chCells = (o, cls = "") => CH_SHOW.filter(c => agg.used.has(c)).map(c => `<td class="n ${cls}">${o.ch[c] ? `${n0(o.ch[c])} <span class="muted">${pct(o.ch[c], o.qty)}</span>` : ""}</td>`).join("");
+  const stockCells = o => agg.hasStock ? `<td class="n">${o.recv != null ? n0(o.recv) : ""}</td><td class="n">${o.stock != null ? n0(o.stock) : ""}</td><td class="n">${o.recv ? pct(o.qty, o.recv) : ""}</td>` : "";
+
+  app.innerHTML = `<div><h1>Verkäufe je Set · ${esc(SALES_GAMES[V.game].name)}</h1><p class="sub">Liest Aufträge und Kassenverkäufe direkt aus etron (nur Artikel, Mengen, Preise, Datum, Kanal, keine Kundendaten). Beträge brutto inkl. Rabatt. Nichts davon wird gespeichert.</p></div>
+  <div class="panel"><div class="row">
+    <label>Spiel <select id="vk-game">${Object.entries(SALES_GAMES).map(([k, g]) => `<option value="${k}" ${k === V.game ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>
+    <label>von <input type="date" id="vk-from" value="${esc(V.from)}"></label>
+    <label>bis <input type="date" id="vk-to" value="${esc(V.to)}"></label>
+    <button class="pri" id="vk-go" ${V.busy ? "disabled" : ""}>${V.busy ? "Lese etron …" : d ? "Neu auswerten" : "Auswerten"}</button>
+    <span class="muted" id="vk-prog">${esc(V.prog)}</span></div>
+    ${V.err ? `<div class="note bad">${esc(V.err)}</div>` : ""}
+    ${V.notes.length ? `<div class="note">${V.notes.map(esc).join("<br>")}</div>` : ""}
+  </div>
+  ${agg ? `
+  <div class="tiles"><div class="tile"><b>${n0(agg.tot.qty)}</b><span>Stück verkauft</span></div><div class="tile"><b>${money(agg.tot.amt)}</b><span>Umsatz brutto</span></div><div class="tile"><b>${agg.sets.size}</b><span>Sets</span></div>
+    ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<div class="tile"><b>${pct(agg.tot.ch[c] || 0, agg.tot.qty) || "0 %"}</b><span>${esc(c)} (${n0(agg.tot.ch[c] || 0)} Stk., ${money(agg.tot.cha[c] || 0)})</span></div>`).join("")}</div>
+  <div class="row"><input id="vk-q" placeholder="Set oder Produkt suchen" value="${esc(V.q)}" style="min-width:240px">
+    <label>Sortieren <select id="vk-sort">${[["amt", "Umsatz"], ["qty", "Stück"], ["first", "Neueste zuerst"], ["name", "Name"]].map(([k, t]) => `<option value="${k}" ${V.sort === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    <button id="vk-all" class="sm">${V.open.size ? "Alle zuklappen" : "Alle aufklappen"}</button>
+    <button id="vk-xlsx">Excel herunterladen</button><button id="vk-csv">CSV herunterladen</button></div>
+  <style>#vk-t td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:70vh"><table id="vk-t"><thead><tr><th>Set / Produkt</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Ø VK</th><th class="n">Gesamt</th>
+    ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<th class="n">${esc(c)}</th>`).join("")}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n">Abverkauf</th>` : ""}</tr></thead><tbody>
+    ${sets.map(s => { const op = V.open.has(s.set) || !!q; const ps = [...s.prods.values()].filter(p => !q || s.set.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)).sort((a, b) => b.amt - a.amt);
+      return `<tr data-vkset="${esc(s.set)}" style="cursor:pointer;background:var(--surface2)"><td><b>${op ? "▾" : "▸"} ${esc(s.set)}</b> <span class="muted">${s.prods.size} Produkte</span></td><td>${esc(fmtD(s.first))}</td><td class="n"><b>${n0(s.qty)}</b></td><td class="n"></td><td class="n"><b>${money(s.amt)}</b></td>${chCells(s)}${stockCells(s)}</tr>`
+        + (op ? ps.map(p => `<tr><td style="padding-left:28px">${esc(p.name)}${p.archived ? ` <span class="muted">(archiviert)</span>` : ""} <button class="sm" data-vkfix="${p.pid}" title="Set-Zuordnung ändern">Set ✎</button></td><td>${esc(fmtD(p.first))}</td><td class="n">${n0(p.qty)}</td><td class="n">${p.qty ? money(p.amt / p.qty) : ""}</td><td class="n">${money(p.amt)}</td>${chCells(p)}${stockCells(p)}</tr>`).join("") : ""); }).join("")}
+  </tbody></table></div>
+  <details class="panel" ${agg.unmapped ? "open" : ""}><summary><b>Kanal-Zuordnung</b> <span class="muted">(${agg.keys.length} Quellen${agg.unmapped ? `, ${agg.unmapped} automatisch geraten` : ""})</span></summary>
+    <p class="muted">So unterscheidet die App die Kanäle: Kassenverkäufe nach Kasse, Aufträge nach Webshop, Verkaufsteam, Quelle und Hinweisen auf Cardmarket (Herkunft/Stichwort). Wenn etwas falsch zugeordnet ist, hier umstellen. Das wird auf diesem PC gemerkt.</p>
+    <div class="tablebox"><table><thead><tr><th>Quelle in etron</th><th class="n">Belege</th><th class="n">Stück</th><th>Kanal</th></tr></thead><tbody>
+    ${agg.keys.map(k => `<tr><td>${esc(k.key)}</td><td class="n">${k.docs}</td><td class="n">${n0(k.qty)}</td><td><select data-vkch="${esc(k.key)}">${CH.map(c => `<option ${(map[k.key] || chGuess(k.key)) === c ? "selected" : ""}>${c}</option>`).join("")}</select>${map[k.key] ? "" : ` <span class="muted">geraten</span>`}</td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="row"><button class="sm" id="vk-diag">Diagnose kopieren (ohne Kundendaten)</button></div></details>` : ""}`;
+
+  const $ = s => app.querySelector(s);
+  $("#vk-game").onchange = e => { V.game = e.target.value; V.data = null; X.rerender(); };
+  $("#vk-from").onchange = e => { V.from = e.target.value; store("vb.vk.from", V.from); };
+  $("#vk-to").onchange = e => { V.to = e.target.value; };
+  $("#vk-go").onclick = () => run(X);
+  if (!agg) return;
+  $("#vk-q").oninput = e => { V.q = e.target.value; X.rerender(); };
+  $("#vk-sort").onchange = e => { V.sort = e.target.value; X.rerender(); };
+  $("#vk-all").onclick = () => { if (V.open.size) V.open.clear(); else agg.sets.forEach((s, k) => V.open.add(k)); X.rerender(); };
+  app.querySelectorAll("[data-vkset]").forEach(r => r.onclick = () => { const k = r.dataset.vkset; V.open.has(k) ? V.open.delete(k) : V.open.add(k); X.rerender(); });
+  app.querySelectorAll("[data-vkch]").forEach(s => s.onchange = () => { const m = chMap(X); m[s.dataset.vkch] = s.value; store("vb.vk.ch", JSON.stringify(m)); X.rerender(); });
+  app.querySelectorAll("[data-vkfix]").forEach(b => b.onclick = e => { e.stopPropagation(); const p = V.data.prods.get(+b.dataset.vkfix); if (!p) return;
+    const cur = setFix(X)[p.name] ?? p.set; const v = prompt(`Set für „${p.name}“ (leer = automatisch):`, cur); if (v == null) return;
+    const f = setFix(X); if (v.trim()) f[p.name] = v.trim(); else delete f[p.name]; store("vb.vk.setfix", JSON.stringify(f)); applySets(X); X.rerender(); });
+  $("#vk-xlsx").onclick = () => exportXlsx(X, agg, sets).catch(e => X.toast("Excel: " + (e.message || e), 5000));
+  $("#vk-csv").onclick = () => exportCsv(agg, sets);
+  $("#vk-diag").onclick = async () => { const t = [`Verkäufe je Set, ${X.version}, ${V.from}–${V.to || "heute"}`, ...V.data.diag, "Quellen:", ...agg.keys.map(k => `${k.key} | ${k.docs} Belege | ${k.qty} Stk. | ${map[k.key] || chGuess(k.key) + " (geraten)"}`)].join("\n");
+    try { await navigator.clipboard.writeText(t); X.toast("Diagnose kopiert. Bitte an Claude schicken."); } catch (e) { prompt("Kopieren:", t); } };
+}
+
+const fmtD = d => d ? d.slice(0, 10).split("-").reverse().join(".") : "";
+function chMap(X) { try { return JSON.parse(X.store("vb.vk.ch") || "{}") || {}; } catch (e) { return {}; } }
+function setFix(X) { try { return JSON.parse(X.store("vb.vk.setfix") || "{}") || {}; } catch (e) { return {}; } }
+function applySets(X) { const f = setFix(X), g = SALES_GAMES[V.game]; for (const p of V.data.prods.values()) { const a = g.setOf(p.name); p.set = f[p.name] || a.set; p.type = a.type; } }
+
+// ---------- Daten aus etron lesen
+async function run(X) {
+  if (V.busy) return; V.busy = true; V.err = ""; V.notes = []; V.prog = "Anmelden …"; X.rerender();
+  const prog = t => { V.prog = t; const el = document.getElementById("vk-prog"); if (el) el.textContent = t; };
+  try {
+    const c = await X.ewCfg(); if (!c || !c.key) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
+    const call = (m, params) => X.ewCall(c, "GET", "/search_read/" + m, params).then(X.ewList);
+    const fieldsOf = async m => { try { const r = await X.ewCall(c, "POST", `/call/${m}/fields_get`, null, { ids: [], args: [], kwargs: { attributes: ["type"] } }); const v = r?.result ?? r; return v && typeof v === "object" ? new Set(Object.keys(v)) : null; } catch (e) { return null; } };
+    // alle Datensätze holen, seitenweise nach id (offset ist in der API nicht verlässlich)
+    const all = async (m, dom, fields, label) => { const out = []; let last = 0; for (let i = 0; i < 200; i++) { const r = await call(m, { domain: [...dom, ["id", ">", last]], fields, limit: 1000, order: "id" }); out.push(...r); prog(`${label}: ${out.length}`); if (r.length < 1000) break; const nl = Math.max(...r.map(x => +x.id || 0)); if (nl <= last) break; last = nl; } return out; };
+    const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+    const idOf = v => Array.isArray(v) ? +v[0] : +v || 0, nameOf = v => Array.isArray(v) ? String(v[1] || "") : "";
+    const g = SALES_GAMES[V.game], diag = [];
+    const dFrom = (V.from || "2000-01-01") + " 00:00:00", dTo = (V.to || "2999-12-31") + " 23:59:59";
+
+    // 1) Artikel
+    const pf = await fieldsOf("product.product");
+    const pfields = ["id", "name", "default_code", "active", ...(pf?.has("qty_available") ? ["qty_available"] : [])];
+    const prodsRaw = await all("product.product", g.productDomain, pfields, "Artikel");
+    const prods = new Map(prodsRaw.map(p => [+p.id, { pid: +p.id, name: cleanName(p.name), archived: p.active === false, stock: typeof p.qty_available === "number" ? p.qty_available : null, recv: null }]));
+    diag.push(`Artikel: ${prods.size}, Lagerstand-Feld: ${pf?.has("qty_available") ? "ja" : "nein"}`);
+    if (!prods.size) throw new Error("Keine passenden Artikel in etron gefunden.");
+    const pids = [...prods.keys()];
+    const lines = []; // {pid, qty, amt, date, key, doc}
+
+    // 2) Aufträge (sale.order.line)
+    try {
+      const sl = [];
+      for (const ch of chunks(pids, 150)) sl.push(...await all("sale.order.line", [["product_id", "in", ch], ["state", "in", ["sale", "done"]]], ["id", "order_id", "product_id", "product_uom_qty", "price_total"], "Auftragszeilen"));
+      const sof = await fieldsOf("sale.order"); const want = ["website_id", "team_id", "source_id", "medium_id", "origin", "tag_ids", "client_order_ref"].filter(f => !sof || sof.has(f));
+      diag.push(`Auftragszeilen: ${sl.length}, Auftragsfelder: ${want.join(", ")}`);
+      const oids = [...new Set(sl.map(l => idOf(l.order_id)))]; const orders = new Map();
+      for (const ch of chunks(oids, 200)) for (const o of await call("sale.order", { domain: [["id", "in", ch]], fields: ["id", "date_order", ...want], limit: 200 })) orders.set(+o.id, o);
+      prog(`Aufträge: ${orders.size}`);
+      // Stichwörter (nur Namen der Stichwörter)
+      const tagIds = [...new Set([...orders.values()].flatMap(o => Array.isArray(o.tag_ids) ? o.tag_ids.map(idOf) : []))]; const tags = new Map();
+      if (tagIds.length) try { for (const t of await call("crm.tag", { domain: [["id", "in", tagIds]], fields: ["id", "name"], limit: 500 })) tags.set(+t.id, String(t.name)); } catch (e) {}
+      const cmRe = /cardmarket|mkm/i;
+      for (const l of sl) {
+        const o = orders.get(idOf(l.order_id)); if (!o) continue; const date = String(o.date_order || ""); if (date < dFrom || date > dTo) continue;
+        const parts = [];
+        if (o.website_id) parts.push("Webshop " + nameOf(o.website_id));
+        if (o.team_id) parts.push("Team " + nameOf(o.team_id));
+        if (o.source_id) parts.push("Quelle " + nameOf(o.source_id));
+        if (o.medium_id) parts.push("Medium " + nameOf(o.medium_id));
+        const tn = (o.tag_ids || []).map(t => tags.get(idOf(t)) || "").filter(Boolean);
+        if (cmRe.test([o.origin, o.client_order_ref, ...tn].join(" "))) parts.push("Hinweis Cardmarket");
+        lines.push({ pid: idOf(l.product_id), qty: +l.product_uom_qty || 0, amt: +l.price_total || 0, date, key: "Auftrag · " + (parts.join(" · ") || "ohne Team"), doc: "s" + o.id });
+      }
+    } catch (e) { V.notes.push("Aufträge konnten nicht gelesen werden: " + (e.message || e)); }
+
+    // 3) Kasse (pos.order.line)
+    try {
+      const plf = await fieldsOf("pos.order.line"); const settle = ["sale_order_origin_id", "sale_order_line_id"].filter(f => plf?.has(f));
+      const pl = [];
+      for (const ch of chunks(pids, 150)) pl.push(...await all("pos.order.line", [["product_id", "in", ch]], ["id", "order_id", "product_id", "qty", "price_subtotal_incl", ...settle], "Kassenzeilen"));
+      const oids = [...new Set(pl.map(l => idOf(l.order_id)))]; const orders = new Map();
+      for (const ch of chunks(oids, 200)) for (const o of await call("pos.order", { domain: [["id", "in", ch]], fields: ["id", "date_order", "config_id", "state"], limit: 200 })) orders.set(+o.id, o);
+      let skipped = 0;
+      for (const l of pl) {
+        const o = orders.get(idOf(l.order_id)); if (!o || o.state === "cancel" || o.state === "draft") continue; const date = String(o.date_order || ""); if (date < dFrom || date > dTo) continue;
+        if (settle.some(f => l[f])) { skipped++; continue; } // Abholung eines Auftrags an der Kasse: schon beim Auftrag gezählt
+        lines.push({ pid: idOf(l.product_id), qty: +l.qty || 0, amt: +l.price_subtotal_incl || 0, date, key: "Kasse " + (nameOf(o.config_id) || "?"), doc: "p" + o.id });
+      }
+      diag.push(`Kassenzeilen: ${pl.length}, davon Auftrags-Abholungen: ${skipped}`);
+      if (skipped) V.notes.push(`${skipped} Kassenzeilen waren Abholungen von Aufträgen und sind nur beim Auftrag gezählt (nicht doppelt).`);
+    } catch (e) { V.notes.push("Kassenverkäufe konnten nicht gelesen werden: " + (e.message || e)); }
+
+    // 4) Geliefert vom Lieferanten (Einkauf, gleicher Zeitraum)
+    let hasRecv = false;
+    try {
+      const rl = [];
+      for (const ch of chunks(pids, 150)) rl.push(...await all("purchase.order.line", [["product_id", "in", ch], ["state", "in", ["purchase", "done"]], ["date_order", ">=", dFrom], ["date_order", "<=", dTo]], ["id", "product_id", "qty_received"], "Einkaufszeilen"));
+      for (const l of rl) { const p = prods.get(idOf(l.product_id)); if (p) p.recv = (p.recv || 0) + (+l.qty_received || 0); }
+      hasRecv = true; diag.push(`Einkaufszeilen: ${rl.length}`);
+    } catch (e) { V.notes.push("Lieferungen (Einkauf) konnten nicht gelesen werden: " + (e.message || e)); }
+
+    V.data = { prods, lines, diag, hasRecv, hasStock: pf?.has("qty_available") || hasRecv };
+    applySets(X);
+    V.prog = `Fertig: ${lines.length} Verkaufszeilen, ${prods.size} Artikel (${new Date().toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })})`;
+    X.dlog("INFO", `Verkäufe je Set: ${diag.join("; ")}`);
+  } catch (e) { V.err = String(e.message || e); V.prog = ""; X.dlog("ERROR", "Verkäufe je Set: " + V.err); }
+  V.busy = false; X.rerender();
+}
+
+// ---------- zusammenfassen
+function aggregate(d, map) {
+  const blank = () => ({ qty: 0, amt: 0, ch: {}, cha: {}, first: "" });
+  const add = (o, l, c) => { o.qty += l.qty; o.amt += l.amt; o.ch[c] = (o.ch[c] || 0) + l.qty; o.cha[c] = (o.cha[c] || 0) + l.amt; if (l.date && (!o.first || l.date < o.first)) o.first = l.date; };
+  const sets = new Map(), tot = blank(), used = new Set(), keys = new Map();
+  for (const l of d.lines) {
+    const k = keys.get(l.key) || { key: l.key, docs: new Set(), qty: 0 }; k.docs.add(l.doc); k.qty += l.qty; keys.set(l.key, k);
+    const c = map[l.key] || chGuess(l.key); if (c === "Nicht zählen") continue;
+    const p = d.prods.get(l.pid); if (!p) continue; used.add(c);
+    const s = sets.get(p.set) || { set: p.set, ...blank(), prods: new Map() }; sets.set(p.set, s);
+    const pp = s.prods.get(p.pid) || { pid: p.pid, name: p.name, type: p.type, archived: p.archived, stock: p.stock, recv: p.recv, ...blank() }; s.prods.set(p.pid, pp);
+    add(pp, l, c); add(s, l, c); add(tot, l, c);
+  }
+  // Geliefert / Lager auch für Sets summieren (Artikel ohne Verkauf, aber mit Lieferung, im Set mitzählen)
+  for (const p of d.prods.values()) { const s = sets.get(p.set); if (!s) continue;
+    if (!s.prods.has(p.pid) && (p.recv || p.stock)) s.prods.set(p.pid, { pid: p.pid, name: p.name, type: p.type, archived: p.archived, stock: p.stock, recv: p.recv, ...blank() });
+    if (p.recv != null) s.recv = (s.recv || 0) + p.recv; if (p.stock != null) s.stock = (s.stock || 0) + p.stock; }
+  const kl = [...keys.values()].map(k => ({ key: k.key, docs: k.docs.size, qty: k.qty })).sort((a, b) => b.qty - a.qty);
+  return { sets, tot, used, keys: kl, unmapped: kl.filter(k => !map[k.key]).length, hasStock: d.hasStock };
+}
+
+// ---------- Export
+function tableRows(agg, sets) {
+  const chs = CH_SHOW.filter(c => agg.used.has(c));
+  const head = ["Set", "Produkt", "Produkttyp", "Erster Verkauf", "Stück", "Ø VK brutto", "Gesamt brutto", ...chs.flatMap(c => [c + " Stück", c + " Umsatz"]), ...(agg.hasStock ? ["Geliefert", "Lagernd"] : [])];
+  const r2 = x => Math.round(x * 100) / 100;
+  const row = (s, p) => [s.set, p ? p.name : "(Summe Set)", p ? p.type : "", fmtD(p ? p.first : s.first), r2((p || s).qty), (p || s).qty ? r2((p || s).amt / (p || s).qty) : "", r2((p || s).amt), ...chs.flatMap(c => [r2((p || s).ch[c] || 0), r2((p || s).cha[c] || 0)]), ...(agg.hasStock ? [(p || s).recv ?? "", (p || s).stock ?? ""] : [])];
+  const setRows = sets.map(s => row(s));
+  const prodRows = sets.flatMap(s => [...s.prods.values()].sort((a, b) => b.amt - a.amt).map(p => row(s, p)));
+  return { head, setRows, prodRows };
+}
+function fname(ext) { return `Verkaeufe ${SALES_GAMES[V.game].name} ${V.from || ""}_${V.to || new Date().toISOString().slice(0, 10)}.${ext}`; }
+function dl(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
+async function exportXlsx(X, agg, sets) {
+  await X.loadXlsx(); const XL = window.XLSX; const { head, setRows, prodRows } = tableRows(agg, sets);
+  const wb = XL.utils.book_new();
+  const sh1 = XL.utils.aoa_to_sheet([head.filter((h, i) => i !== 1 && i !== 2), ...setRows.map(r => r.filter((x, i) => i !== 1 && i !== 2))]);
+  const sh2 = XL.utils.aoa_to_sheet([head, ...prodRows]);
+  const chs = CH_SHOW.filter(c => agg.used.has(c));
+  const sh3 = XL.utils.aoa_to_sheet([["Kanal", "Stück", "Anteil Stück", "Umsatz brutto", "Anteil Umsatz"], ...chs.map(c => [c, agg.tot.ch[c] || 0, agg.tot.qty ? (agg.tot.ch[c] || 0) / agg.tot.qty : 0, Math.round((agg.tot.cha[c] || 0) * 100) / 100, agg.tot.amt ? (agg.tot.cha[c] || 0) / agg.tot.amt : 0])]);
+  for (const r of [2, 3, 4, 5, 6].slice(0, chs.length)) for (const col of ["C", "E"]) { const cell = sh3[col + r]; if (cell) cell.z = "0%"; }
+  sh1["!cols"] = [{ wch: 36 }]; sh2["!cols"] = [{ wch: 30 }, { wch: 60 }, { wch: 24 }];
+  XL.utils.book_append_sheet(wb, sh1, "Sets"); XL.utils.book_append_sheet(wb, sh2, "Produkte"); XL.utils.book_append_sheet(wb, sh3, "Kanäle");
+  XL.writeFile(wb, fname("xlsx"));
+}
+function exportCsv(agg, sets) {
+  const { head, prodRows } = tableRows(agg, sets);
+  const f = v => typeof v === "number" ? String(v).replace(".", ",") : /[;"\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  dl(new Blob(["﻿" + [head, ...prodRows].map(r => r.map(f).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }), fname("csv"));
+}
+
+export const _test = { aggregate, SALES_GAMES, V, chGuess };
