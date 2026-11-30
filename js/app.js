@@ -2804,6 +2804,9 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
         artListSet(W.rows,"WPN-Set",W.set); ART.L.wpn=true; return render(); } }
     catch(e){ ART.wpnSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } render(); };
   const pk=$("#art-pok"); if(pk) pk.onclick=()=>{ const t=$("#art-paste").value; if(!t.trim()) return toast("Bitte zuerst die Bestellung in das Feld einfügen.");
+    const gw=artGwPaste(t); if(gw&&gw.rows.length){ const P={}; for(const h of gw.prices) P[h]=1; const G0={rows:gw.rows,prices:gw.prices,vkCol:P.GMR?"GMR":gw.prices[0],ekCol:P.EUD?"EUD":gw.prices[1]||gw.prices[0]}; const keep=ART.G; ART.G=G0; artGwApply(); ART.G=keep;
+      const bad=gw.rows.filter(r=>r.vk==null||r.ek==null); artPickSup(/games\s*workshop/i); artListSet(artGwListRows(gw.rows),"Games Workshop","eingefügte Zeilen"); $("#art-paste").value="";
+      toast(`${gw.rows.length} GW-Zeile(n) übernommen${bad.length?`, bei ${bad.length} fehlt EK oder VK`:""}. Jetzt „Mit etron abgleichen“, dann „Ausgewählte anlegen“.`,7000); return; }
     const x=artTextRows(t); if(x) artListSet(x.rows,x.kind,"eingefügter Text"); else artListLoad(parseCsv(t),"eingefügter Text"); $("#art-paste").value=""; };
   bindArtList(); bindGw(); }
 
@@ -2926,9 +2929,18 @@ function artGwModSave(v){ try{ localStorage.setItem("vb.gwmods",JSON.stringify(v
 const artGwModOn = r => { if(!r.mod) return false; const s=artGwModSel(); return !s||s.includes(r.mod); };
 // Mindestbestand je nach Auswahl (Tommy, 29.11.)
 const artGwPaint = r => /\bpaint\b|farbe/i.test(r.race+" "+r.sys);
-const artGwMinQ = r => { const G=ART.G||{}, m=G.minMode, pm=Math.max(1,parseInt(G.paintMin,10)||1); return m==="mod1"?(artGwModOn(r)?(artGwPaint(r)?pm:1):0):m==="mod"?(artGwModOn(r)?r.qty:0):m==="all"?r.qty:null; };
+const artGwMinQ = r => { const G=ART.G||{}, m=ART.G?G.minMode:"mod1", pm=Math.max(1,parseInt(ART.G?G.paintMin:store("vb.gwpaintmin"),10)||1); return m==="mod1"?(artGwModOn(r)?(artGwPaint(r)?pm:1):0):m==="mod"?(artGwModOn(r)?(r.packQty??r.qty):0):m==="all"?(r.packQty??r.qty):null; };
 /* GW-Kategorien (Tommy, 29.11.): Bücher → „Tabletops / GW Bücher 10%MwSt“, alles andere → „Tabletops / Games Workshop“ */
 function artGwCateg(book){ const cs=ART.lists?.cat||[], f=re=>cs.find(x=>re.test(x.name)); const c=book?(f(/gw\s*b(ü|ue)cher/i)):(f(/tabletop.*\/\s*games\s*workshop\s*$/i)||f(/\/\s*games\s*workshop\s*$/i)); return c?String(c.id):""; }
+// GW-Zeilen → Anlage-Liste (auch für eingefügte Zeilen aus der Preisliste, Tommy 30.11.)
+function artGwListRows(sel){ const tl=ART.lists?.tax||[], t10=tl.find(x=>/UST_029/i.test(x.name))||tl.find(x=>x.amount===10)||tl.find(x=>x.amount==null&&/(^|[^\d,.])10\s*%/.test(x.name)); /* Bücher: UST_029 ermäßigter Steuersatz 10 % (Tommy, 29.11.) */ if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
+  return sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,book:!!r.book,img:"gwimg:"+r.ssBare,ssBare:r.ssBare,mod:r.mod,race:r.race,sys:r.sys,packQty:r.qty,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})); }
+// Eingefügte Zeilen aus der GW-Preisliste (Strg+C in Excel → Tabulator-getrennt), mit oder ohne Überschrift
+const GW_HEAD=["Release Date (Last 3 Months)","Module","System","Race","SS Code","Product Code","Order","Description","RSL","Qty in Pack","Barcode","Commodity Code","Country of Origin","Weight (kg)","Cube (cm)","GMR","EUD","CHR","CHD"];
+function artGwPaste(t){ const rows=String(t).split(/\r?\n/).filter(l=>l.trim()).map(l=>l.split("\t")); if(!rows.length||!rows.some(r=>r.length>=16)) return null;
+  const withHead=artGwParse(rows); if(withHead&&withHead.rows.length) return withHead;
+  const ok=r=>r.length>=16&&/^[A-Z]{0,4}\d{1,5}(-\d{1,4})?$/i.test(String(r[4]||"").trim())&&String(r[7]||"").trim(); const data=rows.filter(ok); if(!data.length) return null;
+  const n=Math.max(...data.map(r=>r.length)); const H=n>=19?GW_HEAD:GW_HEAD.slice(0,n); return artGwParse([H,...data]); }
 function artGwNew(){ const G=ART.G; return G?G.rows.filter(r=>r.checked&&!r.pid&&!r.amb&&r.vk):[]; }
 function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#art-gw"); if(el){ el.innerHTML=artGwHtml(); bindGw(); } };
   const sv=$("#gw-vk"), se=$("#gw-ek"); if(sv) sv.onchange=()=>{ G.vkCol=sv.value; artGwApply(); G.compared=false; draw(); }; if(se) se.onchange=()=>{ G.ekCol=se.value; artGwApply(); G.compared=false; draw(); };
@@ -2940,8 +2952,7 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
   document.querySelectorAll("[data-gwsec]").forEach(d=>d.ontoggle=()=>{ if(ART.G) ART.G[d.dataset.gwsec==="up"?"secUp":"secNew"]=d.open; });
   const nm=$("#gw-nmod"), na=$("#gw-nall"), nn=$("#gw-nnone"); if(nm) nm.onclick=()=>{ artGwNew().forEach(r=>r.nOn=artGwModOn(r)); draw(); }; if(na) na.onclick=()=>{ artGwNew().forEach(r=>r.nOn=true); draw(); }; if(nn) nn.onclick=()=>{ artGwNew().forEach(r=>r.nOn=false); draw(); };
   const nad=$("#gw-nadd"); if(nad) nad.onclick=()=>{ const sel=artGwNew().filter(r=>r.nOn); if(!sel.length) return;
-    const tl=ART.lists?.tax||[], t10=tl.find(x=>/UST_029/i.test(x.name))||tl.find(x=>x.amount===10)||tl.find(x=>x.amount==null&&/(^|[^\d,.])10\s*%/.test(x.name)); /* Bücher: UST_029 ermäßigter Steuersatz 10 % (Tommy, 29.11.) */ if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
-    artListSet(sel.map(r=>({name:r.name,ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,book:!!r.book,img:"gwimg:"+r.ssBare,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})),"Games Workshop",G.src);
+    artListSet(artGwListRows(sel),"Games Workshop",G.src);
     artPickSup(/games\s*workshop/i); toast(`${sel.length} Artikel in die Anlage-Liste übernommen (unten). Jetzt „Mit etron abgleichen“, dann anlegen.`,6000); };
   const ck=$("#gw-chk"); if(ck) ck.onclick=async()=>{ G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
     try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part);
@@ -3063,6 +3074,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
         const img=r.zimg!=null?await zipB64(r.zimg):r.img&&ART.f.imgOn!==false?await artImage(r.img):null; { const rp=await artRespFor(r.name,r.maker); if(rp) vals.resp=String(rp.id); } const res=await artCreate(vals,img); if(!res.id) throw new Error("keine Artikel-ID zurück (Vorlage "+res.tmpl+")");
         let note=""; if(ART.f.app){ const a=await artAppProduct(r.name,res,r.vk,{release:r.release||"",supplierOrdered:r.qty}); note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
         r.resId=res.id;
+        if(r.gw){ const mq=artGwMinQ(r); if(mq!=null&&mq>0){ try{ const pr=await etronCall("art_prices",{supplier:ART.f.supplier||"",items:[{id:res.id,minq:mq}]}); const o=(pr.rows||[])[0]; if(o?.opCh) note+=` · ${esc(o.opCh)}`; }catch(e){ note+=` · <span class="bad">Nachbestellregel: ${esc(e.message||e)}</span>`; } } }
         if(isD(r)){ const b=L.rows.find(x=>x!==r&&artIsBoosterOf(x.name,r.name)); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
           note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
         r.done=true; r.on=false; r.st=`<span class="ok">✓ angelegt${res.code?" als "+esc(res.code):""}</span>${img?"":` <span class="muted">${r.img?esc(ART.imgErr):"kein Bild gefunden"}</span>`} <a href="${esc(res.link||"")}" target="_blank" rel="noopener">in etron öffnen</a>${note}${artPreBtn(res.id,res.code,r.name,r.vk,r.release)} `; ok++; }
