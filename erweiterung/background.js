@@ -171,7 +171,7 @@ async function asmFind(q, base) {
   try { for (let i = 0; i < 15; i++) { await wait(1000); let res;
       try { [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => { const T = (e) => (e && e.innerText || '').replace(/\s+/g, ' ').trim();
           const login = /customer\/account\/login/i.test(location.pathname) || [...document.querySelectorAll('input[type=password]')].some((e) => e.offsetWidth);
-          const t = T(document.body); if (/SKU#?:/i.test(t) && /in den warenkorb/i.test(t) && !/suchergebnisse/i.test(T(document.querySelector('h1')))) return { direct: location.href.split(/[?#]/)[0], title: T(document.querySelector('h1')), done: document.readyState === 'complete' };
+          const t = T(document.body); if ((/\bSKU\b/i.test(t) || document.querySelector('.product-info-main')) && (/in den warenkorb/i.test(t) || document.querySelector('#product-addtocart-button')) && !/suchergebnisse/i.test(T(document.querySelector('h1')))) return { direct: location.href.split(/[?#]/)[0], title: T(document.querySelector('h1')), done: document.readyState === 'complete' };
           const out = [], seen = new Set();
           for (const it of document.querySelectorAll('.product-item,li.item.product,[class*="product-item" i]')) { const a = it.querySelector('a.product-item-link') || [...it.querySelectorAll('a[href]')].find((x) => /\.html(\?|$)/.test(x.getAttribute('href') || ''));
             if (!a) continue; const url = a.href.split(/[?#]/)[0]; if (seen.has(url)) continue; seen.add(url); out.push({ url, title: T(a).slice(0, 200), info: T(it).slice(0, 500) }); }

@@ -44,7 +44,7 @@
   const show = () => {
     if (document.hidden) return; // Hintergrund-Tabs (Auslesen durch die App) bekommen keine Knöpfe
     // Asmodee: .html sind auch Kategorieseiten → nur mit „SKU#“ und Warenkorb-Knopf
-    const on = PRODUCT.test(location.href) && (!/asmodee\.de$/.test(location.host) || (/SKU#?\s*:|Artikelnummer/i.test(document.body.innerText || '') && /in den warenkorb|vorbestellen|exkl\.?\s*\d+\s*%/i.test(document.body.innerText || '')));
+    const on = PRODUCT.test(location.href) && (!/asmodee\.de$/.test(location.host) || (!!document.querySelector('.product-info-main,.product.attribute.sku,[itemprop="sku"]') || /\bSKU\b|Artikelnummer/i.test(document.body.innerText || '')) && (/in den warenkorb|vorbestellen|exkl\.?\s*\d+\s*%/i.test(document.body.innerText || '') || !!document.querySelector('#product-addtocart-button')));
     if (!on) { if (box) { box.remove(); box = null; } return; }
     if (box && document.body.contains(box)) return;
     box = document.createElement('div');
