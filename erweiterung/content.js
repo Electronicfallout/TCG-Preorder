@@ -39,7 +39,12 @@
       const sel = t('select', '', 'width:100%;border:1px solid #bbb;border-radius:4px;padding:4px;font:13px system-ui,sans-serif;color:#222;background:#fff'); const o0 = t('option', emptyTxt); o0.value = ''; sel.appendChild(o0);
       for (const x of list.slice().sort((a, b) => a.name.localeCompare(b.name, 'de'))) { const o = t('option', x.name); o.value = String(x.id); sel.appendChild(o); }
       sel.value = val || ''; if (val && sel.value !== String(val)) { const o = t('option', 'ID ' + val); o.value = String(val); sel.appendChild(o); sel.value = String(val); }
-      sel.addEventListener('keydown', (e) => e.stopPropagation()); l.appendChild(sel); d.appendChild(l); return sel; };
+      sel.addEventListener('keydown', (e) => e.stopPropagation());
+      // 1.26: Suchfeld (z. B. „Riftbound“): filtert die Auswahl, bei genau einem Treffer wird er gewählt (Tommy, 30.11.)
+      const q = t('input', '', 'width:100%;box-sizing:border-box;border:1px solid #bbb;border-radius:4px;padding:4px;font:13px system-ui,sans-serif;color:#222;background:#fff;margin-bottom:3px'); q.placeholder = 'suchen …';
+      for (const ev of ['keydown', 'keyup', 'keypress']) q.addEventListener(ev, (e) => { e.stopPropagation(); if (ev === 'keydown' && e.key === 'Enter') { e.preventDefault(); const f = [...sel.options].find((o) => o.value && !o.hidden); if (f) sel.value = f.value; } });
+      q.addEventListener('input', () => { const w = q.value.trim().toLowerCase(); let n = 0, first = null; for (const o of sel.options) { const ok = !w || !o.value || o.textContent.toLowerCase().includes(w); o.hidden = !ok; if (ok && o.value) { n++; if (!first) first = o; } } if (w && n === 1) sel.value = first.value; else if (w && first && sel.selectedOptions[0] && sel.selectedOptions[0].hidden) sel.value = first.value; });
+      l.appendChild(q); l.appendChild(sel); d.appendChild(l); return sel; };
     chrome.runtime.sendMessage({ type: 'pubs_get' }, (L) => { if (chrome.runtime.lastError || !L) L = { pubs: [], cats: [] };
       const sc = mkSel('Produktkategorie', L.cats || [], pv.categ, '– keine –'), sp = mkSel('Webshop-Kategorie', L.pubs || [], pv.pub, '– keine –');
       if (pv.miss && pv.miss.length) d.appendChild(t('div', 'Fehlt noch: ' + pv.miss.join(', '), 'margin-top:6px;color:#b00;font-size:12px'));
