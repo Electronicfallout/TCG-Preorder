@@ -824,6 +824,13 @@ function ewNice(st, txt){ let m=""; try{ const j=JSON.parse(txt); m=String((j.ar
   return `etron HTTP ${st}: ${m.replace(/\s+/g," ").slice(0,300)}`; }
 const ewList = v => Array.isArray(v)?v:(v&&(v.data||v.result||v.records))||[];
 const ewStr = (v,n=120) => String(v??"").trim().slice(0,n);
+// Steuer (Tommy, 30.11.): richtig ist „UST_022 Normalsteuersatz 20%“ (im Preis inbegriffen, VK = brutto). Die App hatte
+// „UST_022 Normalsteuersatz 20% (Sonstige Leistungen) (exkludiert in Preis)“ gewählt → etron schlug 20 % auf den Brutto-VK drauf.
+const ewTaxBad = t => t&&(t.price_include===false||/exklud|exkl\.|sonstige leistung/i.test(String(t.name||"")));
+// passende inkl. Steuer zum gleichen Satz (gleicher UST-Code bevorzugt)
+function ewTaxGood(all,t){ if(!t||!ewTaxBad(t)) return t; const code=(String(t.name||"").match(/UST_\d+/i)||[""])[0].toUpperCase(); const ok=all.filter(x=>!ewTaxBad(x)&&Math.abs((+x.amount||0)-(+t.amount||0))<0.001&&(x.type_tax_use||"sale")==="sale");
+  return ok.find(x=>code&&String(x.name).toUpperCase().includes(code))||ok[0]||null; }
+async function ewSaleTaxes(c){ return ewList(await ewCall(c,"GET","/search_read/account.tax",{domain:[["type_tax_use","=","sale"]],fields:["id","name","amount","price_include","type_tax_use"],limit:200})); }
 const EW_PARTNER_FIELDS = ["id","name","firstname","lastname","ref","phone","mobile","email","type","parent_id","is_company"];
 const EW_ACTIONS = {
   async ping(c){ await ewToken(c,true); const r=await ewCall(c,"GET","/search_extract/res.partner",{fields:["id"],limit:1});
@@ -886,7 +893,7 @@ const EW_ACTIONS = {
       for(let t=0;t<3;t++){ try{ return {items:ewList(await ewCall(c,"GET","/search_read/"+m,{domain:dom,fields:f,limit:500,...(ord&&t<2?{order:ord}:{})}))}; }catch(e){ err=String(e.message||e).replace(/<[^>]+>/g," ").replace(/\s+/g," "); if(!/HTTP 5\d\d|fetch|network/i.test(err)) break; await new Promise(r=>setTimeout(r,1200*(t+1))); } }
       return {err:`${m}: ${err.slice(0,160)}`}; };
     const sup=await get("res.partner",[["supplier_rank",">",0]],["id","name"],"name"), cat=await get("product.category",[],["id","complete_name","name"],"complete_name"),
-      tax=await get("account.tax",[["type_tax_use","=","sale"]],["id","name","amount"],"sequence"), pos=await get("pos.category",[],["id","name"],"name"), pub=await get("product.public.category",[],["id","display_name"],"sequence");
+      tax=await get("account.tax",[["type_tax_use","=","sale"]],["id","name","amount","price_include"],"sequence"), pos=await get("pos.category",[],["id","name"],"name"), pub=await get("product.public.category",[],["id","display_name"],"sequence");
     const m=(r,fn)=>r.items?r.items.map(fn):null;
     // Felder, die es in etron gibt (Herstellercode aus dem Modul „Hersteller“, Rabatt im Einkauf, Onlineshop-Kategorie)
     const has=async(mo,fi)=>{ try{ await ewCall(c,"GET","/search_read/"+mo,{domain:[],fields:["id",fi],limit:1}); return true; }catch(e){ return false; } };
@@ -910,7 +917,7 @@ const EW_ACTIONS = {
     else { auto.herst=await has("product.template","manufacturer_pref")?"manufacturer_pref":""; auto.pub=await has("product.template","public_categ_ids")?"public_categ_ids":""; }
     auto.disc=SI?("discount" in SI):await has("product.supplierinfo","discount");
     dlog("INFO",`etron-Felder: Herstellercode=${auto.herst||"?"}, verantwortlich=${auto.resp||"?"}, Onlineshop-Kategorie=${auto.pub||"?"}, Langtext=${auto.desc||"?"}, Rabatt=${auto.disc}`);
-    return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80),amount:Number(x.amount)})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:ewStr(x.display_name,120)}))||null)?.sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
+    return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80),amount:Number(x.amount),price_include:x.price_include})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:ewStr(x.display_name,120)}))||null)?.sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
       err:[sup,cat,tax,pub].filter(r=>r&&r.err).map(r=>r.err).join(" · ") }; },
   // Lieferant korrigieren (Tommy, 29.11.): Einkaufszeilen des falschen Lieferanten seit Datum auf den richtigen umstellen; nichts löschen
   // Diagnose Artikelnummern (Tommy, 29.11.: per API angelegte Artikel bekommen keine Artikelnummer): Nummernkreise + Beispiele lesen
@@ -921,6 +928,20 @@ const EW_ACTIONS = {
     try{ const F=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["string","type","readonly"]}}); out.felder=Object.entries(F||{}).filter(([k,d])=>/code|nummer|sku|ref|barcode|ean|sequence/i.test(k+" "+(d.string||""))).map(([k,d])=>k+"("+(d.string||"")+","+d.type+(d.readonly?",ro":"")+")"); }catch(e){ out.felder="Fehler"; }
     return out; },
   // Displays nachträglich als Set (Tommy, 29.11.): Displays ab Datum ohne Stückliste + passender Booster
+  // Steuer-Korrektur (Tommy, 30.11.): Artikel mit „exkludiert“-Steuer → gleiche Steuer „im Preis inbegriffen“; VK bleibt (brutto)
+  async tax_fix_list(c,b){ const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:"2026-11-28"; const all=await ewSaleTaxes(c), bad=all.filter(ewTaxBad);
+    if(!bad.length) return {rows:[]}; const t0=v=>Array.isArray(v)?v[0]:v;
+    const T=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&","&",["active","in",[true,false]],["create_date",">=",since+" 00:00:00"],["taxes_id","in",bad.map(x=>x.id)]],fields:["id","name","default_code","list_price","taxes_id","create_uid","create_date","active"],limit:5000,order:"id"}));
+    const rows=[]; for(const t of T){ const old=(t.taxes_id||[]).map(t0), nw=old.map(i=>{ const x=all.find(y=>y.id===i); const g=ewTaxGood(all,x); return g?g.id:i; }); if(nw.every((x,i)=>x===old[i])) continue;
+      const nm=ids=>ids.map(i=>ewStr(all.find(y=>y.id===i)?.name||("ID "+i),90)).join(", ");
+      rows.push({tid:t.id,name:ewStr(t.name,160),code:t.default_code||"",vk:t.list_price||0,old,nw,oldN:nm(old),newN:nm(nw),by:Array.isArray(t.create_uid)?ewStr(t.create_uid[1],60):"",byId:t0(t.create_uid),at:String(t.create_date||"").slice(0,10),active:t.active!==false}); }
+    return {rows}; },
+  async tax_fix_apply(c,b){ const its=(b.items||[]).map(x=>({tid:parseInt(x.tid,10),old:(x.old||[]).map(Number),nw:(x.nw||[]).map(Number)})).filter(x=>x.tid>0&&x.nw.length).slice(0,100); const out=[], t0=v=>Array.isArray(v)?v[0]:v;
+    const T=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",["active","in",[true,false]],["id","in",its.map(x=>x.tid)]],fields:["id","taxes_id"],limit:200}));
+    for(const x of its){ const t=T.find(y=>y.id===x.tid); if(!t){ out.push({tid:x.tid,err:"nicht gefunden"}); continue; } const cur=(t.taxes_id||[]).map(t0).sort().join(",");
+      if(cur!==[...x.old].sort().join(",")){ out.push({tid:x.tid,skip:"Steuer inzwischen geändert"}); continue; }
+      await ewCall(c,"POST","/call/product.template/write",null,{ids:[x.tid],args:[{taxes_id:[[6,0,x.nw]]}],kwargs:{}}); out.push({tid:x.tid,ok:true}); }
+    dlog("INFO",`Steuer-Korrektur: ${out.filter(o=>o.ok).length} Artikel geändert`); return {out}; },
   async art_setfix(c,b){ const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v; const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
     const D=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&","&",A,["name","ilike","display"],["create_date",">=",since+" 00:00:00"]],fields:["id","name"],limit:60,order:"id"}));
     const items=[]; for(const d of D){ const bom=ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",d.id]],fields:["id"],limit:1}))[0];
@@ -1031,7 +1052,8 @@ const EW_ACTIONS = {
     const v={name,sale_ok:true,purchase_ok:true,detailed_type:["product","consu","service"].includes(b.type)?b.type:"product"};
     if(ewStr(b.code)) v.default_code=ewStr(b.code,60); if(/^\d{8,14}$/.test(ewStr(b.ean))) v.barcode=ewStr(b.ean);
     if(num(b.vk)!=null) v.list_price=num(b.vk); if(num(b.ek)!=null) v.standard_price=num(b.ek);
-    if(id(b.categ)) v.categ_id=id(b.categ); if(id(b.tax)) v.taxes_id=[[6,0,[id(b.tax)]]]; if(id(b.pos)){ v.pos_categ_id=id(b.pos); v.available_in_pos=true; }
+    let taxId=id(b.tax); if(taxId){ try{ const all=await ewSaleTaxes(c), t=all.find(x=>x.id===taxId), g=ewTaxGood(all,t); if(t&&g&&g.id!==t.id){ dlog("WARN",`Steuer ${t.name} ist nicht im Preis inbegriffen, nehme ${g.name}`); taxId=g.id; } }catch(e){} }
+    if(id(b.categ)) v.categ_id=id(b.categ); if(taxId) v.taxes_id=[[6,0,[taxId]]]; if(id(b.pos)){ v.pos_categ_id=id(b.pos); v.available_in_pos=true; }
     const M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
     const disc=num(b.disc)!=null&&b.disc<100?num(b.disc):null, ekl=num(b.ekList);
     if(id(b.supplier)){ const line={partner_id:id(b.supplier),min_qty:Math.min(999,Math.max(1,parseInt(b.minQty,10)||1)),...(ewStr(b.supcode)?{product_code:ewStr(b.supcode,60)}:{})};
@@ -2356,7 +2378,9 @@ function artWpnBest(list, bname){ const w=norm(bname||"").split(/\s+/).filter(x=
 async function artLoadLists(){ ART.loading=true; try{ ART.lists=await etronCall("art_lists",{}); }catch(e){ ART.lists={err:String(e.message||e)}; } ART.loading=false;
   const f=ART.f; if(!f.supplier&&ART.L?.heo) artPickHeo();
   // Steuer standardmäßig „UST_022 Normalsteuersatz 20%“ (Tommy, 29.11.)
-  if(!f.tax){ const t=(ART.lists?.tax||[]).find(x=>/UST_022/i.test(x.name))||(ART.lists?.tax||[]).find(x=>/normalsteuersatz\s*20/i.test(x.name)); if(t){ f.tax=String(t.id); artDefSave({tax:f.tax}); } }
+  { const TL=ART.lists?.tax||[], good=TL.filter(x=>!ewTaxBad(x)), cur=TL.find(x=>String(x.id)===String(f.tax));
+    if(cur&&ewTaxBad(cur)){ const g=ewTaxGood(TL,cur); if(g){ f.tax=String(g.id); artDefSave({tax:f.tax}); toast(`Steuer umgestellt auf „${g.name}“ (die bisherige war nicht im Preis inbegriffen).`,7000); } }
+    if(!f.tax){ const t=good.find(x=>/UST_022/i.test(x.name))||good.find(x=>/normalsteuersatz\s*20/i.test(x.name)); if(t){ f.tax=String(t.id); artDefSave({tax:f.tax}); } } }
   render(); }
 function artPickHeo(){ const h=(ART.lists?.sup||[]).find(x=>/\bheo\b/i.test(x.name)); if(h) ART.f.supplier=String(h.id); }
 const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<select disabled><option>${ART.loading||!ART.lists?"… lädt aus etron":"in etron nicht verfügbar"}</option></select>`;
@@ -2598,6 +2622,14 @@ function renderArtikel(pid){ pid=pid||null;
       ${ART.fix?.items?(ART.fix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>Lief.-Nr.</th><th>EK</th></tr></thead><tbody>${ART.fix.items.map((x,i)=>`<tr><td><input type="checkbox" data-fixi="${i}" ${x.skip?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.skip?' <span class="muted">(hat den richtigen Lieferanten schon)</span>':""}</td><td class="mono">${esc(x.code)}</td><td>${x.price!=null?esc(String(x.price).replace(".",",")):""}</td></tr>`).join("")}</tbody></table></div>
       <p><button type="button" class="pri" id="fix-go">${ART.fix.items.filter(x=>!x.skip&&!x.off).length} Artikel umstellen</button></p>`:`<p class="muted">Keine Einkaufszeilen dieses Lieferanten ab ${esc(ART.fix.since)} gefunden.</p>`):""}
     </details>`:""}
+    <details id="art-taxfixd" ${ART.taxfix?"open":""}><summary><b>Steuer korrigieren</b> <span class="muted">(Artikel mit „exkludiert in Preis“, angelegt bis vb-v246)</span></summary>
+      <p class="muted">Bis vb-v246 hat die App „UST_022 … (Sonstige Leistungen) (exkludiert in Preis)“ als Kundensteuer gesetzt, dadurch schlägt etron 20 % auf den Brutto-VK drauf. Hier werden Artikel ab dem Datum mit einer „exkludiert“-Steuer gezeigt, mit dem Vorschlag, sie gegen die gleiche Steuer „im Preis inbegriffen“ zu tauschen. Der Verkaufspreis bleibt, wie er ist. Bitte nur Artikel anhaken, die mit der App angelegt wurden (Spalte „angelegt von“). Geändert wird erst mit dem Knopf.</p>
+      <div class="row" style="gap:6px"><label>angelegt ab: <input type="date" id="taxfix-since" value="${esc(ART.taxfix?.since||"2026-11-28")}"></label><button type="button" id="taxfix-find">Artikel suchen</button></div>
+      ${ART.taxfix?.err?`<p class="bad">${esc(ART.taxfix.err)}</p>`:""}${ART.taxfix?.msg?`<p>${ART.taxfix.msg}</p>`:""}
+      ${ART.taxfix?.rows?(R=>R.length?`<p><label><input type="checkbox" id="taxfix-all" ${R.every(r=>r.on||r.done)?"checked":""}> alle</label> · ${R.filter(r=>r.on).length} von ${R.length} ausgewählt <button type="button" class="pri" id="taxfix-go" ${R.some(r=>r.on&&!r.done)?"":"disabled"}>${ART.taxfix.ask?`Ja, ${R.filter(r=>r.on&&!r.done).length} Artikel jetzt umstellen`:"Ausgewählte korrigieren"}</button></p>
+        <div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>angelegt</th><th>angelegt von</th><th class="n">VK</th><th>Steuer jetzt</th><th>Steuer neu</th><th>Status</th></tr></thead><tbody>
+        ${R.map((r,i)=>`<tr${r.active?"":' class="dim"'}><td><input type="checkbox" data-taxfix="${i}" ${r.on?"checked":""} ${r.done?"disabled":""}></td><td>${esc(r.name)}${r.code?` <span class="muted">${esc(r.code)}</span>`:""}${r.active?"":' <span class="muted">archiviert</span>'}</td><td>${esc(r.at)}</td><td>${esc(r.by)}</td><td class="n">${fmtPrice(r.vk)}</td><td class="muted">${esc(r.oldN)}</td><td><b>${esc(r.newN)}</b></td><td>${r.st||""}</td></tr>`).join("")}</tbody></table></div>`:`<p class="ok">Keine Artikel mit „exkludiert“-Steuer ab diesem Datum.</p>`)(ART.taxfix.rows):""}
+    </details>
     <details class="notgw" id="art-setfixd" ${ART.sfix?"open":""}><summary><b>Displays als Set nachtragen</b> <span class="muted">(Display ohne Stückliste angelegt)</span></summary>
       <p class="muted">Sucht Displays, die ab dem Datum angelegt wurden, und richtet sie wie die Vorlage (${esc(artSetRef()?.name||"Kamigawa-Display 2113000084647")}) als Set aus N Boostern ein, inkl. Produktart. Der Booster muss in etron schon existieren.</p>
       <div class="row" style="gap:6px"><label>angelegt ab: <input type="date" id="sfix-since" value="${esc(ART.sfix?.since||new Date().toISOString().slice(0,10))}"></label><button type="button" id="sfix-find">Displays suchen</button></div>
@@ -2875,6 +2907,19 @@ function bindSupFix(){ const g=k=>$("#fix-"+k)?.value||""; const rd=()=>{ ART.fi
   app.querySelectorAll("[data-fixi]").forEach(cb=>cb.onchange=()=>{ ART.fix.items[+cb.dataset.fixi].off=!cb.checked; render(); });
   const go=$("#fix-go"); if(go) go.onclick=async()=>{ const ids=ART.fix.items.filter(x=>!x.skip&&!x.off).map(x=>x.id); if(!ids.length) return; if(go.dataset.ok!=="1"){ go.dataset.ok="1"; go.textContent=`Wirklich ${ids.length} Artikel auf den richtigen Lieferanten umstellen? Nochmal klicken`; return; }
     go.disabled=true; try{ const r=await etronCall("art_supfix",{from:ART.fix.from,to:ART.fix.to,since:ART.fix.since,ids,map:artMap()}); ART.fix.msg=`✓ ${r.n} Artikel umgestellt.`; ART.fix.items=null; }catch(e){ ART.fix.err=String(e.message||e); } render(); }; }
+function bindTaxFix(){ const sd=$("#taxfix-since"); if(sd) sd.onchange=()=>{ ART.taxfix={since:sd.value}; };
+  const fd=$("#taxfix-find"); if(fd) fd.onclick=async()=>{ ART.taxfix={since:$("#taxfix-since").value}; fd.disabled=true; fd.textContent="… sucht";
+    try{ const r=await etronCall("tax_fix_list",{since:ART.taxfix.since}); const R=r.rows||[]; const cnt={}; for(const x of R) cnt[x.byId]=(cnt[x.byId]||0)+1; const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0]?.[0];
+      // vorausgewählt: wer die meisten dieser Artikel angelegt hat (vermutlich der App-Zugang); andere bitte selbst prüfen
+      ART.taxfix.rows=R.map(x=>({...x,on:String(x.byId)===String(top)})); ART.taxfix.msg=R.length?`${R.length} Artikel gefunden. Vorausgewählt sind die von „${esc(R.find(x=>String(x.byId)===String(top))?.by||"?")}“ angelegten.`:""; }
+    catch(e){ ART.taxfix.err=String(e.message||e); } render(); };
+  app.querySelectorAll("[data-taxfix]").forEach(cb=>cb.onchange=()=>{ ART.taxfix.rows[+cb.dataset.taxfix].on=cb.checked; ART.taxfix.ask=false; render(); });
+  const all=$("#taxfix-all"); if(all) all.onchange=()=>{ ART.taxfix.rows.forEach(r=>{ if(!r.done) r.on=all.checked; }); render(); };
+  const go=$("#taxfix-go"); if(go) go.onclick=async()=>{ const sel=ART.taxfix.rows.filter(r=>r.on&&!r.done); if(!sel.length) return; if(!ART.taxfix.ask){ ART.taxfix.ask=true; render(); return toast(`Bei ${sel.length} Artikeln die Kundensteuer umstellen: bitte zum Bestätigen noch einmal klicken.`,6000); } ART.taxfix.ask=false; go.disabled=true; let ok=0, sk=0;
+    try{ for(let i=0;i<sel.length;i+=50){ const part=sel.slice(i,i+50); go.textContent=`… ${i} von ${sel.length}`; const r=await etronCall("tax_fix_apply",{items:part.map(x=>({tid:x.tid,old:x.old,nw:x.nw}))});
+        for(const o of r.out||[]){ const x=part.find(y=>y.tid===o.tid); if(!x) continue; x.on=false; if(o.ok){ x.done=true; x.st='<span class="ok">✓ umgestellt</span>'; ok++; } else { x.st=`<span class="muted">${esc(o.skip||o.err||"")}</span>`; sk++; } } } }
+    catch(e){ ART.taxfix.err=String(e.message||e); }
+    ART.taxfix.msg=`✓ ${ok} Artikel umgestellt${sk?`, ${sk} übersprungen`:""}.`; dlog("INFO",`Steuer-Korrektur: ${ok} umgestellt, ${sk} übersprungen`); render(); }; }
 function bindSetFix(){ const sd=$("#sfix-since"); if(sd) sd.onchange=()=>{ ART.sfix={...(ART.sfix||{}),since:sd.value,items:null,msg:""}; };
   const fd=$("#sfix-find"); if(fd) fd.onclick=async()=>{ ART.sfix={...(ART.sfix||{}),since:$("#sfix-since").value,err:"",msg:""}; fd.disabled=true; try{ const r=await etronCall("art_setfix",{since:ART.sfix.since,dry:true}); ART.sfix.items=r.items; }catch(e){ ART.sfix.err=String(e.message||e); ART.sfix.items=null; } render(); };
   app.querySelectorAll("[data-sfixi]").forEach(cb=>cb.onchange=()=>{ ART.sfix.items[+cb.dataset.sfixi].off=!cb.checked; render(); });
@@ -2883,7 +2928,7 @@ function bindSetFix(){ const sd=$("#sfix-since"); if(sd) sd.onchange=()=>{ ART.s
     let R=artSetRef(); if(!R?.type||!R.kind){ await artSetRead(String(R?.q||"2113000084647")); R=artSetRef(); } if(!R?.type){ ART.sfix.err="Set-Aufbau der Vorlage konnte nicht gelesen werden (Diagnose kopieren und mir schicken)."; return render(); }
     try{ const r=await etronCall("art_setfix",{items:sel.map(x=>({tmpl:x.tmpl,comp:x.booster.id,n:x.n})),type:R.type,kind:R.kind||{}}); const ok=r.out.filter(x=>x.ok).length, bad=r.out.filter(x=>x.err);
       ART.sfix.msg=`<span class="ok">✓ ${ok} Displays als Set eingerichtet${r.out.find(x=>x.kindSet)?` (Produktart: ${esc(r.out.find(x=>x.kindSet).kindSet)})`:""}.</span>${bad.length?` <span class="bad">${bad.length} Fehler: ${esc(bad.map(x=>x.err).join("; "))}</span>`:""}`; ART.sfix.items=null; }catch(e){ ART.sfix.err=String(e.message||e); } render(); }; }
-function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
+function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
   if(ART.pendUrl&&$("#art-scr")){ f.url=ART.pendUrl; ART.pendUrl=null; const u=$("#art-url"); if(u) u.value=f.url; setTimeout(()=>{ $("#art-scr")?.click(); $("#art-url")?.scrollIntoView({block:"center"}); },50); } app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x)); { const asd=$("#art-set"); if(asd) asd.ontoggle=()=>store("vb.artsetopen",asd.open?"1":"0"); }
   { const z=$("#art-ownimg"), fi=$("#art-ownimg-f"); const take=async file=>{ if(!file||!/^image\//.test(file.type)) return; try{ const bmp=await createImageBitmap(file), k=Math.min(1,1600/Math.max(bmp.width,bmp.height)), cv=document.createElement("canvas"); cv.width=Math.round(bmp.width*k); cv.height=Math.round(bmp.height*k); const g=cv.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,cv.width,cv.height); g.drawImage(bmp,0,0,cv.width,cv.height); f.img=cv.toDataURL("image/jpeg",0.9); f.imgOn=true; render(); }catch(e){ toast("Bild konnte nicht gelesen werden."); } };
     if(fi) fi.onchange=()=>take(fi.files&&fi.files[0]); if(z){ z.addEventListener("paste",e=>{ const it=[...(e.clipboardData?.items||[])].find(x=>/^image\//.test(x.type)); if(it){ e.preventDefault(); take(it.getAsFile()); } }); z.addEventListener("dragover",e=>e.preventDefault()); z.addEventListener("drop",e=>{ e.preventDefault(); take(e.dataTransfer?.files?.[0]); }); } }
@@ -3236,7 +3281,7 @@ const artGwMinQ = r => { if(artGwAir(r)&&!artGwAirOn()&&(ART.G?.minMode??"mod1")
 /* GW-Kategorien (Tommy, 29.11.): Bücher → „Tabletops / GW Bücher 10%MwSt“, alles andere → „Tabletops / Games Workshop“ */
 function artGwCateg(book){ const cs=ART.lists?.cat||[], f=re=>cs.find(x=>re.test(x.name)); const c=book?(f(/gw\s*b(ü|ue)cher/i)):(f(/tabletop.*\/\s*games\s*workshop\s*$/i)||f(/\/\s*games\s*workshop\s*$/i)); return c?String(c.id):""; }
 // GW-Zeilen → Anlage-Liste (auch für eingefügte Zeilen aus der Preisliste, Tommy 30.11.)
-function artGwListRows(sel){ const tl=ART.lists?.tax||[], t10=tl.find(x=>/UST_029/i.test(x.name))||tl.find(x=>x.amount===10)||tl.find(x=>x.amount==null&&/(^|[^\d,.])10\s*%/.test(x.name)); /* Bücher: UST_029 ermäßigter Steuersatz 10 % (Tommy, 29.11.) */ if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
+function artGwListRows(sel){ const tl=ART.lists?.tax||[], t10=tl.filter(x=>!ewTaxBad(x)).find(x=>/UST_029/i.test(x.name))||tl.filter(x=>!ewTaxBad(x)).find(x=>x.amount===10)||tl.find(x=>/UST_029/i.test(x.name))||tl.find(x=>x.amount===10)||tl.find(x=>x.amount==null&&/(^|[^\d,.])10\s*%/.test(x.name)); /* Bücher: UST_029 ermäßigter Steuersatz 10 % (Tommy, 29.11.) */ if(sel.some(r=>r.book)&&!t10) toast("Keine Steuer mit 10 % in etron gefunden, Bücher bekommen die Standard-Steuer.",7000);
   return sel.map(r=>({name:artGwUseEn(r)?r.en:r.name,...(artGwUseEn(r)?{deName:r.name,deField:artGwDeField()}:{}),ean:r.ean,supcode:r.ss,mfrNo:r.ss,ekList:r.ek,ek:r.ek,vk:r.vk,minQty:r.qty,release:r.release,maker:"Games Workshop",pubHint:[r.sys,r.race].filter(Boolean).join(" "),tax:r.book&&t10?String(t10.id):"",gw:true,book:!!r.book,img:"gwimg:"+r.ssBare,ssBare:r.ssBare,mod:r.mod,race:r.race,sys:r.sys,packQty:r.qty,st:r.book?'<span class="muted">Buch, 10 % USt</span> ':""})); }
 // Eingefügte Zeilen aus der GW-Preisliste (Strg+C in Excel → Tabulator-getrennt), mit oder ohne Überschrift
 const GW_HEAD=["Release Date (Last 3 Months)","Module","System","Race","SS Code","Product Code","Order","Description","RSL","Qty in Pack","Barcode","Commodity Code","Country of Origin","Weight (kg)","Cube (cm)","GMR","EUD","CHR","CHD"];
