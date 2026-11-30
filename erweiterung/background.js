@@ -150,8 +150,12 @@ function gwPage(ss, go) { // läuft in der GW-Seite
   const T = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim(); const vis = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   if (/\/(login|account\/login|signin)/i.test(location.pathname) || [...document.querySelectorAll('input[type=password]')].some(vis)) return { login: true };
   const S = window.__gw = window.__gw || {};
-  let tabDone = false; try { tabDone = sessionStorage.getItem('vbgw') === '1'; } catch (e) {} if (!S.tab && !tabDone) { const el = [...document.querySelectorAll('a,button,li,div,span')].filter(vis).find((e) => /^(bilder und logos|images (and|&) logos)$/i.test(T(e)) && e.children.length <= 3);
-    if (el) { (el.closest('a,button,[role=tab],li') || el).click(); S.tab = 1; try { sessionStorage.setItem('vbgw', '1'); } catch (e) {} return { step: 'tab' }; } }
+  // 1.20: bei jedem Aufruf prüfen, ob der Reiter „Bilder und Logos“ aktiv ist (Filter „Alles | Bilder | Logos“ sichtbar); sonst anklicken (Tommy, 30.11.: es wurde unter „Grundbedarf“ gesucht)
+  const imgTab = [...document.querySelectorAll('a,button,li,span,div,label')].filter(vis).some((e) => /^logos$/i.test(T(e)) && e.children.length <= 2);
+  if (!imgTab) { if ((S.tabTries || 0) >= 4) return { step: 'notab', url: location.href };
+    const L = [...document.querySelectorAll('a,button,li,div,span,p,h2,h3')].filter(vis).filter((e) => /^(bilder und logos|images (and|&) logos)$/i.test(T(e)));
+    const el = L.sort((a, b) => a.children.length - b.children.length)[0];
+    if (el) { const c = el.closest('a,button,[role=tab],li') || el; S.tabTries = (S.tabTries || 0) + 1; c.click(); if (c !== el) try { el.click(); } catch (e) {} S.t = 0; return { step: 'tab' }; } }
   const inp = [...document.querySelectorAll('input[type=text],input[type=search],input:not([type])')].filter((e) => vis(e) && !e.closest('header,nav,footer'))[0];
   if (go) { if (!inp) return { step: 'noinput' };
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(inp, ss); for (const ev of ['input', 'change', 'keyup']) inp.dispatchEvent(new Event(ev, { bubbles: true }));
@@ -160,15 +164,16 @@ function gwPage(ss, go) { // läuft in der GW-Seite
     S.t = Date.now(); return { step: 'search' }; }
   const esc = ss.replace(/[-]/g, '\\-'), re = new RegExp('(^|[^0-9A-Z])' + esc + '($|[^0-9])', 'i');
   const D = /(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})\s*(AM|PM)?)?/i, cards = [], seen = new Set();
-  for (const dl of document.querySelectorAll('a,button')) { const lt = T(dl); const m = lt.match(/download\s*(jpe?g|png)/i); if (!m || !vis(dl)) continue;
+  for (const dl of document.querySelectorAll('a,button,[role=button],span,div,p')) { if (dl.querySelectorAll('*').length > 6) continue; const lt = T(dl); const m = lt.match(/^download\s*(jpe?g|png)$/i); if (!m || !vis(dl)) continue; if (dl.parentElement && /^download\s*(jpe?g|png)$/i.test(T(dl.parentElement)) && dl.parentElement.matches('a,button,[role=button]')) continue;
     let box = dl.parentElement; for (let i = 0; i < 6 && box && !D.test(T(box)); i++) box = box.parentElement; if (!box) continue;
     const tx = T(box), dm = tx.match(D), title = tx.replace(D, '').replace(/download\s*(jpe?g|png)/ig, '').trim();
-    const href = dl.href || dl.getAttribute('data-href') || dl.getAttribute('data-url') || dl.getAttribute('data-src') || (dl.closest('a') || {}).href || '';
-    const img = (box.querySelector('img') || {}).src || ''; const key = href || img || title; if (seen.has(key)) continue; seen.add(key);
+    const href = dl.href || (dl.closest('a[href]') || {}).href || dl.getAttribute('data-href') || dl.getAttribute('data-url') || dl.getAttribute('data-src') || (dl.closest('a') || {}).href || '';
+    const im0 = box.querySelector('img') || {}; const img = ((im0.srcset || '').split(',').pop().trim().split(' ')[0]) || im0.currentSrc || im0.src || ''; const key = href || img || title; if (seen.has(key)) continue; seen.add(key);
     const t = dm ? Date.UTC(+dm[3], +dm[1] - 1, +dm[2], ((+dm[4] || 0) % 12) + (/pm/i.test(dm[6] || '') ? 12 : 0), +dm[5] || 0) : 0;
     cards.push({ title: title.slice(0, 200), date: dm ? dm[0] : '', t, kind: m[1].toLowerCase().replace('jpeg', 'jpg'), href, img, hit: re.test(title) }); }
   const none = /keine ergebnisse|no results|nothing found|0 ergebnisse/i.test(T(document.body || document.documentElement));
-  return { cards, none, age: Date.now() - (S.t || 0), inp: !!inp }; }
+  const dbg = { url: location.href, val: inp ? inp.value : '', nDl: cards.length, tab: imgTab, sample: cards.slice(0, 3).map((c) => c.title.slice(0, 60)), text: T(document.querySelector('main') || document.body).slice(0, 300) };
+  return { cards, none, age: Date.now() - (S.t || 0), inp: !!inp, dbg }; }
 async function gwImg(ss, base) {
   const root = typeof base === 'string' && /^http:\/\/127\.0\.0\.1:8792\/gw\/$/.test(base) ? base : 'https://trade.games-workshop.com/de/resources/';
   clearTimeout(gwTimer); let fresh = false;
@@ -178,14 +183,14 @@ async function gwImg(ss, base) {
   try {
     let searched = false, last = null;
     for (let i = 0; i < 30; i++) { await wait(fresh && i < 2 ? 1500 : 800); let o; try { o = await run(false); } catch (e) { continue; }
-      if (!o) continue; if (o.login) return { login: true }; if (o.step === 'tab') { await wait(1200); continue; }
+      if (!o) continue; if (o.login) return { login: true }; if (o.step === 'tab') { await wait(1500); searched = false; continue; } if (o.step === 'notab') return { error: 'Reiter „Bilder und Logos“ nicht gefunden', dbg: o };
       if (!searched) { if (!o.inp) continue; const g = await run(true); if (g && g.step === 'search') searched = true; continue; }
       last = o; const hits = o.cards.filter((c) => c.hit);
       if (hits.length && o.age > 1500) { hits.sort((a, b) => (b.t - a.t) || ((a.kind === 'jpg' ? 0 : 1) - (b.kind === 'jpg' ? 0 : 1)));
         const c = hits.find((x) => x.t === hits[0].t && x.kind === 'jpg') || hits[0]; const url = c.href || c.img; if (!url) return { error: 'Kein Download-Link gefunden', card: c };
         const im = await gwFetch(url); return { ...im, title: c.title, date: c.date, kind: c.kind, n: hits.length }; }
-      if (o.age > 9000 && (o.none || !hits.length)) return { none: true, cards: o.cards.length }; }
-    return { error: 'Zeitüberschreitung', cards: last ? last.cards.length : 0 };
+      if (o.age > 9000 && (o.none || !hits.length)) return { none: true, cards: o.cards.length, dbg: o.dbg }; }
+    return { error: 'Zeitüberschreitung', cards: last ? last.cards.length : 0, dbg: last && last.dbg };
   } finally { gwTimer = setTimeout(() => { if (gwTab) chrome.tabs.remove(gwTab).catch(() => {}); gwTab = null; }, 90000); }
 }
 async function gwFetch(url) { let b = null, err = '';
