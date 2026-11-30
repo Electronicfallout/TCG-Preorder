@@ -1,7 +1,7 @@
 // 1.12: Knöpfe „In etron anlegen“ und „Zur Liste“ auf Produktseiten von heo und Cubegolem (Tommy, 29.11.), ab 1.13 auch Blackfire.
 // Übergeben wird nur der Link der Seite und der angezeigte Produktname, an die eigene Erweiterung; nichts geht an Dritte.
 (() => {
-  const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html)([?#].*)?$/i;
+  const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+)([?#].*)?$/i;
   let box = null;
   const name = () => ((document.querySelector('h1') || document.querySelector('[itemprop="name"]') || {}).textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const send = (mode, btn, extra) => {
@@ -21,6 +21,8 @@
     if (/blackfire\.eu/.test(location.host)) { const i = T.search(/\n\s*Price\s*\n/i); if (i < 0) return null; let seg = T.slice(i, i + 400); const j = seg.search(/price per|excl\.?\s*tax/i); if (j > 0) seg = seg.slice(0, j); seg = seg.replace(/(\d),\s*\n?\s*(\d{2})\b/g, '$1,$2'); const p = all(seg); return p.length >= 2 && p[0] > p[1] ? p[1] : p[0] || null; }
     // Asmodee: Netto-Preis vor „Exkl. … MwSt.“, Rabatt aus „Der Rabatt von 11% …“
     if (/asmodee\.de/.test(location.host)) { const m = T.match(/(\d{1,5}(?:\.\d{3})*,\d{2})\s*€\s*\n?\s*Exkl/i); if (!m) return null; const d = T.match(/Rabatt von (\d{1,2}(?:,\d+)?)\s*%/i); const p = pr(m[1]); return d ? Math.round(p * (100 - pr(d[1])) ) / 100 : p; }
+    // 1.31: Amigo „Nettoeinzelpreis 13,49 €“
+    if (/amigo-webshop\.de/.test(location.host)) { const m = T.match(/Nettoeinzelpreis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i); return m ? pr(m[1]) : null; }
     // 1.30: Cubegolem „9,82 € Base Price: 13,09 €“ → EK = erster Preis vor „Base Price“ (Tommy, 30.11.)
     if (/cubegolem\.si/.test(location.host)) { const i = T.search(/base price/i); if (i < 0) return null; const p = all(T.slice(Math.max(0, i - 120), i)); return p.length ? p[p.length - 1] : null; }
     if (/heo\.com/.test(location.host)) { const L = T.split('\n').filter((l) => /\d,\d{2}\s*€/.test(l)); const bi = L.findIndex((l) => /basispreis/i.test(l)); const l = bi > 0 ? L[bi - 1] : L[0]; return l ? all(l)[0] || null : null; }
