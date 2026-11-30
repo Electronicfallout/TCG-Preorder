@@ -35,6 +35,8 @@
     box.style.position = 'fixed'; const t = (tag, txt, css) => { const e = document.createElement(tag); if (txt) e.textContent = txt; if (css) e.style.cssText = css; return e; };
     d.appendChild(t('div', 'Bitte prüfen: ' + pv.name, 'font-weight:600;margin-bottom:6px'));
     if (pv.vk || pv.ek) d.appendChild(t('div', `VK ${pv.vk ? fmt(pv.vk) + ' €' : '–'} · EK ${pv.ek ? fmt(pv.ek) + ' €' : '–'}${pv.vk && pv.ek ? ` · Marge ${Math.round((pv.vk / 1.2 - pv.ek) / (pv.vk / 1.2) * 100)} %` : ''}`, 'margin-bottom:6px;color:#444'));
+    const mkChk = (label, on) => { const l = t('label', '', 'display:flex;gap:6px;align-items:center;margin:4px 0;font-size:13px;color:#222;cursor:pointer'); const c = t('input'); c.type = 'checkbox'; c.checked = !!on; c.style.margin = '0'; l.appendChild(c); l.appendChild(t('span', label)); d.appendChild(l); return c; };
+    const cPub = mkChk('Im Webshop veröffentlichen', pv.publish), cOos = pv.oosOk ? mkChk('Nicht vorrätig: Verkauf fortsetzen', pv.oos) : null;
     const mkSel = (label, list, val, emptyTxt) => { const l = t('label', '', 'display:block;margin:4px 0'); l.appendChild(t('div', label, 'font-size:12px;color:#555'));
       const sel = t('select', '', 'width:100%;border:1px solid #bbb;border-radius:4px;padding:4px;font:13px system-ui,sans-serif;color:#222;background:#fff'); const o0 = t('option', emptyTxt); o0.value = ''; sel.appendChild(o0);
       for (const x of list.slice().sort((a, b) => a.name.localeCompare(b.name, 'de'))) { const o = t('option', x.name); o.value = String(x.id); sel.appendChild(o); }
@@ -49,7 +51,7 @@
       const sc = mkSel('Produktkategorie', L.cats || [], pv.categ, '– keine –'), sp = mkSel('Webshop-Kategorie', L.pubs || [], pv.pub, '– keine –'), sp2 = mkSel('2. Webshop-Kategorie (optional)', L.pubs || [], pv.pub2 || '', '– keine –');
       if (pv.miss && pv.miss.length) d.appendChild(t('div', 'Fehlt noch: ' + pv.miss.join(', '), 'margin-top:6px;color:#b00;font-size:12px'));
       const row = t('div', '', 'display:flex;gap:8px;justify-content:flex-end;margin-top:8px'); const ok = t('button', 'Jetzt anlegen', 'padding:7px 12px;border:0;border-radius:6px;background:#1a7f37;color:#fff;cursor:pointer'); const no = t('button', 'Abbrechen', 'padding:7px 12px;border:0;border-radius:6px;background:#888;color:#fff;cursor:pointer');
-      ok.type = no.type = 'button'; no.onclick = () => d.remove(); ok.onclick = (e) => { e.preventDefault(); e.stopPropagation(); if (!sc.value && !confirm('Ohne Produktkategorie anlegen?')) return; d.remove(); send('one', btn, { confirm: true, categ: sc.value ? +sc.value : 0, pub: sp.value ? +sp.value : 0, pub2: sp2.value ? +sp2.value : 0 }); };
+      ok.type = no.type = 'button'; no.onclick = () => d.remove(); ok.onclick = (e) => { e.preventDefault(); e.stopPropagation(); if (!sc.value && !confirm('Ohne Produktkategorie anlegen?')) return; d.remove(); send('one', btn, { confirm: true, categ: sc.value ? +sc.value : 0, pub: sp.value ? +sp.value : 0, pub2: sp2.value ? +sp2.value : 0, publish: cPub.checked, ...(cOos ? { oos: cOos.checked } : {}) }); };
       row.appendChild(no); row.appendChild(ok); d.appendChild(row); if (!(L.cats || []).length) d.appendChild(t('div', 'Auswahllisten fehlen: App einmal öffnen (Artikel anlegen), dann neu laden.', 'margin-top:6px;color:#b00;font-size:12px')); box.appendChild(d); }); };
   // 1.15: Ergebnis der Direkt-Anlage abwarten (bis 3 Minuten) und anzeigen
   const waitResult = (btn, old) => { const url = location.href.split('#')[0], t0 = Date.now();

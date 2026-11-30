@@ -890,7 +890,7 @@ const EW_ACTIONS = {
     const m=(r,fn)=>r.items?r.items.map(fn):null;
     // Felder, die es in etron gibt (Herstellercode aus dem Modul „Hersteller“, Rabatt im Einkauf, Onlineshop-Kategorie)
     const has=async(mo,fi)=>{ try{ await ewCall(c,"GET","/search_read/"+mo,{domain:[],fields:["id",fi],limit:1}); return true; }catch(e){ return false; } };
-    const auto={herst:"",disc:false,pub:"",desc:"",resp:"",publ:"",labels:{}};
+    const auto={herst:"",disc:false,pub:"",desc:"",resp:"",publ:"",oos:"",labels:{}};
     // Felder samt deutscher Beschriftung von etron holen (fields_get) und nach Beschriftung zuordnen
     const fg=async mo=>{ try{ const r=await ewCall(c,"POST",`/call/${mo}/fields_get`,null,{ids:[],args:[],kwargs:{attributes:["string","type","relation"]}}); const v=r?.result??r; return v&&typeof v==="object"&&!Array.isArray(v)?v:null; }catch(e){ return null; } };
     const T=await fg("product.template"), SI=await fg("product.supplierinfo");
@@ -901,6 +901,8 @@ const EW_ACTIONS = {
       auto.desc=pick((k,d)=>/^(html|text)$/.test(d.type)&&/(website|webshop|onlineshop|e-?commerce|langtext|lange beschreibung)/i.test((d.string||"")+" "+k)&&!/meta|seo|footer|header/i.test((d.string||"")+" "+k),([k,d])=>(d.type==="html"?2:0)+(/langtext|ecommerce/i.test((d.string||"")+k)?1:0));
       // „Ist veröffentlicht“ (Tommy, 29.11.)
       auto.publ=T.is_published?"is_published":T.website_published?"website_published":pick((k,d)=>d.type==="boolean"&&/ist veröffentlicht|is published/i.test(d.string||""));
+      // „Nicht vorrätig: Verkauf fortsetzen“ (Odoo 16 website_sale_stock, Tommy 30.11.)
+      auto.oos=T.allow_out_of_stock_order?"allow_out_of_stock_order":pick((k,d)=>d.type==="boolean"&&/verkauf fortsetzen|out.of.stock/i.test((d.string||"")+" "+k));
       for(const k of ["herst","resp","pub","desc"]) if(auto[k]) auto.labels[k]=String(T[auto[k]]?.string||auto[k]); }
     else { auto.herst=await has("product.template","manufacturer_pref")?"manufacturer_pref":""; auto.pub=await has("product.template","public_categ_ids")?"public_categ_ids":""; }
     auto.disc=SI?("discount" in SI):await has("product.supplierinfo","discount");
@@ -1003,6 +1005,7 @@ const EW_ACTIONS = {
     if(!empty(t.image_128)&&!b.imgReplace) skip.push("Bild: schon vorhanden (Haken „Vorhandene Bilder ersetzen“)"); else if(!b.hasImg&&!b.image) skip.push("Bild: auf der Lieferantenseite keins gefunden"); else if(!b.dry&&!b.image) skip.push("Bild: nicht ladbar");
     const d=ewStr(b.desc,4000); if(d){ if(fn(M.desc)) set(fn(M.desc),/<[a-z]/i.test(d)?d:"<p>"+d.replace(/[&<>]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[x])).replace(/\n/g,"<br>")+"</p>","Langtext"); else set("description_sale",d.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,2000),"Verkaufsbeschreibung"); }
     if(b.publish){ if(!fn(M.publ)) skip.push("Veröffentlichen: Feld in etron nicht erkannt"); else if(t[fn(M.publ)]!==true){ v[fn(M.publ)]=true; ch.push("Im Webshop veröffentlicht"); } }
+    if(b.oos){ if(!fn(M.oos)) skip.push("Nicht vorrätig verkaufen: Feld in etron nicht erkannt"); else if(t[fn(M.oos)]!==true){ v[fn(M.oos)]=true; ch.push("Nicht vorrätig: Verkauf fortsetzen"); } }
     const imgFree=empty(t.image_128)||!!b.imgReplace;
     if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)&&imgFree){ v.image_1920=b.image; ch.push(empty(t.image_128)?"Bild":"Bild ersetzt"); }
     else if(b.dry&&b.hasImg&&imgFree) ch.push(empty(t.image_128)?"Bild":"Bild ersetzen");
@@ -1037,6 +1040,7 @@ const EW_ACTIONS = {
     if(fn(M.herst)&&ewStr(b.mfr||b.supcode)) v[fn(M.herst)]=ewStr(b.mfr||b.supcode,60);
     { const P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); if(P.length&&fn(M.pub)) v[fn(M.pub)]=[[6,0,P]]; }
     if(b.publish&&fn(M.publ)) v[fn(M.publ)]=true;
+    if(b.oos&&fn(M.oos)) v[fn(M.oos)]=true;
     if(ewStr(b.desc)){ const d=ewStr(b.desc,4000); if(fn(M.desc)) v[fn(M.desc)]=/<[a-z]/i.test(d)?d:d.split(/\n{2,}/).map(x=>"<p>"+x.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch])).replace(/\n/g,"<br>")+"</p>").join(""); else v.description_sale=d.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,2000); }
     if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)) v.image_1920=b.image;
     // Artikel-Attribute (Asmodee, Tommy 30.11.: Spieldauer „30 Minuten“, Spieleranzahl „1-6“, Alter „8+“): nur vorhandene Werte setzen, fehlende nur melden
@@ -2219,10 +2223,10 @@ function bindBeta(){ const b=$("#beta-on"); if(b) b.onchange=()=>{ store("vb.bet
 const ART = { pid:undefined, f:{}, lists:null, loading:false, supX:[], dup:null, force:false, busy:false, res:"", scrSt:"", L:null };
 const artDef = () => { try{ return JSON.parse(store("vb.artdef")||"{}")||{}; }catch(e){ return {}; } };
 const artDefSave = o => store("vb.artdef", JSON.stringify({...artDef(),...o}));
-const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl","resp","respName","publish"];
+const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl","resp","respName","publish","oos"];
 const artMapStored = () => { try{ return JSON.parse(store("vb.artmap")||"{}")||{}; }catch(e){ return {}; } };
 // Erkannte Felder; fehlt etwas, gilt was etron von sich aus hat (z. B. Herstellercode = manufacturer_pref)
-const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:M.desc||A.desc||"", resp:M.resp||A.resp||"", publ:M.publ||A.publ||"", disc:!!(M.disc||A.disc)}; };
+const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:M.desc||A.desc||"", resp:M.resp||A.resp||"", publ:M.publ||A.publ||"", oos:M.oos||A.oos||"", disc:!!(M.disc||A.disc)}; };
 // Verkaufspreis: x,95 bis x,99 wird auf den nächsten Euro aufgerundet (Tommy, 28.11.: 19,99 → 20)
 const vkRound = x => x==null?null:(Math.round(x*100)%100>=95?Math.ceil(x):x);
 const HEO_BASE = location.hostname==="localhost" ? "http://127.0.0.1:8792" : "https://www.heo.com";   // localhost: nur zum Testen mit einer nachgebauten heo-Seite
@@ -2330,7 +2334,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.27 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.28 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 // Blackfire-Langtext aus dem Text über „Read full description“ (auch wenn der Beschreibungs-Reiter nichts Brauchbares lieferte, Tommy 30.11.: Riftbound Binder)
 function artBfDescTxt(d){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i<=0) return ""; const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].replace(/[›‹]\s*$/,"").trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } const t=out.join("\n"); return t.length>40?t:""; }
 function artParse(d){ if(d&&isBf(d.url)&&!(d.bfDesc&&String(d.bfDesc).length>40)){ const t=artBfDescTxt(d); if(t) d={...d,bfDesc:t}; }
@@ -2458,10 +2462,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(2[7-9]|[3-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(2[8-9]|[3-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.27 (jetzt: ${esc(ext)}; neu: zweite Webshop-Kategorie im Prüffeld). <a href="download/erweiterung-1.27.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.28 (jetzt: ${esc(ext)}; neu: Veröffentlichen und zweite Webshop-Kategorie im Prüffeld). <a href="download/erweiterung-1.28.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -2492,6 +2496,7 @@ function renderArtikel(pid){ pid=pid||null;
     <form class="form" id="art-f" autocomplete="off">
       <label class="wide">Name in etron<input data-af="name" value="${v("name")}" required></label>
       <label>Kategorie${f.categ==="auto"&&f.name?` <span class="muted">→ ${esc((ART.lists?.cat||[]).find(x=>String(x.id)===artAutoCateg(f.name))?.name||"keine passende gefunden")}</span>`:""}${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke"},...Ls.cat]:null,"– Standard von etron –")}${f.categ==="auto"&&f.name&&!artAutoCateg(f.name)?'<span class="bad">bitte wählen</span>':""}</label>
+      <div class="row" style="gap:14px;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="checkbox" data-af="publish" ${ART.f.publish?"checked":""}> Im Webshop veröffentlichen</label>${betaOk()?`<label class="row" style="gap:6px"><input type="checkbox" data-af="oos" ${ART.f.oos?"checked":""}> Nicht vorrätig: Verkauf fortsetzen</label>`:""}</div>
       ${artMap().pub?`<label>Onlineshop-Kategorie${artSel("pub",Ls.pub,"– bitte wählen –")}${ART.pubAuto&&ART.f.pub===ART.pubAuto?'<span class="muted">Vorschlag aus dem Namen</span>':""}${ART.f.pub?"":'<span class="bad">noch keine gewählt</span>'}</label><label>2. Onlineshop-Kategorie <span class="muted">(optional)</span>${artSel("pub2",Ls.pub,"– keine –")}</label>`:""}
       <label>EAN / Barcode<input data-af="ean" value="${v("ean")}" inputmode="numeric"></label>
       <label>Lieferanten-Art.-Nr.<input data-af="supcode" value="${v("supcode")}"></label>
@@ -2679,7 +2684,7 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     const dn=artDispN({...o,url}), U=artDispUnit(f.name);
     if(dn&&U==="Booster") return open(`Display mit ${dn} Boostern: bitte in der App anlegen (Booster + Display-Set). App geöffnet.`);
     if(!dn&&artIsTcgDisplay(f.name)) return open("Display erkannt: Booster und Display-Set bitte in der App anlegen (Booster-Anzahl eintragen). App geöffnet.");
-    if(it.vk){ const v0=String(it.vk).replace(".",","); if(dn) f.bVk=v0; else f.vk=v0; } if(it.pub) f.pub=String(it.pub); f.pub2=it.pub2!=null?String(it.pub2||""):artAutoPub2(f.name,f.pub);
+    if(it.vk){ const v0=String(it.vk).replace(".",","); if(dn) f.bVk=v0; else f.vk=v0; } if(it.pub) f.pub=String(it.pub); if(it.publish!=null) f.publish=!!it.publish; if(it.oos!=null) f.oos=!!it.oos; f.pub2=it.pub2!=null?String(it.pub2||""):artAutoPub2(f.name,f.pub);
     const vals=artVals(f);
     if(dn){ const n=dn; Object.assign(vals,{name:artBoosterName(vals.name), ean:"", ekList:vals.ekList!=null?r2(vals.ekList/n):null, ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), minQty:n}); }
     const miss=artMissing(vals,!!f.img).filter(m=>!(dn&&m==="EAN")); const hard=miss.filter(m=>["Name","Verkaufspreis","Einkaufspreis","Produktkategorie","Lieferant","Lieferanten-Nr.","Steuer"].includes(m));
@@ -2690,17 +2695,17 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     // Prüfung vor dem Anlegen (Tommy, 30.11.): Kategorien auf der Lieferantenseite zeigen, dort korrigieren, dann „Jetzt anlegen“
     const P={vals,img:f.img||"",miss,t:Date.now()}; if(it.confirm||!/^1\.(2[5-9]|[3-9]\d)/.test(String(S.extOk||""))){ /* Erweiterung vor 1.25 kann das Prüffeld nicht zeigen: direkt anlegen */ artAutoApply(P,it); return await artAutoCreate(url,P,put); }
     (ART.autoPend=ART.autoPend||{})[url]=P;
-    return put({ok:false,done:true,preview:{name:vals.name,categ:String(vals.categ||""),pub:String(f.pub||""),pub2:String(f.pub2||""),vk:vals.vk,ek:vals.ek,img:!!f.img,miss:miss.slice(0,8)},msg:"Bitte Kategorien prüfen und dann „Jetzt anlegen“ klicken."}); }
+    return put({ok:false,done:true,preview:{name:vals.name,categ:String(vals.categ||""),pub:String(f.pub||""),pub2:String(f.pub2||""),publish:!!vals.publish,oos:!!vals.oos,oosOk:betaOk()&&!!artMap().oos,vk:vals.vk,ek:vals.ek,img:!!f.img,miss:miss.slice(0,8)},msg:"Bitte Kategorien prüfen und dann „Jetzt anlegen“ klicken."}); }
   catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); }
   finally{ ART.f=saved; } }
-const artAutoApply = (P,it) => { if(it.categ!=null) P.vals.categ=it.categ?String(it.categ):""; if(it.pub!=null||it.pub2!=null){ const c=String(P.vals.pub||"").split(","), p1=it.pub!=null?String(it.pub||""):c[0]||"", p2=it.pub2!=null?String(it.pub2||""):c[1]||""; P.vals.pub=[p1,p2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","); } };
+const artAutoApply = (P,it) => { if(it.publish!=null) P.vals.publish=!!it.publish; if(it.oos!=null) P.vals.oos=!!it.oos&&betaOk(); if(it.categ!=null) P.vals.categ=it.categ?String(it.categ):""; if(it.pub!=null||it.pub2!=null){ const c=String(P.vals.pub||"").split(","), p1=it.pub!=null?String(it.pub||""):c[0]||"", p2=it.pub2!=null?String(it.pub2||""):c[1]||""; P.vals.pub=[p1,p2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","); } };
 async function artAutoCreate(url,P,put){ const {vals,miss}=P; try{
     await put({ok:false,done:false,msg:"lege an"}); const img=P.img?await artImage(P.img):null; const res=await artCreate(vals,img);
     if(!res.id) return put({ok:false,msg:"etron hat keine Artikel-ID zurückgegeben. Bitte in etron prüfen, nicht nochmal klicken."});
     dlog("INFO",`Direkt angelegt: ID ${res.id}`);
     const vt=vals.vk!=null&&vals.ek!=null?(()=>{ const net=vals.vk/1.2, m=net-vals.ek; return `, Marge ${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)`; })():"";
     const cn=(ART.lists?.cat||[]).find(x=>String(x.id)===String(vals.categ))?.name||"", pn=String(vals.pub||"").split(",").map(id=>(ART.lists?.pub||[]).find(x=>String(x.id)===id)?.name).filter(Boolean).join(" + ");
-    return put({ok:true,msg:`✓ In etron angelegt: „${vals.name}“ (ID ${res.id}${res.code?", Art.-Nr. "+res.code:""}), VK ${String(vals.vk).replace(".",",")} €${vt}${img?", mit Bild":", ohne Bild"}${cn?", Kategorie "+cn:""}${pn?", Webshop "+pn:", ohne Webshop-Kategorie"}${miss.length?". Ohne: "+miss.join(", "):""}.${artAttrNote(res)}`,link:res.link||""}); }
+    return put({ok:true,msg:`✓ In etron angelegt: „${vals.name}“ (ID ${res.id}${res.code?", Art.-Nr. "+res.code:""}), VK ${String(vals.vk).replace(".",",")} €${vt}${img?", mit Bild":", ohne Bild"}${cn?", Kategorie "+cn:""}${pn?", Webshop "+pn:", ohne Webshop-Kategorie"}${vals.publish?", veröffentlicht":", nicht veröffentlicht"}${vals.oos?", Verkauf auch wenn nicht vorrätig":""}${miss.length?". Ohne: "+miss.join(", "):""}.${artAttrNote(res)}`,link:res.link||""}); }
   catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); } }
 // Blackfire-Suche (Erweiterung 1.13): erst EAN, dann Lieferanten-Nr.; Treffer mit passender EAN/Nr. bevorzugen
 async function artBfFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1[3-9]|[2-9]\d)/.test(ext)) throw new Error("Für die Blackfire-Suche braucht es Erweiterung 1.13.");
@@ -2752,7 +2757,7 @@ function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkatego
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
 function artVals(f){ const vk=priceOf(f.vk), ekList=priceOf(f.ekList), disc=priceOf(f.disc); let ek=priceOf(f.ek); if(ek==null&&ekList!=null) ek=r2(ekList*(1-(disc||0)/100));
   return { name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), mfr:String(f.mfrNo||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
-  imgReplace:!!ART.f.imgRepl, supRepl:!!ART.supRepl, publish:!!ART.f.publish, supplier:ART.f.supplier||"", resp:ART.f.resp||"", categ:ART.f.categ==="auto"?artAutoCateg(f.name||""):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:[ART.f.pub,ART.f.pub2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","), type:ART.f.type||"product", attrs:Array.isArray(f.attrs)?f.attrs:[], map:artMap() }; }
+  imgReplace:!!ART.f.imgRepl, supRepl:!!ART.supRepl, publish:!!ART.f.publish, oos:!!ART.f.oos&&betaOk(), supplier:ART.f.supplier||"", resp:ART.f.resp||"", categ:ART.f.categ==="auto"?artAutoCateg(f.name||""):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:[ART.f.pub,ART.f.pub2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","), type:ART.f.type||"product", attrs:Array.isArray(f.attrs)?f.attrs:[], map:artMap() }; }
 function artMapHtml(){ const M=artMap(), R=ART.ref;
   return `<details class="fold" ${M.herst&&M.pub&&M.desc&&M.resp?"":"open"} style="margin-top:10px"><summary><b>Feld-Erkennung</b> <span class="muted">${["herst","pub","desc","resp"].filter(k=>M[k]).length} von 4 Feldern zugeordnet</span></summary>
     <p class="muted">Einmalig: die etron-Artikel-ID oder Lieferanten-Nr. eines fertig angelegten heo-Artikels eintragen (z. B. PCI14745). Die App liest diesen Artikel und erkennt, in welchen etron-Feldern Herstellercode, Onlineshop-Kategorie, Langtext, verantwortliche Person und Rabatt stehen.</p>
