@@ -232,7 +232,7 @@ const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slic
 
 // ---------- views
 const h0=()=>(location.hash||"#produkte").slice(1);
-function route(){ const h=(location.hash||"#produkte").slice(1); document.querySelectorAll("#nav a").forEach(a=>{const v=a.dataset.v; a.classList.toggle("on", h===v || (v==="produkte"&&(h.startsWith("produkt-")||h.startsWith("serie-"))) || (v==="kunden"&&h.startsWith("kunde-")) || (v==="etartikel"&&h.startsWith("etartikel")));}); render(); }
+function route(){ const h=(location.hash||"#produkte").slice(1); if(h!=="gw"&&typeof app!=="undefined"&&app) app.classList.remove("gwtab"); document.querySelectorAll("#nav a").forEach(a=>{const v=a.dataset.v; a.classList.toggle("on", h===v || (v==="produkte"&&(h.startsWith("produkt-")||h.startsWith("serie-"))) || (v==="kunden"&&h.startsWith("kunde-")) || (v==="etartikel"&&h.startsWith("etartikel")));}); render(); }
 // Ruhig neu zeichnen (Tommy, 26.11.): Während die Maustaste gedrückt ist, wird nicht neu gezeichnet (sonst geht der Klick verloren).
 // Scrollposition (Seite und Tabellen), Fokus und ein gerade getippter Wert bleiben erhalten.
 // Höchstens 700 ms warten (z. B. öffnet eine Auswahlliste und Chrome meldet das Loslassen nicht), danach wird auf jeden Fall gezeichnet.
@@ -268,7 +268,8 @@ function renderNow(){
   else if (h==="export") renderExport();
   else if (h==="einstellungen") renderSettings();
   else if (h==="protokoll") renderLog();
-  else if (h==="etartikel"||h.startsWith("etartikel-")) renderArtikel(h.slice(10));
+  else if (h==="gw") { ART.tab="gw"; renderArtikel(""); }
+  else if (h==="etartikel"||h.startsWith("etartikel-")) { ART.tab=""; renderArtikel(h.slice(10)); }
   else renderProducts();
   if (keepFocus){ const el=document.getElementById(keepFocus); if(el){ el.focus({preventScroll:true}); try{ if(sel!=null) el.setSelectionRange(sel,sel);}catch(e){} } }
 }
@@ -2196,6 +2197,7 @@ function betaOk(){ try{ return staff()==="TU"; }catch(e){ return false; } }
 function betaOn(){ return betaOk() && store("vb.beta")==="1"; }
 function betaNav(){ try{ const nav=document.querySelector("#nav"); if(!nav) return; let a=nav.querySelector('a[data-v="etartikel"]');
   if(betaOn()&&!a){ a=document.createElement("a"); a.href="#etartikel"; a.dataset.v="etartikel"; a.innerHTML=`Artikel anlegen <span class="pill s-Warteliste">Beta</span>`; nav.insertBefore(a, nav.querySelector('a[data-v="protokoll"]')); }
+  let g=nav.querySelector('a[data-v="gw"]'); if(betaOn()&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; nav.insertBefore(g, nav.querySelector('a[data-v="protokoll"]')); } if(!betaOn()&&g) g.remove();
   if(!betaOn()&&a){ a.remove(); if(h0().startsWith("etartikel")) render(); } }catch(e){} }
 document.addEventListener("click", e => { const b=e.target.closest?.("[data-hash]"); if(b){ e.preventDefault(); location.hash=b.dataset.hash; } });
 function betaPanel(){ if(!betaOk()) return "";
@@ -2443,8 +2445,8 @@ function renderArtikel(pid){ pid=pid||null;
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
   const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(2[5-9]|[3-9]\d)/.test(ext);
-  app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
-    <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
+  app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
+    ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
   ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.25 (jetzt: ${esc(ext)}; neu: Webshop-Kategorie am Knopf). <a href="download/erweiterung-1.25.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
@@ -2469,7 +2471,7 @@ function renderArtikel(pid){ pid=pid||null;
       <label><input type="checkbox" data-af="imgRepl" ${f.imgRepl?"checked":""}> Vorhandene Bilder beim Ergänzen ersetzen <span class="hint" title="Z. B. eine Miniansicht durch das große Bild des Lieferanten ersetzen.">?</span></label>
     </div>
     ${artMapHtml()}</details>`; })()}
-  <div class="panel"><h2>Ein Artikel</h2>
+  <div class="panel notgw"><h2>Ein Artikel</h2>
     <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="Link (heo, Cubegolem, Blackfire), heo-Nr., EAN oder Blackfire-/Herstellernummer" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
     <p class="muted" id="art-scrst">${ART.scrSt}</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="art-auto" ${artAutoOn()?"checked":""}> <span><b>Direkt anlegen</b> über den Knopf auf der Lieferantenseite (Test). Die App muss dafür offen sein, auch im Hintergrund. Fehlt etwas Wichtiges, öffnet sich wie bisher die App.</span></label>
@@ -2491,18 +2493,19 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row"><button class="pri" id="art-go" ${ART.busy?"disabled":""}>${ART.force?"Trotzdem in etron anlegen":"In etron anlegen"}</button><button type="button" id="art-clr">Formular leeren</button></div>
     <div id="art-res">${ART.res}</div>
     <p><button type="button" class="sm" id="art-diag">Diagnose kopieren</button> <span class="muted">Kopiert Version, Erweiterung, erkannte Felder und Bildadressen (nur Artikeldaten), zum Einfügen in den Chat.</span></p></div>
-  ${p?"":artCleanHtml()}
-  ${p?"":`<div class="panel"><h2>Viele Artikel: Liste oder Bestellung</h2>
-    <p class="muted">Excel/CSV-Datei, eine heo-Rechnung oder eine Blackfire-Auftragsbestätigung/-Rechnung als PDF wählen, oder eine Bestellung (z. B. aus der heo-Bestellbestätigung) unten hineinkopieren. Nichts wird angelegt, bevor du die Prüfliste kontrolliert und auf „Ausgewählte anlegen“ geklickt hast.</p>
+  ${p?"":`<div class="notgw">${artCleanHtml()}</div>`}
+  ${p?"":`<div class="panel"><h2 class="notgw">Viele Artikel: Liste oder Bestellung</h2><h2 class="gwonly">1. Liste importieren</h2>
+    <p class="muted gwonly">Die GW-Order-Pad-Excel wählen (oder die Liste mit den Einzel-EANs der Farben). Einzelne Zeilen aus der GW-Preisliste kannst du auch unten einfügen.</p>
+    <p class="muted notgw">Excel/CSV-Datei, eine heo-Rechnung oder eine Blackfire-Auftragsbestätigung/-Rechnung als PDF wählen, oder eine Bestellung (z. B. aus der heo-Bestellbestätigung) unten hineinkopieren. Nichts wird angelegt, bevor du die Prüfliste kontrolliert und auf „Ausgewählte anlegen“ geklickt hast.</p>
     <div class="row"><input type="file" id="art-file" accept=".xlsx,.xls,.csv,.txt,.pdf"></div>
-    <textarea id="art-paste" rows="5" style="width:100%;margin-top:8px" placeholder="Bestellung hier einfügen (Strg+V)"></textarea>
+    <textarea id="art-paste" rows="5" style="width:100%;margin-top:8px" placeholder="${ART.tab==="gw"?"Zeilen aus der GW-Preisliste hier einfügen (Strg+V)":"Bestellung hier einfügen (Strg+V)"}"></textarea>
     <div class="row"><button type="button" id="art-pok">Eingefügten Text einlesen</button></div>
-    <div class="row" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
-    <p class="muted" id="art-wpnst">${ART.wpnSt||""}</p>
-    <div id="art-gw">${artGwHtml()}</div>
+    <div class="row notgw" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
+    <p class="muted notgw" id="art-wpnst">${ART.wpnSt||""}</p>
+    <div id="art-gw" class="gwonly">${artGwHtml()}</div>${ART.G&&ART.tab!=="gw"?`<p class="note">Die GW-Liste (${ART.G.rows.length} Artikel) ist geladen: <a href="#gw">zum Reiter Games Workshop</a></p>`:""}
     <div id="art-list">${artListHtml()}</div>
-    <p><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p>
-    ${sup?`<details id="art-fixd" ${ART.fix?"open":""}><summary><b>Lieferant korrigieren</b> <span class="muted">(Artikel mit falschem Lieferanten angelegt)</span></summary>
+    <p class="notgw"><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p>
+    ${sup?`<details class="notgw" id="art-fixd" ${ART.fix?"open":""}><summary><b>Lieferant korrigieren</b> <span class="muted">(Artikel mit falschem Lieferanten angelegt)</span></summary>
       <p class="muted">Stellt die Einkaufszeilen des falschen Lieferanten, die ab dem Datum angelegt wurden, auf den richtigen Lieferanten um. Lief.-Nr. und Preis bleiben, nichts wird gelöscht.</p>
       <div class="row" style="gap:6px;flex-wrap:wrap"><label>Falsch: <select id="fix-from"><option value="">– wählen –</option>${sup.map(x=>`<option value="${x.id}" ${String(ART.fix?.from||"")===String(x.id)?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
       <label>Richtig: <select id="fix-to"><option value="">– wählen –</option>${sup.map(x=>`<option value="${x.id}" ${String(ART.fix?.to||ART.f.supplier||"")===String(x.id)?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
@@ -2511,14 +2514,14 @@ function renderArtikel(pid){ pid=pid||null;
       ${ART.fix?.items?(ART.fix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>Lief.-Nr.</th><th>EK</th></tr></thead><tbody>${ART.fix.items.map((x,i)=>`<tr><td><input type="checkbox" data-fixi="${i}" ${x.skip?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.skip?' <span class="muted">(hat den richtigen Lieferanten schon)</span>':""}</td><td class="mono">${esc(x.code)}</td><td>${x.price!=null?esc(String(x.price).replace(".",",")):""}</td></tr>`).join("")}</tbody></table></div>
       <p><button type="button" class="pri" id="fix-go">${ART.fix.items.filter(x=>!x.skip&&!x.off).length} Artikel umstellen</button></p>`:`<p class="muted">Keine Einkaufszeilen dieses Lieferanten ab ${esc(ART.fix.since)} gefunden.</p>`):""}
     </details>`:""}
-    <details id="art-setfixd" ${ART.sfix?"open":""}><summary><b>Displays als Set nachtragen</b> <span class="muted">(Display ohne Stückliste angelegt)</span></summary>
+    <details class="notgw" id="art-setfixd" ${ART.sfix?"open":""}><summary><b>Displays als Set nachtragen</b> <span class="muted">(Display ohne Stückliste angelegt)</span></summary>
       <p class="muted">Sucht Displays, die ab dem Datum angelegt wurden, und richtet sie wie die Vorlage (${esc(artSetRef()?.name||"Kamigawa-Display 2113000084647")}) als Set aus N Boostern ein, inkl. Produktart. Der Booster muss in etron schon existieren.</p>
       <div class="row" style="gap:6px"><label>angelegt ab: <input type="date" id="sfix-since" value="${esc(ART.sfix?.since||new Date().toISOString().slice(0,10))}"></label><button type="button" id="sfix-find">Displays suchen</button></div>
       ${ART.sfix?.err?`<p class="bad">${esc(ART.sfix.err)}</p>`:""}${ART.sfix?.msg?`<p>${ART.sfix.msg}</p>`:""}
       ${ART.sfix?.items?(ART.sfix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Display</th><th>Booster</th><th>Anzahl</th></tr></thead><tbody>${ART.sfix.items.map((x,i)=>{ const dis=x.hasBom||!x.booster; return `<tr><td><input type="checkbox" data-sfixi="${i}" ${dis?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.hasBom?' <span class="muted">(ist schon ein Set)</span>':""}</td><td>${x.booster?esc(x.booster.name):'<span class="bad">kein passender Booster gefunden</span>'}</td><td><input data-sfixn="${i}" value="${esc(String(x.n))}" style="width:4em" ${dis?"disabled":""}></td></tr>`; }).join("")}</tbody></table></div>
       <p><button type="button" class="pri" id="sfix-go">${ART.sfix.items.filter(x=>!x.hasBom&&x.booster&&!x.off).length} Displays als Set einrichten</button></p>`:`<p class="muted">Keine Displays ab ${esc(ART.sfix.since)} gefunden.</p>`):""}
     </details></div>`}`;
-  bindArtikel(); }
+  app.classList.toggle("gwtab",ART.tab==="gw"); bindArtikel(); }
 
 // Marge (Tommy, 29.11.): VK brutto ÷ 1,2 (20 % USt) minus EK netto
 function artMargeTxt(f){ const v=artVals(f); if(v.vk==null||v.ek==null) return ""; const net=v.vk/1.2, m=net-v.ek; return `<span class="${m<0?"bad":"ok"}">Marge ${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)</span>`; }
@@ -2892,7 +2895,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
         const em=artGwEanMapRead(wb); if(em){ store("vb.gwean",JSON.stringify(em.map)); let n=0; if(ART.G) for(const r of ART.G.rows){ const e=artGwEanFor(r,em.map); if(e&&r.ean!==e){ r.ean=e; r.checked=false; n++; } } if(ART.G&&n){ ART.G.checked=false; ART.G.compared=false; }
           toast(`${em.n} Einzel-EANs gespeichert${ART.G?`, ${n} Artikel der GW-Liste damit ergänzt. Bitte nochmal „Mit etron abgleichen“.`:". Sie werden bei der nächsten GW-Liste verwendet."}`,8000); render(); return; }
         rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); const ws0=wb.Sheets[wb.SheetNames[0]]; if(ws0&&ws0["!ref"]){ const R0=XLSX.utils.decode_range(ws0["!ref"]).s; rows.xlsx={buf:await file.arrayBuffer(),r0:R0.r,c0:R0.c}; } }
-      const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,xlsx:rows.xlsx||null,ordCol:gw.ordCol,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); render(); return; }
+      const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,xlsx:rows.xlsx||null,ordCol:gw.ordCol,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); if(location.hash!=="#gw") location.hash="#gw"; else render(); return; }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
@@ -3023,7 +3026,9 @@ const artGwMarge = r => r.vk&&r.ek!=null?1-r.ek/(r.vk/(r.book?1.1:1.2)):null;
 function artGwApply(){ const G=ART.G; if(!G) return; for(const r of G.rows){ const vk=r.pr[G.vkCol], ekp=r.pr[G.ekCol]; r.vk=vk?r2(vk):null; r.ek=ekp?r2(ekp/r.qty):null; r.book=artGwBook(r); } }
 function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits=G.rows.filter(r=>r.pid), ch=hits.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length)), sel=ch.filter(r=>r.on!==false&&!r.done);
   const f2=x=>x==null?"–":esc(fmtPrice(x));
-  return `<div class="panel" style="margin-top:10px"><h3>Games-Workshop-Liste (${G.rows.length} Artikel): Preise abgleichen und fehlende anlegen</h3>
+  return `<div class="panel" style="margin-top:10px"><h3>2. Daten abgleichen <span class="muted" style="font-weight:normal">(${G.rows.length} Artikel aus ${esc(G.src||"der Liste")})</span></h3>
+    <p class="muted">„Mit etron abgleichen“ klicken. Danach kannst du Preise übernehmen, fehlende Artikel anlegen und Bilder holen.</p>
+    <details class="gwsec"><summary>Einstellungen für Preise, Module und Mindestbestand</summary>
     <div class="form"><label>Verkaufspreis pro Stück aus Spalte<select id="gw-vk">${G.prices.map(h=>`<option ${h===G.vkCol?"selected":""}>${h}</option>`).join("")}</select></label>
       <label>Einkaufspreis pro Packung aus Spalte<select id="gw-ek">${G.prices.map(h=>`<option ${h===G.ekCol?"selected":""}>${h}</option>`).join("")}</select></label></div>
     <p class="muted">EK pro Stück = Spalte ${esc(G.ekCol)} ÷ „Qty in Pack“ (z. B. Farben ×6). Beispiel: ${(()=>{ const r=G.rows.find(x=>x.qty>1)||G.rows[0]; return r?`${esc(r.name)}: ${G.ekCol} ${f2(r.pr[G.ekCol])} ÷ ${r.qty} = EK ${f2(r.ek)}, VK ${f2(r.vk)}`:""; })()}. Lieferant für die Einkaufszeile: der oben gewählte (${esc((ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>String(x.id)===String(ART.f.supplier))?.name||"keiner")}).</p>
@@ -3032,19 +3037,19 @@ function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits
     <div class="row" style="gap:14px;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="checkbox" id="gw-names" ${G.names?"checked":""}> Namen aus der Liste übernehmen</label>
       <label>Mindestbestand <select id="gw-minm"><option value="mod1" ${G.minMode==="mod1"?"selected":""}>Module-Artikel = 1, ohne Modul: Regel archivieren</option><option value="mod" ${G.minMode==="mod"?"selected":""}>Module-Artikel = Qty in Pack, ohne Modul: archivieren</option><option value="all" ${G.minMode==="all"?"selected":""}>alle = Qty in Pack</option><option value="" ${!G.minMode?"selected":""}>nicht ändern</option></select></label>
       ${G.minMode==="mod1"?`<label>Farben (Paint) Mindestbestand <input id="gw-pmin" value="${esc(String(G.paintMin||1))}" inputmode="numeric" style="width:4em"></label>`:""}
-      <span class="muted">Nachbestellregel mit Route „Einkaufen“ und bevorzugtem Lieferanten (oben gewählt).</span></div>
-    <div class="row"><button type="button" id="gw-chk" ${busy?"disabled":""}>1. Mit etron abgleichen</button><button type="button" id="gw-pv" ${busy||!G.checked||!hits.length?"disabled":""}>2. Preise vergleichen (${hits.length})</button><button type="button" class="pri" id="gw-go" ${busy||!G.compared||!sel.length?"disabled":""}>3. Preise übernehmen (${sel.length})</button><button type="button" id="gw-img" ${busy||!G.checked||!hits.length?"disabled":""} title="Holt das neueste JPG aus dem GW-Trade-Portal (Ressourcen → Bilder und Logos). Fehlende Bilder werden ergänzt; vorhandene nur ersetzt, wenn sie anders aussehen als das neueste GW-Bild.">Bilder abgleichen</button>${(()=>{ const n=Object.keys(artGwImgDone()).length; return n?`<button type="button" class="sm" id="gw-imgreset" ${busy?"disabled":""} title="Bilder-Abgleich merkt sich erledigte Artikel und macht beim nächsten Klick dort weiter. Hiermit wieder alle prüfen.">Bilder von vorne (${n} erledigt)</button>`:""; })()}<select id="gw-imgm" title="Veraltet = das Bild in etron sieht anders aus als das neueste GW-Bild"><option value="all" ${G.imgMode!=="miss"?"selected":""}>fehlende ergänzen + veraltete ersetzen</option><option value="miss" ${G.imgMode==="miss"?"selected":""}>nur fehlende ergänzen</option></select>${busy?`<button type="button" id="gw-stop">Anhalten</button>`:""}<button type="button" id="gw-x" ${busy?"disabled":""}>Verwerfen</button></div>
+      <span class="muted">Nachbestellregel mit Route „Einkaufen“ und bevorzugtem Lieferanten (oben gewählt).</span></div></details>
+    <div class="row"><button type="button" id="gw-chk" ${busy?"disabled":""}>Mit etron abgleichen</button><button type="button" id="gw-pv" ${busy||!G.checked||!hits.length?"disabled":""}>Preise vergleichen (${hits.length})</button><button type="button" class="pri" id="gw-go" ${busy||!G.compared||!sel.length?"disabled":""}>Preise übernehmen (${sel.length})</button><button type="button" id="gw-img" ${busy||!G.checked||!hits.length?"disabled":""} title="Holt das neueste JPG aus dem GW-Trade-Portal (Ressourcen → Bilder und Logos). Fehlende Bilder werden ergänzt; vorhandene nur ersetzt, wenn sie anders aussehen als das neueste GW-Bild.">Bilder abgleichen</button>${(()=>{ const n=Object.keys(artGwImgDone()).length; return n?`<button type="button" class="sm" id="gw-imgreset" ${busy?"disabled":""} title="Bilder-Abgleich merkt sich erledigte Artikel und macht beim nächsten Klick dort weiter. Hiermit wieder alle prüfen.">Bilder von vorne (${n} erledigt)</button>`:""; })()}<select id="gw-imgm" title="Veraltet = das Bild in etron sieht anders aus als das neueste GW-Bild"><option value="all" ${G.imgMode!=="miss"?"selected":""}>fehlende ergänzen + veraltete ersetzen</option><option value="miss" ${G.imgMode==="miss"?"selected":""}>nur fehlende ergänzen</option></select>${busy?`<button type="button" id="gw-stop">Anhalten</button>`:""}<button type="button" id="gw-x" ${busy?"disabled":""}>Verwerfen</button></div>
     <p>${G.st||""}</p>
     ${G.checked?`<p class="muted">In etron gefunden: <b>${hits.length}</b> · nicht gefunden: ${G.rows.filter(r=>r.checked&&!r.pid&&!r.amb).length} · mehrdeutig (übersprungen): ${G.rows.filter(r=>r.amb).length}${G.compared?` · mit geänderten Preisen: <b>${ch.length}</b>`:""}</p>`:""}
     ${G.compared&&ch.length?`<details class="gwsec" data-gwsec="up" ${G.secUp===false?"":"open"}><summary>Vorhandene Artikel aktualisieren (${ch.length} mit Änderungen, ${sel.length} ausgewählt)</summary><div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th><input type="checkbox" id="gw-all" ${sel.length===ch.filter(r=>!r.done).length?"checked":""}></th><th>Artikel in etron</th><th>GW-Code</th><th>Menge</th><th>VK alt → neu</th><th>EK alt → neu</th><th>Marge</th><th>Status</th></tr></thead><tbody>
       ${ch.map(r=>{ const i=G.rows.indexOf(r), p=r.pv; return `<tr${r.done?' class="dim"':""}><td><input type="checkbox" data-gw="${i}" ${r.on!==false&&!r.done?"checked":""} ${r.done?"disabled":""}></td><td>${p.ch.includes("Name")?`${esc(p.name)} → <b>${esc(p.newName)}</b>`:esc(p.name)}${p.opCh?` <span class="muted">Mindestbestand ${esc(p.opCh)}</span>`:""}${p.ch.includes("Herstellercode")?` <span class="muted">Herstellercode ${esc(p.oldHerst||"–")} → ${esc(p.newHerst)}</span>`:""}${p.active?"":' <span class="bad">archiviert</span>'}${artLink(r.pid)}</td><td class="mono">${esc(r.supcode)}</td><td>${r.qty}</td>
         <td>${p.ch.includes("VK")?`${f2(p.oldVk)} → <b>${f2(p.newVk)}</b>`:f2(p.oldVk)}</td><td>${p.ch.includes("EK")?`${f2(p.oldEk)} → <b>${f2(p.newEk)}</b>`:f2(p.oldEk)}${p.lineCh.length?' <span class="muted">+ Einkaufszeile</span>':""}</td><td>${artGwMargeHtml(r)}</td><td>${r.done?'<span class="ok">✓ übernommen</span>':r.err?`<span class="bad">${esc(r.err)}</span>`:""}</td></tr>`; }).join("")}</tbody></table></div></details>`:""}
-    ${G.checked?artGwOrdHtml():""}
-    ${G.checked?(()=>{ const nw=artGwNew(), sel=nw.filter(r=>r.nOn); return `<details class="gwsec" data-gwsec="new" ${G.secNew===false?"":"open"}><summary>Neu anlegen (${nw.length} nicht in etron, ${sel.length} ausgewählt)</summary>
+    ${G.checked?(()=>{ const nw=artGwNew(), sel=nw.filter(r=>r.nOn); return `<details class="gwsec" data-gwsec="new" ${G.secNew?"open":""}><summary>Neu anlegen (${nw.length} nicht in etron, ${sel.length} ausgewählt)</summary>
       <p class="muted">Artikel aus den oben gewählten Modulen müssen immer angelegt sein und sind vorausgewählt. Namen sind aus der GROSSSCHRIFT umgewandelt, in der Anlage-Liste kannst du sie noch ändern. Herstellercode und Lief.-Nr. = SS Code, EK = ${esc(G.ekCol)} ÷ Qty in Pack (Mindestmenge im Einkauf), VK = ${esc(G.vkCol)}, Webshop-Kategorie aus System/Race, Bücher mit 10 % USt.</p>
       <div class="row" style="gap:6px"><button type="button" class="sm" id="gw-nmod">nur gewählte Module (${nw.filter(artGwModOn).length})</button><button type="button" class="sm" id="gw-nall">alle</button><button type="button" class="sm" id="gw-nnone">keine</button><button type="button" class="pri" id="gw-nadd" ${sel.length?"":"disabled"}>${sel.length} in die Anlage-Liste übernehmen</button></div>
       <div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th></th><th>Name</th><th>Module</th><th>System / Race</th><th>SS Code</th><th>Barcode</th><th>Qty</th><th>EK</th><th>VK</th><th>Marge</th></tr></thead><tbody>
-      ${nw.slice(0,600).map(r=>{ const i=G.rows.indexOf(r); return `<tr><td><input type="checkbox" data-gwn="${i}" ${r.nOn?"checked":""}></td><td>${esc(r.name)}</td><td>${esc(r.mod)}</td><td class="muted">${esc(r.sys)} / ${esc(r.race)}</td><td class="mono">${esc(r.ss)}</td><td class="mono">${esc(r.ean)}</td><td>${r.qty}</td><td>${f2(r.ek)}</td><td>${f2(r.vk)}</td><td>${artGwMargeHtml(r)}</td></tr>`; }).join("")}</tbody></table></div>${nw.length>600?`<p class="muted">… nur die ersten 600 angezeigt.</p>`:""}</details>`; })():""}</div>`; }
+      ${nw.slice(0,600).map(r=>{ const i=G.rows.indexOf(r); return `<tr><td><input type="checkbox" data-gwn="${i}" ${r.nOn?"checked":""}></td><td>${esc(r.name)}</td><td>${esc(r.mod)}</td><td class="muted">${esc(r.sys)} / ${esc(r.race)}</td><td class="mono">${esc(r.ss)}</td><td class="mono">${esc(r.ean)}</td><td>${r.qty}</td><td>${f2(r.ek)}</td><td>${f2(r.vk)}</td><td>${artGwMargeHtml(r)}</td></tr>`; }).join("")}</tbody></table></div>${nw.length>600?`<p class="muted">… nur die ersten 600 angezeigt.</p>`:""}</details>`; })():""}</div>
+  <div class="panel" style="margin-top:10px"><h3>3. Bestellung aus etron holen</h3>${G.checked?artGwOrdHtml():`<p class="muted">Zuerst Schritt 2 „Mit etron abgleichen“, damit die etron-Artikel den Zeilen der Liste zugeordnet sind.</p>`}</div>`; }
 // ---------- GW-Bestellung (Tommy, 30.11.): GW will wöchentlich die Order-Pad-Excel mit Spalte „Order“ (Packungen) zurück.
 // Basis: offene Angebotsanfragen an GW + Rückstandsliste (offene GW-Wareneingänge, erst ab X Tagen, weil die Lieferung der Vorwoche meist noch unterwegs ist).
 const gwDays = d => { const t=Date.parse(d); return isFinite(t)?Math.floor((Date.now()-t)/864e5):null; };
@@ -3055,17 +3060,17 @@ function artGwOrdCalc(){ const G=ART.G, O=G&&G.ord; if(!O) return null; const mi
   const L=[...M.values()].map(e=>{ const q=Math.max(1,e.r.packQty??e.r.qty??1), st=e.rfq+e.back, auto=st>0?Math.ceil(st/q):0, man=G.ordMan?.[e.r.ri]; return {...e,q,st,auto,ord:man!=null?man:auto}; }).sort((a,b)=>String(a.r.ss).localeCompare(String(b.r.ss)));
   return {L,miss:[...miss.entries()].map(([pid,m])=>({pid,...m}))}; }
 function artGwOrdHtml(){ const G=ART.G, C=artGwOrdCalc(), busy=!!G.busy, n=C?C.L.filter(e=>e.ord>0).length:0;
-  return `<details class="gwsec" data-gwsec="ord" ${G.secOrd?"open":""}><summary>Bestellung für GW: Spalte „Order“ ausfüllen${C?` (${n} Artikel, ${C.L.reduce((s,e)=>s+(e.ord||0),0)} Packungen)`:""}</summary>
+  return `<div>${C?`<p><b>${n} Artikel, ${C.L.reduce((s,e)=>s+(e.ord||0),0)} Packungen</b> in der Spalte „Order“.</p>`:""}
     <p class="muted">Holt alle offenen <b>Angebotsanfragen</b> an Games Workshop und die <b>Rückstandsliste</b> (offene Wareneingänge von GW) aus etron. Order = Stück ÷ „Qty in Pack“, aufgerundet (z. B. 4 Farben bei Qty 6 → 1). Rückstände zählen erst, wenn sie älter sind als die eingestellten Tage, die Lieferung der Vorwoche ist meist noch unterwegs.</p>
-    <div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" id="gwo-get" ${busy?"disabled":""}>Aus etron holen</button>
+    <div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" class="pri" id="gwo-get" ${busy?"disabled":""}>Bestellung aus etron holen</button>
       <label class="row" style="gap:6px"><input type="checkbox" id="gwo-back" ${G.ordBack!==false?"checked":""}> Rückstände mitnehmen, älter als <input id="gwo-days" value="${G.ordDays??10}" inputmode="numeric" style="width:3.5em"> Tage</label>
-      <button type="button" class="pri" id="gwo-dl" ${!C||!n||!G.xlsx||G.ordCol<0?"disabled":""}>Excel mit Order-Spalte herunterladen</button></div>
+      <button type="button" id="gwo-dl" ${!C||!n||!G.xlsx||G.ordCol<0?"disabled":""}>Excel mit Order-Spalte herunterladen</button></div>
     ${G.ordSt?`<p>${G.ordSt}</p>`:""}${!G.xlsx?`<p class="muted">Zum Herunterladen die GW-Liste als Excel-Datei laden (nicht eingefügt).</p>`:G.ordCol<0?`<p class="bad">In der Liste gibt es keine Spalte „Order“.</p>`:""}
     ${C?`<div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th>SS Code</th><th>Artikel</th><th>Qty in Pack</th><th>Angebotsanfrage (Stk.)</th><th>Rückstand (Stk.)</th><th>Order (Packungen)</th></tr></thead><tbody>
       ${C.L.map(e=>`<tr${e.ord>0?"":' class="dim"'}><td class="mono">${esc(e.r.ss)}</td><td>${esc(e.r.name)}${artLink(e.r.pid)}</td><td>${e.q}</td><td>${e.rfq||"–"}${e.pos.size?` <span class="muted">${esc([...e.pos].join(", "))}</span>`:""}</td>
         <td>${e.backAll?`${e.back}${e.back!==e.backAll?` <span class="muted">von ${e.backAll}</span>`:""}${e.refs.map(x=>` <span class="${x.age!=null&&x.age>=21?"bad":"muted"}">${x.qty}× ${esc(x.ref)} seit ${x.age??"?"} Tagen</span>`).join("")}`:"–"}</td>
         <td><input data-gwo="${e.r.ri}" value="${e.ord||""}" inputmode="numeric" style="width:4em">${G.ordMan?.[e.r.ri]!=null?' <span class="muted">(von Hand)</span>':""}</td></tr>`).join("")}</tbody></table></div>
-      ${C.miss.length?`<p class="bad">Nicht in der GW-Liste gefunden (bitte selbst eintragen): ${C.miss.map(m=>`${esc(m.pname)} (${m.rfq?m.rfq+" Stk. Anfrage":""}${m.rfq&&m.back?", ":""}${m.back?m.back+" Stk. Rückstand":""})`).join(" · ")}</p>`:""}`:""}</details>`; }
+      ${C.miss.length?`<p class="bad">Nicht in der GW-Liste gefunden (bitte selbst eintragen): ${C.miss.map(m=>`${esc(m.pname)} (${m.rfq?m.rfq+" Stk. Anfrage":""}${m.rfq&&m.back?", ":""}${m.back?m.back+" Stk. Rückstand":""})`).join(" · ")}</p>`:""}`:""}</div>`; }
 function artGwOrdBind(draw){ const G=ART.G; if(!G) return; const g=$("#gwo-get"), b=$("#gwo-back"), d=$("#gwo-days"), dl=$("#gwo-dl");
   if(g) g.onclick=async()=>{ const sup=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>/games\s*workshop/i.test(x.name)); if(!sup) return toast("Lieferant „Games Workshop“ in etron nicht gefunden (oben bei Lieferant suchen).",6000);
     G.busy=true; G.ordSt="… lese Angebotsanfragen und Rückstandsliste"; G.secOrd=true; draw();
