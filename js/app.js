@@ -2258,9 +2258,11 @@ const isCube = u => /^https:\/\/(www\.)?cubegolem\.si\/([a-z]{2}\/)?product\//i.
 const isBf = u => /^https:\/\/(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}([?#].*)?$/i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/bf\//.test(String(u||"")));
 // 1.22: Asmodee-Produktseiten (retail.asmodee.de/<slug>.html), Lieferant „Asmodee GmbH“, Login nötig
 const isAsm = u => /^https:\/\/retail\.asmodee\.de\/[A-Za-z0-9-]+\.html([?#].*)?$/i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/asm\/[A-Za-z0-9-]+\.html/.test(String(u||"")));
-const supOfUrl = u => isAsm(u)?"Asmodee":isBf(u)?"Blackfire":isCube(u)?"Cubegolem":"heo";
+// Amigo (Tommy, 30.11.): amigo-webshop.de/de-de/products/<id>
+const isAmigo = u => /^https:\/\/(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+/i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/amigo\//.test(String(u||"")));
+const supOfUrl = u => isAmigo(u)?"Amigo":isAsm(u)?"Asmodee":isBf(u)?"Blackfire":isCube(u)?"Cubegolem":"heo";
 // Lieferant passend zur Seite wählen
-function artPickFor(url){ if(isAsm(url)) return artPickSup(/asmodee/i); if(isBf(url)) return artPickSup(/blackfire/i); if(isCube(url)) return artPickSup(/cube\s*golem/i); if(!artPickSup(/\bheo\b/i)) artPickHeo(); return !!ART.f.supplier; }
+function artPickFor(url){ if(isAmigo(url)) return artPickSup(/amigo/i); if(isAsm(url)) return artPickSup(/asmodee/i); if(isBf(url)) return artPickSup(/blackfire/i); if(isCube(url)) return artPickSup(/cube\s*golem/i); if(!artPickSup(/\bheo\b/i)) artPickHeo(); return !!ART.f.supplier; }
 const isWpn = u => /^https:\/\/wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\//i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/wpn\//.test(String(u||"")));
 function artPickSup(re){ const h=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>re.test(x.name)); if(h){ ART.f.supplier=String(h.id); artDefSave({supplier:ART.f.supplier}); return true; } return false; }
 // Display erkennen: „… Booster Display (30 Boosters)“ → 30
@@ -2312,9 +2314,11 @@ const zipThumb = i => { const z=(ART.zimgs||[])[i]; if(!z) return ""; if(!z.url)
 function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").replace(/\s+/g," ").trim(); const rows=[], seen=new Set();
   const lab=x=>clean(x).replace(/^\d+\s+/,"");
   let set=clean(R.h1); for(const it of (R.items||[]).filter(x=>x.sub===undefined)){ const h=(it.heads||[]).map(clean).find(h=>h.endsWith(lab(it.label))&&h.length>lab(it.label).length+3); if(h){ set=h.slice(0,h.length-lab(it.label).length); break; } }
-  set=set.replace(/[\s:–-]+$/,"");
+  set=set.replace(/[\s:–-]+$/,"").replace(/^Magic:?\s*The Gathering\s*[|:–-]\s*/i,"");
   for(const it of R.items||[]){ const label=lab(it.label.split(" / ").pop()), parent=lab(it.label.split(" / ")[0]); const lines=String(it.text||"").split(/\n/).map(x=>x.trim());
     const found=[], sku={}; for(const l of lines){ const re=/\b(EN|DE)\s*:\s*(\d{12,13})\b/g; let m; while((m=re.exec(l))) found.push([m[1].toUpperCase(),m[2]]); const k=l.match(/^(EN|DE)\s*:\s*([A-Z]\d{6,10}[A-Z]?)\s*$/i); if(k&&!sku[k[1].toUpperCase()]) sku[k[1].toUpperCase()]=k[2].toUpperCase(); }
+    // ohne „EN:/DE:“ (Tommy, 30.11.: Marvel Darkhold Destiny zeigt nur „UPC: 1951…“ und „Languages: English, French, …“) → eine Nummer, Sprache EN
+    if(!found.length){ for(const l of lines){ const m=l.match(/^(?:UPC|EAN|GTIN)\s*[:#]?\s*(\d{12,13})\b/i)||(/^(?:UPC|EAN|GTIN)\s*:?$/i.test(l)?["",(lines[lines.indexOf(l)+1]||"").match(/^\d{12,13}$/)?.[0]]:null); if(m&&m[1]&&!found.some(f=>f[1]===m[1])) found.push(["EN",m[1]]); const k=l.match(/^SKU\s*[:#]?\s*([A-Z]\d{6,10}[A-Z]?)\b/i); if(k&&!sku.EN) sku.EN=k[1].toUpperCase(); } }
     const full=clean(it.label.split(" / ").pop()), hd=it.sub&&full.startsWith(set+" ")?full:(it.heads||[]).map(clean).find(h=>h.startsWith(set+" ")&&h.length>set.length+2); const ht=hd?hd.slice(set.length+1).replace(/\s*[–—]\s*/g," - ").trim():"";
     if(!found.length) continue; if(it.sub===undefined&&(R.items||[]).some(x=>x.label.startsWith(it.label+" / "))) continue;
     if(ht&&seen.has("T:"+ht)) continue; if(ht) seen.add("T:"+ht);
@@ -2387,6 +2391,7 @@ function artParse(d){ if(d&&isBf(d.url)){ const t=artBfDescTxt(d); const bd=Stri
   else if(!uvp&&isHeo(d.url)){ const ps=pl.map(l=>priceOf((l.match(PR)||[])[1])).filter(x=>x!=null); if(ps.length>=2){ const net=ps[0], hi=ps.slice(1).find(x=>x>=net*1.3); if(hi!=null) o.vk=hi; if(o.ek==null) o.ek=net; } }
   if(isBf(d.url)) artParseBf(o,T,P,pv,d);
   if(isAsm(d.url)) artParseAsm(o,T,d);
+  if(isAmigo(d.url)) artParseAmigo(o,T);
   const rel=pv(/(erstverkauf|erschein|release|liefertermin|verfügbar ab|vö\b)/)||tx(/(?:Erstverkaufstag|Erscheinungs(?:datum|termin)|Release|Liefertermin)[^\d\n]{0,20}(\d{1,2}\.\d{1,2}\.\d{4})/i);
   if(rel&&!o.release){ const dm=rel.match(/\d{1,2}\.\d{1,2}\.\d{4}/), ds=rel.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); o.release=dm?isoFix(dm[0]):ds?`${ds[3]}-${ds[2].padStart(2,"0")}-${ds[1].padStart(2,"0")}`:rel.slice(0,30); }
   // Bild: zuerst eines, dessen Adresse die Lieferanten-Nr. enthält, dann eines mit passendem Alt-Text, dann das größte/OG-Bild
@@ -2433,6 +2438,24 @@ const artAsmLang = s => { s=String(s||"").toLowerCase(); const L=[]; if(/\bde\b|
 function artAsmAttrs(get){ const n=x=>(String(x||"").match(/\d{1,3}/)||[""])[0], A=[];
   const dur=n(get(/^spieldauer/)), pa=n(get(/^spieleranzahl ab|^spieler(anzahl)? (von|min)/)), pb=n(get(/^spieleranzahl bis|^spieler(anzahl)? (bis|max)/)), age=n(get(/^(spiel)?alter/));
   if(dur) A.push({a:"Spieldauer",v:dur+" Minuten"}); if(pa||pb) A.push({a:"Spieleranzahl",v:pa&&pb&&pa!==pb?`${pa}-${pb}`:(pa||pb)}); if(age) A.push({a:"Alter",v:age+"+"}); return A; }
+// Amigo-Produktseite: „Artikelnummer: 16163 · EAN: 0196214161634 · Mindestmenge: 3“, „Nettoeinzelpreis 13,49 €“, „HNP 13,49 € / UVP* 24,99 €“, „EVT 13. Februar 2027“
+function artParseAmigo(o,T){ const flat=T.replace(/[ \t\u00a0]+/g," "), g=re=>(flat.match(re)||[])[1]||"";
+  const an=g(/Artikelnummer\s*:?\s*([A-Z0-9-]{2,20})/i); if(an){ o.supcode=an; o.mfrNo=""; }
+  // führende 0 bei Pokémon-EANs (UPC mit 0 davor) nicht übernehmen (Tommy, 30.11.)
+  let ean=g(/\bEAN\s*:?\s*(\d{8,14})/i); if(/^0\d{12}$/.test(ean)) ean=ean.slice(1); if(ean) o.ean=ean;
+  const mq=parseInt(g(/Mindestmenge\s*:?\s*(\d{1,4})/i),10); if(mq>1) o.minQty=mq;
+  const net=priceOf(g(/Nettoeinzelpreis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i)), hnp=priceOf(g(/\bHNP\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i)), uvp=priceOf(g(/\bUVP\*?\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i));
+  o.ek=null; if(hnp!=null&&net!=null&&net<hnp-0.004){ o.ekList=hnp; o.ekNet=net; const d=(1-net/hnp)*100; o.disc=Math.round(d*100)/100; } else if(net!=null||hnp!=null){ o.ekList=net??hnp; o.disc=0; o.ekNet=o.ekList; }
+  if(uvp!=null) o.vk=uvp;
+  const ev=g(/\bEVT\s*:?\s*([^\n]{4,30})/i); if(ev){ const m=ev.toLowerCase().match(/(\d{1,2})\.\s*(januar|februar|märz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember)\s+(\d{4})/); o.release=m?`${m[3]}-${String(ASM_MON[m[2]]).padStart(2,"0")}-${m[1].padStart(2,"0")}`:artAsmRelease(ev)||o.release; }
+  const mk=g(/Marke\s*:\s*([^\n]{2,60}?)(?=\s{2,}|\s+Merkmal|\s+Sprache|\n|$)/i); if(mk) o.maker=mk.trim();
+  const sp=g(/Sprache\s*:\s*([A-Za-zäöü\/, ]{2,30}?)(?=\s{2,}|\s+Spielart|\s+Min\.|\n|$)/i), lang=artAsmLang(sp); o.lang=lang; if(o.name&&lang&&!/\s-\s(DE|EN|FR)(\/[A-Z]{2})*$/.test(o.name)) o.name=`${o.name.trim()} - ${lang}`;
+  const get=re=>{ const L={"spieldauer":g(/Rundendauer\s*:\s*(\d{1,3})/i),"spieleranzahl ab":g(/Min\.?\s*Spielerzahl\s*:\s*(\d{1,2})/i),"spieleranzahl bis":g(/Max\.?\s*Spielerzahl\s*:\s*(\d{1,2})/i),"alter":g(/Mindestalter\s*:\s*(\d{1,2})/i)}; const k=Object.keys(L).find(k=>re.test(k)); return k?L[k]:""; };
+  o.attrs=artAsmAttrs(get);
+  // Packungsinhalt als Langtext, ohne Embargo-Hinweise
+  const pi=flat.match(/Packungsinhalt\s*:?\s*\n([\s\S]{0,3000}?)(?=\n\s*Abmessungen|\n\s*Gewicht|\n\s*Marke\s*:|\*\s*Preis enthält|$)/i); if(pi){ const t=pi[1].split("\n").map(x=>x.trim()).filter(x=>x&&!/^ACHTUNG\b|EMBARGO|FREIGEGEBEN/i.test(x)).join("\n").trim(); if(t.length>20) o.desc=t; else if(!/amigo/i.test(String(o.desc||""))) o.desc=o.desc&&o.desc.length>40?o.desc:""; }
+  // Platzhalterbild (Amigo-Logo mit Fragezeichen) nicht übernehmen
+  if(/placeholder|no[-_]?image|nopic|dummy|logo|fragezeichen|questionmark/i.test(String(o.img||""))) o.img=""; }
 function artParseAsm(o,T,d){ const a=d.asm||{}, flat=T.replace(/[ \t ]+/g," "), AP=(a.pairs||[]).map(([k,v])=>[String(k).toLowerCase().replace(/\s+/g," ").trim(),String(v).replace(/\s+/g," ").trim()]);
   const get=re=>{ const p=AP.find(([k])=>re.test(k)); return p?p[1]:""; };
   const sku=get(/^sku/)||(flat.match(/SKU#?\s*:?\s*([A-Z0-9][A-Z0-9-]{3,20})/i)||[])[1]||""; if(sku){ o.supcode=sku; o.mfrNo=sku; }
@@ -2709,7 +2732,7 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     await put({ok:false,done:false,msg:"lese Seite"}); if(!ART.lists||ART.lists.err) await artLoadLists(); if(ART.lists?.err) return put({ok:false,msg:"etron-Auswahllisten nicht ladbar: "+ART.lists.err});
     const d=artDef(), f={}; for(const k of ART_COMMON) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; ART.f=f;
     const o=await artScrape(url); if(!o.name) return open("Auf der Seite wurden keine Artikeldaten gefunden"+(o.login?" (angemeldet?)":"")+". App geöffnet.");
-    for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]) f[k]=o[k]; f.mfrNo=o.mfrNo||""; f.maker=o.maker||"";
+    for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]) f[k]=o[k]; f.mfrNo=o.mfrNo||""; f.maker=o.maker||""; f.minQty=o.minQty||"";
     if(o.vk!=null) f.vk=String(vkRound(o.vk)).replace(".",","); if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; } else if(o.ek!=null) f.ekList=String(o.ek).replace(".",",");
     artPickFor(url); f.attrs=o.attrs||[];
     { const ap=artAutoPub(f.name); if(ap) f.pub=ap; } { const ac0=artAutoCateg(f.name); if(ac0) f.categ=ac0; /* Name passt zu einer Kategorie (z. B. Riftbound): vor der Vorgabe (Tommy, 30.11.) */ } if(isAsm(url)){ f.pub=artAsmPubFix(f.pub); const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ){ f.categ=ac.categ; ART.f.categ=ac.categ; } if(ac.pub) f.pub=ac.pub; } f.resp=""; const rp=await artAsmResp(o,f.name); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } } else { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } }
@@ -2789,7 +2812,7 @@ async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="tru
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
 function artVals(f){ const vk=priceOf(f.vk), ekList=priceOf(f.ekList), disc=priceOf(f.disc); let ek=priceOf(f.ek); if(ek==null&&ekList!=null) ek=r2(ekList*(1-(disc||0)/100));
-  return { name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), mfr:String(f.mfrNo||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
+  return { ...(parseInt(f.minQty,10)>1?{minQty:parseInt(f.minQty,10)}:{}), name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), mfr:String(f.mfrNo||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
   imgReplace:!!ART.f.imgRepl, supRepl:!!ART.supRepl, publish:!!ART.f.publish, oos:!!ART.f.oos&&betaOk(), supplier:ART.f.supplier||"", resp:ART.f.resp||"", categ:ART.f.categ==="auto"?artAutoCateg(f.name||""):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:[ART.f.pub,ART.f.pub2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","), type:ART.f.type||"product", attrs:Array.isArray(f.attrs)?f.attrs:[], map:artMap() }; }
 function artMapHtml(){ const M=artMap(), R=ART.ref;
   return `<details class="fold" ${M.herst&&M.pub&&M.desc&&M.resp?"":"open"} style="margin-top:10px"><summary><b>Feld-Erkennung</b> <span class="muted">${["herst","pub","desc","resp"].filter(k=>M[k]).length} von 4 Feldern zugeordnet</span></summary>
@@ -2871,10 +2894,10 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       else if(/^\d{3,14}$/.test(url)||/blackfire/i.test(supN)){ $("#art-scrst").textContent=ART.scrSt=`… suche ${url} bei Blackfire`; const sb=$("#art-scr"); sb.disabled=true;
         try{ const h=await artBfFind(/^\d{8,14}$/.test(url)?{ean:url}:{supcode:url}); if(!h){ ART.scrSt=`<span class="bad">Bei Blackfire nichts zu „${esc(url)}“ gefunden.</span> Bitte den Link der Produktseite einfügen.`; sb.disabled=false; return render(); } url=h; f.url=h; }
         catch(e){ ART.scrSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; sb.disabled=false; return render(); } sb.disabled=false; }
-      else url=HEO_URL(url.toUpperCase()); } const cube=isCube(url), bf=isBf(url), asm=isAsm(url), sn=supOfUrl(url); if(!isHeo(url)&&!cube&&!bf&&!asm) return toast("Bitte eine heo-Nummer (z. B. UGD011897) oder einen Link von heo.com, cubegolem.si, blackfire.eu bzw. retail.asmodee.de einfügen.");
+      else url=HEO_URL(url.toUpperCase()); } const cube=isCube(url), bf=isBf(url), asm=isAsm(url), amigo=isAmigo(url), sn=supOfUrl(url); if(!isHeo(url)&&!cube&&!bf&&!asm&&!amigo) return toast("Bitte eine heo-Nummer (z. B. UGD011897) oder einen Link von heo.com, cubegolem.si, blackfire.eu, retail.asmodee.de bzw. amigo-webshop.de einfügen.");
     const b=$("#art-scr"); b.disabled=true; ART.scrSt=`… ${sn}-Seite wird im Hintergrund geöffnet und gelesen (bis zu 30 Sekunden)`; $("#art-scrst").textContent=ART.scrSt;
     try{ const o=await artScrape(url); const got=[];
-      for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]){ f[k]=o[k]; got.push(k); } f.mfrNo=o.mfrNo||""; if(o.mfrNo) got.push("mfrNo");
+      for(const k of ["name","ean","supcode","desc","img","release"]) if(o[k]){ f[k]=o[k]; got.push(k); } f.mfrNo=o.mfrNo||""; if(o.mfrNo) got.push("mfrNo"); f.minQty=o.minQty||"";
       if(o.vk!=null){ f.vk=String(vkRound(o.vk)).replace(".",","); got.push("vk"); } if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; f.ek=""; got.push("ek"); } else if(o.ek!=null){ f.ekList=String(o.ek).replace(".",","); f.ek=""; got.push("ek"); }
       if(bf) artPickSup(/blackfire/i); else if(cube) artPickSup(/cube\s*golem/i); else if(asm){ if(!artPickSup(/asmodee/i)) toast("Lieferant „Asmodee GmbH“ nicht in der Auswahl gefunden, bitte oben suchen.",6000); } else if(!artPickSup(/\bheo\b/i)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); }
       { const ap=artAutoPub(f.name); f.pub=ap||""; ART.pubAuto=ap||""; f.categ=artAutoCateg(f.name)?"auto":""; }
@@ -2885,8 +2908,8 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       // VK vom Knopf auf der Lieferantenseite (Tommy, 29.11.); bei Decks usw. ist er je Stück
       if(ART.pendPub){ f.pub=ART.pendPub; ART.pubAuto=""; ART.pendPub=null; } f.pub2=artAutoPub2(f.name,f.pub); ART.pub2Auto=f.pub2;
       if(ART.pendVk){ const pv0=String(ART.pendVk).replace(".",","); if(dn&&artDispUnit(f.name)!=="Booster") f.bVk=pv0; else { f.vk=pv0; const i=got.indexOf("vk"); if(i>=0) got.splice(i,1); got.push("vkBtn"); } ART.pendVk=null; }
-      const nm={name:"Name",ean:"EAN",supcode:bf?"Blackfire-Nr.":cube?"Cubegolem-Nr.":asm?"Asmodee-Nr. (SKU)":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",resp:`Verantwortliche Person ${esc(f.respName||"")}${rpVia?` (aus ${rpVia})`:""}`,mfrNo:asm?"Herstellercode = SKU":`Herstellernummer ${esc(o.mfrNo||"")} (wird Herstellercode)`,vk:"Verkaufspreis (UVP, aufgerundet)",vkBtn:"Verkaufspreis (von dir eingetragen)",ek:"Einkaufspreis"};
-      ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${sn} angemeldet?).`:""}${o.vk==null&&!got.includes("vkBtn")?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}${o.staffel?` <b>Staffelrabatt:</b> ${esc(o.staffel)} (übernommen ist der Preis für 1 Stück).`:""}${bf&&!o.ean?" Keine EAN gefunden (Reiter „Specifications“), bitte prüfen.":""}${asm?artAsmNote(o,f):""}`
+      const nm={name:"Name",ean:"EAN",supcode:bf?"Blackfire-Nr.":cube?"Cubegolem-Nr.":asm?"Asmodee-Nr. (SKU)":amigo?"Amigo-Artikelnummer":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",resp:`Verantwortliche Person ${esc(f.respName||"")}${rpVia?` (aus ${rpVia})`:""}`,mfrNo:asm?"Herstellercode = SKU":`Herstellernummer ${esc(o.mfrNo||"")} (wird Herstellercode)`,vk:"Verkaufspreis (UVP, aufgerundet)",vkBtn:"Verkaufspreis (von dir eingetragen)",ek:"Einkaufspreis"};
+      ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${sn} angemeldet?).`:""}${o.vk==null&&!got.includes("vkBtn")?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}${o.staffel?` <b>Staffelrabatt:</b> ${esc(o.staffel)} (übernommen ist der Preis für 1 Stück).`:""}${bf&&!o.ean?" Keine EAN gefunden (Reiter „Specifications“), bitte prüfen.":""}${asm?artAsmNote(o,f):""}${o.minQty?` Mindestmenge im Einkauf: <b>${o.minQty}</b>.`:""}${amigo&&o.attrs?.length?` <b>Attribute:</b> ${o.attrs.map(x=>esc(x.a+" "+x.v)).join(", ")}.`:""}`
         : `<span class="bad">Auf der Seite wurden keine Artikeldaten gefunden.</span>${o.login?` Bitte in Chrome bei ${sn} anmelden und noch einmal versuchen.`:""}`;
       if(o.pairs.length) ART.scrSt+=` <details><summary>Gelesene Angaben anzeigen</summary><table>${o.pairs.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(x.slice(0,120))}</td></tr>`).join("")}</table></details>`;
       if(bf) ART.bfDiag={url,supcode:o.supcode||"",mfrNo:o.mfrNo||"",ean:o.ean||"",ekList:o.ekList,ekNet:o.ekNet,disc:o.disc,vk:o.vk,staffel:o.staffel||"",release:o.release||"",img:o.img||"",imgs:(ART.lastImgs||[]).slice(0,6),prices:o.textHead||"",spec:o.bfSpec||""};
@@ -3357,7 +3380,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
   app.querySelectorAll("[data-artr]").forEach(c=>c.onchange=()=>{ L.rows[+c.dataset.artr].on=c.checked; drawArtList(); });
   const all=$("#artl-all"); if(all) all.onchange=()=>{ L.rows.forEach(r=>{ if(!r.done) r.on=all.checked; }); drawArtList(); };
   app.querySelectorAll("[data-artc]").forEach(inp=>inp.addEventListener("change",()=>{ const r=L.rows[+inp.dataset.artc], k=inp.dataset.k; let v=inp.value.trim();
-    if(k==="vk"||k==="ek"){ v=priceOf(v); if(inp.value.trim()&&v==null) toast("Preis bitte als Zahl, z. B. 14,99."); } if(k==="ean") v=v.replace(/\D/g,""); r[k]=v; if(k==="url"&&v&&!isCube(v)&&!isHeo(v)&&!isBf(v)&&!isAsm(v)){ toast("Bitte einen Link von cubegolem.si, blackfire.eu, retail.asmodee.de oder heo.com einfügen."); r.url=""; inp.value=""; return; } if(k==="url") return drawArtList(); if(!["vk","ek","name","dispN"].includes(k)){ L.checked=false; r.dup=null; drawArtList(); } }));
+    if(k==="vk"||k==="ek"){ v=priceOf(v); if(inp.value.trim()&&v==null) toast("Preis bitte als Zahl, z. B. 14,99."); } if(k==="ean") v=v.replace(/\D/g,""); r[k]=v; if(k==="url"&&v&&!isCube(v)&&!isHeo(v)&&!isBf(v)&&!isAsm(v)&&!isAmigo(v)){ toast("Bitte einen Link von cubegolem.si, blackfire.eu, retail.asmodee.de oder heo.com einfügen."); r.url=""; inp.value=""; return; } if(k==="url") return drawArtList(); if(!["vk","ek","name","dispN"].includes(k)){ L.checked=false; r.dup=null; drawArtList(); } }));
   const x=$("#artl-x"); if(x) x.onclick=()=>{ ART.L=null; drawArtList(); };
   // Vorhandene Artikel aus der Liste ergänzen (Tommy, 28.11.): erst Vorschau, dann übernehmen; nur leere Felder
   const sr=$("#artl-suprepl"); if(sr) sr.onchange=()=>{ ART.supRepl=sr.checked; L.updReady=false; L.rows.forEach(r=>{ if(!r.upDone){ r.upd=null; r.upMsg=""; } }); drawArtList(); };
