@@ -5,7 +5,10 @@ import { SyncDoc, DATA_PATH, emptyData, now, stable, clone, merge } from './stor
 import { APP_VERSION } from './version.js';
 
 const STATUSES = ["Offen","Zugeteilt","Auftrag angelegt","Abgeholt","Warteliste","Storniert"];
-const LOCKED = new Set(["Auftrag angelegt","Abgeholt"]);         // Zuteilung steht fest
+const LOCKED = new Set(["Auftrag angelegt","Abgeholt"]);
+// „Auftrag in etron“ ist ab vb-v249 ein eigener Haken (o.etron), damit eine Vorbestellung z. B. „Warteliste“ sein kann und trotzdem einen Auftrag hat (Tommy, 30.11.).
+// Alter Status „Auftrag angelegt“ zählt weiter als Auftrag.
+const isEt = o => !!o && (o.status==="Auftrag angelegt" || !!o.etron);         // Zuteilung steht fest
 const COUNTS = s => s !== "Storniert" && s !== "Warteliste";       // zählt zur Vorbestellung
 const S = { products:{}, customers:{}, orders:{}, loaded:{p:false,c:false,o:false}, db:null, canWrite:true, downloads:null, err:null, sugg:{} };
 try{ S.min1 = localStorage.getItem("vb.min1")==="1"; }catch(e){}
@@ -446,7 +449,7 @@ function renderProduct(pid){
   </div>
   ${orderForm("pr", pid)}
   <div class="row spread"><h2>Bestellungen (${shown.length})</h2>
-    <span class="row" style="gap:6px">${waBtn(waGroups(os.filter(o=>nameMatch(S.oq, S.customers[o.customerId])).map(o=>[o])))}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
+    <span class="row" style="gap:6px">${waBtn(waGroups(os.filter(o=>nameMatch(S.oq, S.customers[o.customerId])).map(o=>[o])))}${relBtn(os.map(o=>[o]),[pid])}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
   <div id="waq-box">${waqHtml()}</div>
   <div class="tablebox"><table><thead><tr><th>Kunde</th><th class="n">Menge</th><th>Bestellt am</th><th>MA</th><th>Status</th><th class="n">Zuteilung</th>${sug?'<th class="n">Vorschlag</th>':""}<th>Auftrag</th><th>Nachricht</th><th>Kommentar</th></tr></thead><tbody>
   ${shown.map(o=>{const c=S.customers[o.customerId];const d=c?dupesOf(c):[];return `<tr data-o="${o.id}" class="${o.status==="Storniert"?"dim":""}">
@@ -454,7 +457,7 @@ function renderProduct(pid){
     <td class="n"><input type="number" min="0" data-f="qty" id="q-${o.id}" value="${o.qty??""}"></td>
     <td><input type="date" data-f="date" id="d-${o.id}" value="${esc(o.date||"")}"></td>
     <td class="mono">${esc(o.staff||"")}</td>
-    <td><select data-f="status" id="s-${o.id}">${STATUSES.map(x=>`<option ${x===o.status?"selected":""}>${x}</option>`).join("")}</select></td>
+    <td><select data-f="status" id="s-${o.id}">${STATUSES.map(x=>`<option ${x===o.status?"selected":""}>${x}</option>`).join("")}</select>${o.etron&&o.status!=="Auftrag angelegt"?`<br><span class="pill" title="In etron gibt es einen Auftrag${o.etronOrder?" ("+esc(o.etronOrder)+")":""}">Auftrag ✓</span>`:""}</td>
     <td class="n"><input type="number" min="0" data-f="alloc" id="a-${o.id}" value="${o.alloc??""}"></td>
     ${sug?`<td class="n" style="font-weight:700;color:var(--accent)">${sug.map[o.id]??""}${sug.nach&&sug.map[o.id]!=null&&o.productId&&sug.map[o.id]>(o.alloc||0)?` <span class="muted">(+${sug.map[o.id]-(o.alloc||0)})</span>`:""}</td>`:""}
     <td style="text-align:center">${auftragBox([o])}</td><td>${msgBtn([o])}</td>
@@ -500,8 +503,8 @@ function renderProduct(pid){
 // Häkchen „Auftrag angelegt“: an = Auftrag in etron angelegt, aus = zurück auf Zugeteilt
 S.doneNow = new Set();
 function auftragBox(list){
-  const os=list.filter(o=>o&&o.productId&&(o.alloc||0)>0&&o.status!=="Storniert"); if(!os.length) return `<span class="muted" title="Erst zuteilen">–</span>`;
-  const on=os.every(o=>LOCKED.has(o.status));
+  const os=list.filter(o=>o&&o.productId&&((o.alloc||0)>0||o.status==="Warteliste")&&o.status!=="Storniert"); if(!os.length) return `<span class="muted" title="Erst zuteilen">–</span>`;
+  const on=os.every(o=>LOCKED.has(o.status)||isEt(o));
   return `<input type="checkbox" class="auftrag" data-auftrag="${os.map(o=>o.id).join(",")}" id="au-${os[0].id}" ${on?"checked":""} title="${on?"Auftrag in etron angelegt":"Haken setzen, wenn der Auftrag in etron angelegt ist"}">`;
 }
 function bindAuftrag(){
@@ -509,8 +512,9 @@ function bindAuftrag(){
   app.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>quickCopy(b.dataset.copy.split(",")));
   app.querySelectorAll("[data-auftrag]").forEach(el=>el.onchange=async()=>{ const ids=el.dataset.auftrag.split(","); const on=el.checked;
     ids.forEach(id=>on?S.doneNow.add(id):S.doneNow.delete(id));
-    await pool(ids, id=>S.db.collection("orders").doc(id).update({status:on?"Auftrag angelegt":"Zugeteilt"}));
-    toast(on?"Auftrag angelegt ✓":"Zurück auf Zugeteilt"); });
+    // Status nur bei Offen/Zugeteilt ↔ Auftrag angelegt umstellen; Warteliste usw. bleibt, der Haken steht extra (vb-v249)
+    await pool(ids, id=>{ const o=S.orders[id]||{}; const st=on?(["Offen","Zugeteilt"].includes(o.status)?"Auftrag angelegt":o.status):(o.status==="Auftrag angelegt"?"Zugeteilt":o.status); return S.db.collection("orders").doc(id).update({status:st,etron:on}); });
+    toast(on?"Auftrag angelegt ✓":"Auftrag-Haken entfernt"); });
 }
 function bindRows(){
   bindAuftrag();
@@ -519,6 +523,9 @@ function bindRows(){
     if (f==="status" && v==="Storniert") return cancelOrders([id]);
     if (f==="alloc") return saveAlloc(id, v);
     const o=S.orders[id]; const patch={[f]:v};
+    // Auftrag-Haken bleibt beim Statuswechsel (z. B. Auftrag angelegt → Warteliste), vb-v249
+    if (f==="status" && o && o.status==="Auftrag angelegt" && v!=="Auftrag angelegt" && v!=="Zugeteilt" && v!=="Offen") patch.etron=true;
+    if (f==="status" && v==="Auftrag angelegt") patch.etron=true;
     if (f==="status" && v==="Offen" && o && isResolvedFlex(o) && !(o.alloc>0)) Object.assign(patch, unflex(o), {status:"Offen"});
     write("orders",id,patch).then(ok=>ok&&toast(patch.productId===null?"Wieder offen: „egal welches“":"Gespeichert")); });
 }
@@ -593,6 +600,17 @@ function contactParts(c){ const t=c?.contact||""; const mail=(t.match(/[^\s·,;]
 // Nichts geht über fremde Server: der Text steht nur im Link, den WhatsApp auf diesem PC öffnet.
 const waGroups = list => list.filter(r=>r.length&&msgOpenType(r)&&quickTpl(r));
 const waBtn = groups => groups.length?`<button class="sm" id="waq-go" data-wag="${esc(groups.map(r=>r.map(o=>o.id).join(",")).join(";"))}" title="Für alle mit offener Nachricht nacheinander WhatsApp mit dem fertigen Text öffnen">📱 WhatsApp nacheinander (${groups.length})</button>`:"";
+// Release-Info an alle (Tommy, 30.11.): alle aktiven Vorbestellungen (nicht storniert/abgeholt, Warteliste nur auf Wunsch),
+// Vorlage „Releaseinfo“, {Releasetag} = gewähltes Abholdatum. Gesendet wird in WhatsApp von Hand; markiert in o.relInfo (nicht doppelt).
+const relTpl = () => templates().find(t=>t.id==="t-release")||DEFAULT_TEMPLATES.find(t=>t.id==="t-release");
+const relCand = (o, wl) => o && !["Storniert","Abgeholt"].includes(o.status) && (wl || o.status!=="Warteliste") && !(o.relInfo?.date) && (o.qty||0)>0;
+const relGroups = (groups, wl) => groups.map(r=>r.filter(o=>relCand(o,wl))).filter(r=>r.length);
+const relBtn = (groups, pids) => { const n=relGroups(groups,false).length, nw=relGroups(groups,true).length; return nw?`<button class="sm" id="rel-go" data-relg="${esc(groups.map(r=>r.map(o=>o.id).join(",")).join(";"))}" data-relp="${esc(pids.join(","))}" title="Allen aktiven Vorbesteller nacheinander per WhatsApp die Release-Info schicken (Vorlage „Releaseinfo“, Abholdatum wählbar)">📢 Release-Info an alle (${n})</button>`:""; };
+// Abholdatum vorschlagen: Release des Produkts, wenn es ein Datum in der Zukunft ist, sonst heute
+const relDay = pids => { const d=pids.map(id=>String(S.products[id]?.release||"")).find(r=>/^\d{4}-\d{2}-\d{2}$/.test(r)&&r>=today()); return d||today(); };
+const markRel = (os, tag) => pool(os, o=>S.db.collection("orders").doc(o.id).update({relInfo:{date:today(),pickup:tag||"",staff:staff()}}));
+const waqTpl = (q, os) => q.rel ? relTpl() : quickTpl(os);
+const waqFill = (q, t, os) => t ? (q.rel ? fillTemplate(String(t.text).replace(/\{Releasetag\}/g,"{Tag}"), os, q.tag) : fillTemplate(t.text, os, q.tag)) : "";
 // Womit WhatsApp geöffnet wird: Einstellung pro PC (Einstellungen → WhatsApp). Standard: WhatsApp-App am PC (Tommy, 25.11.).
 const waMode = () => { try{ return localStorage.getItem("vb.wamode3")||"app"; }catch(e){ return "app"; } };
 const setWaMode = v => { try{ localStorage.setItem("vb.wamode3", v==="web"?"web":"app"); }catch(e){} dlog("INFO","WhatsApp-Modus: "+v); };
@@ -631,10 +649,11 @@ function waqHtml(){ const q=S.waq; if(!q) return ""; const n=q.list.length;
   if(q.i>=n){ return `<div class="panel" id="waq"><div class="row spread"><h2>WhatsApp: fertig</h2><button class="sm" id="waq-x">Schließen</button></div>
     <p>${q.sent} Nachrichten erledigt und als gesendet markiert.${q.skipped.length?` Übersprungen (${q.skipped.length}): ${q.skipped.map(ids=>{ const o=S.orders[ids[0]]; const c=S.customers[o?.customerId]; return c?`<a href="#kunde-${o.customerId}">${esc(c.name)}</a>`:""; }).join(", ")}`:""}</p>
     <p class="muted">Bitte in WhatsApp kurz prüfen, ob alle wirklich gesendet sind. Eine nicht gesendete Nachricht kannst du beim Kunden über „Nachricht“ erneut schicken.</p></div>`; }
-  const os=q.list[q.i].map(id=>S.orders[id]).filter(Boolean); const c=S.customers[os[0]?.customerId]||{}; const cp=contactParts(c); const t=os.length?quickTpl(os):null;
-  const canWa=!!cp.wa&&!c.noWhatsapp&&!!t; if(q.txtI!==q.i||q.txtTag!==q.tag){ q.txt=t?fillTemplate(t.text,os,q.tag):""; q.txtI=q.i; q.txtTag=q.tag; } const txt=q.txt;
-  const needTag=q.list.some(ids=>{ const l=ids.map(id=>S.orders[id]).filter(Boolean); return l.length&&autoTplId(l)==="t-abholbereit"; });
-  return `<div class="panel" id="waq"><div class="row spread"><h2>${n>1?`WhatsApp nacheinander · ${q.i+1} von ${n}`:"WhatsApp an einen Kunden"}</h2><span class="row" style="gap:6px">
+  const os=q.list[q.i].map(id=>S.orders[id]).filter(Boolean); const c=S.customers[os[0]?.customerId]||{}; const cp=contactParts(c); const t=os.length?waqTpl(q,os):null;
+  const canWa=!!cp.wa&&!c.noWhatsapp&&!!t; if(q.txtI!==q.i||q.txtTag!==q.tag){ q.txt=waqFill(q,t,os); q.txtI=q.i; q.txtTag=q.tag; } const txt=q.txt;
+  const needTag=q.rel||q.list.some(ids=>{ const l=ids.map(id=>S.orders[id]).filter(Boolean); return l.length&&autoTplId(l)==="t-abholbereit"; });
+  return `<div class="panel" id="waq"><div class="row spread"><h2>${q.rel?"📢 Release-Info · ":""}${n>1?`WhatsApp nacheinander · ${q.i+1} von ${n}`:"WhatsApp an einen Kunden"}</h2><span class="row" style="gap:6px">
+      ${q.rel&&q.i===0?`<label class="row muted" style="gap:4px" title="Auch Kunden auf der Warteliste die Release-Info schicken"><input type="checkbox" id="rel-wl" ${q.wl?"checked":""}> auch Warteliste</label>`:""}
       ${needTag?`<label class="row muted" style="gap:4px">Abholung ab <input type="date" id="waq-tag" value="${esc(q.tag)}"></label>`:""}
       <select id="waq-mode" title="Womit WhatsApp geöffnet wird"><option value="web" ${waMode()==="web"?"selected":""}>WhatsApp Web (Browser-Tab)</option><option value="app" ${waMode()==="app"?"selected":""}>WhatsApp-App am PC</option></select>
       <button class="sm" id="waq-x">Beenden</button></span></div>
@@ -654,15 +673,19 @@ function bindWaq(){ const go=$("#waq-go"); if(go) go.onclick=()=>{ if(needStaff(
     S.waq={list,i:0,tag:today(),sent:0,skipped:[]}; dlog("INFO",`WhatsApp nacheinander gestartet: ${list.length} Nachrichten`); drawWaq(); $("#waq")?.scrollIntoView({block:"start",behavior:"smooth"}); };
   app.querySelectorAll("[data-wa1]").forEach(b=>b.onclick=e=>{ e.stopPropagation(); if(needStaff()){ e.preventDefault(); return; } S.waq={list:[b.dataset.wa1.split(",")],i:0,tag:today(),sent:0,skipped:[]};
     const direct=b.tagName==="A"; dlog("INFO",direct?`WhatsApp einzeln direkt geöffnet (${waMode()})`:"WhatsApp einzeln gestartet"); drawWaq(); if(direct){ if(waTab(e, b.href)) S.waq?.done?.(); else S.waq?.watch?.(); } else $("#waq")?.scrollIntoView({block:"start",behavior:"smooth"}); });
+  const rg=$("#rel-go"); if(rg) rg.onclick=()=>{ if(needStaff()) return; const groups=rg.dataset.relg.split(";").map(x=>x.split(",").map(id=>S.orders[id]).filter(Boolean)).filter(r=>r.length), pids=rg.dataset.relp.split(",").filter(Boolean);
+    const list=relGroups(groups,false).map(r=>r.map(o=>o.id)); S.waq={rel:true,wl:false,groups:rg.dataset.relg,list,i:0,tag:relDay(pids),sent:0,skipped:[]};
+    dlog("INFO",`Release-Info gestartet: ${list.length} Nachrichten`); drawWaq(); $("#waq")?.scrollIntoView({block:"start",behavior:"smooth"}); };
   const q=S.waq; if(!q||!$("#waq")) return;
+  const wl=$("#rel-wl"); if(wl) wl.onchange=()=>{ q.wl=wl.checked; const groups=q.groups.split(";").map(x=>x.split(",").map(id=>S.orders[id]).filter(Boolean)).filter(r=>r.length); q.list=relGroups(groups,q.wl).map(r=>r.map(o=>o.id)); q.i=0; q.txtI=-1; drawWaq(); };
   const x=$("#waq-x"); if(x) x.onclick=()=>{ dlog("INFO",`WhatsApp nacheinander beendet: ${q.sent} geöffnet, ${q.skipped.length} übersprungen`); S.waq=null; drawWaq(); };
   const tg=$("#waq-tag"); if(tg) tg.onchange=e=>{ q.tag=e.target.value||today(); drawWaq(); };
   const md=$("#waq-mode"); if(md) md.onchange=e=>{ setWaMode(e.target.value); render(); };
   if(q.i>=q.list.length) return;
-  const os=q.list[q.i].map(id=>S.orders[id]).filter(Boolean), c=S.customers[os[0]?.customerId]||{}, cp=contactParts(c), t=os.length?quickTpl(os):null;
+  const os=q.list[q.i].map(id=>S.orders[id]).filter(Boolean), c=S.customers[os[0]?.customerId]||{}, cp=contactParts(c), t=os.length?waqTpl(q,os):null;
   const ta=$("#waq-t"), op=$("#waq-open"); if(ta) ta.oninput=()=>{ q.txt=ta.value; if(op) op.href=waLink(cp.wa,ta.value); };
   const next=()=>{ q.i++; q.fb=null; drawWaq(); if(q.i>=q.list.length) dlog("INFO",`WhatsApp nacheinander fertig: ${q.sent} geöffnet, ${q.skipped.length} übersprungen`); };
-  const done=()=>{ q.sent++; markSent(os, t); next(); };
+  const done=()=>{ q.sent++; if(q.rel) markRel(os,q.tag); else markSent(os, t); next(); };
   // Prüfen, ob sich WhatsApp wirklich geöffnet hat (Fenster verliert den Fokus). Sonst nicht als gesendet markieren, sondern WhatsApp Web anbieten.
   const win=$("#waq-win"); if(win) win.onclick=()=>{ const u=waLink(cp.wa,ta?.value||""); let w=null; try{ w=window.open(u,waMode()==="web"?"vb-wa":"_blank"); }catch(e){ dlog("ERROR","WhatsApp window.open: "+(e.message||e)); }
     dlog(w?"INFO":"WARN",`WhatsApp anders öffnen (${waMode()}): ${w?"Fenster geöffnet":"vom Browser blockiert"}`);
@@ -679,7 +702,7 @@ function bindWaq(){ const go=$("#waq-go"); if(go) go.onclick=()=>{ if(needStaff(
       q.fb="notopen"; q.fbMode=waMode(); drawWaq(); }, 1500); };
   q.done=done;
   if(op) op.onclick=e=>{ dlog("INFO",`WhatsApp-Link geklickt (${waMode()})`); if(waTab(e, op.href)) return done(); q.watch(); };
-  const cpb=$("#waq-copy"); if(cpb) cpb.onclick=async()=>{ if(!await copyText(ta.value)) return toast("Kopieren nicht möglich"); await markSent(os,t); q.sent++; toast("Kopiert und als gesendet markiert"); next(); };
+  const cpb=$("#waq-copy"); if(cpb) cpb.onclick=async()=>{ if(!await copyText(ta.value)) return toast("Kopieren nicht möglich"); if(q.rel) await markRel(os,q.tag); else await markSent(os,t); q.sent++; toast("Kopiert und als gesendet markiert"); next(); };
   const sk=$("#waq-skip"); if(sk) sk.onclick=()=>{ q.skipped.push(q.list[q.i]); next(); }; }
 
 function msgDialog(ids){
@@ -1194,7 +1217,7 @@ async function etChkRun(pid){ const p=S.products[pid]; if(!p) return;
   let prod=null, pinfo=null; if(artIdOf(p.etronArtId)){ pinfo=await etronCall("product_by_id",{id:artIdOf(p.etronArtId),code:p.articleNo||""}); prod=pinfo.id; }
   else if(p.articleNo){ const r=await etronCall("product_find",{codes:[p.articleNo.trim()]}); pinfo=(r.items||[])[0]||null; prod=pinfo?.id; }
   if(!prod) throw new Error("Artikel nicht mit etron verknüpft: oben „Artikel in etron suchen“ und übernehmen.");
-  const os=ordersOf(pid).filter(o=>!["Storniert","Auftrag angelegt","Abgeholt"].includes(o.status)&&(o.qty||0)>0);
+  const os=ordersOf(pid).filter(o=>!["Storniert","Auftrag angelegt","Abgeholt"].includes(o.status)&&!isEt(o)&&(o.qty||0)>0);
   const withEt=os.filter(o=>parseInt(S.customers[o.customerId]?.etronId,10)>0); const ids=[...new Set(withEt.map(o=>parseInt(S.customers[o.customerId].etronId,10)))];
   const lines=[]; for(let i=0;i<ids.length;i+=80){ const r=await etronCall("order_lines_check",{product_id:prod,partner_ids:ids.slice(i,i+80)}); lines.push(...(r.items||[])); }
   const byP=new Map(); for(const l of lines){ if(!byP.has(l.partner)) byP.set(l.partner,[]); byP.get(l.partner).push(l); }
@@ -1217,7 +1240,7 @@ function etChkHtml(pid){ const r=S.etChk[pid]; if(!r) return ""; const rows=r.ro
 function bindEtChk(pid){ const run=$("#etchk"); if(run) run.onclick=async()=>{ if(needStaff()) return; run.disabled=true; run.textContent="Prüfe etron …";
     try{ await etChkRun(pid); }catch(e){ toast("Prüfung nicht möglich: "+(e.message||e),7000); } render(); };
   const mark=async ids=>{ const r=S.etChk[pid]; await pool(ids,id=>{ const x=r.rows.find(y=>y.oid===id), o=S.orders[id]; const q=x.lines.reduce((t,l)=>t+(l.qty||0),0);
-      return S.db.collection("orders").doc(id).update({status:"Auftrag angelegt",etronOrder:[...new Set(x.lines.map(l=>l.order))].join(", "),alloc:q||o.qty}); });
+      return S.db.collection("orders").doc(id).update({status:o.status==="Warteliste"?"Warteliste":"Auftrag angelegt",etron:true,etronOrder:[...new Set(x.lines.map(l=>l.order))].join(", "),alloc:q||o.qty}); });
     dlog("INFO",`${ids.length} Vorbestellungen nach etron-Prüfung als Auftrag angelegt markiert`); toast(`${ids.length} als „Auftrag angelegt“ markiert`); };
   app.querySelectorAll("[data-etadd]").forEach(b=>b.onclick=async()=>{ if(needStaff()) return; const r=S.etChk[pid], m=r.miss[+b.dataset.etadd]; if(!m) return;
     if(!m.cid && b.dataset.sure!=="1"){ b.dataset.sure="1"; b.textContent=`Ja, Kunde „${m.pname}“ anlegen`; b.classList.add("danger"); return; }
@@ -1226,7 +1249,7 @@ function bindEtChk(pid){ const run=$("#etchk"); if(run) run.onclick=async()=>{ i
         const parts=String(m.pname||"").trim().split(/\s+/); const ln=parts.length>1?parts.pop():""; const fn=parts.join(" ")||ln;
         cid=newId("c"); if(!await write("customers",cid,{name:m.pname,firstName:fn,lastName:ln,etronId:String(m.partner),contact,note:"aus etron-Auftrag übernommen"},"set")) throw new Error("Kunde nicht gespeichert"); }
       const q=m.lines.reduce((t,l)=>t+(l.qty||0),0), d=m.lines.map(l=>l.date).filter(Boolean).sort()[0]||today();
-      await write("orders",newId("o"),{productId:pid,customerId:cid,qty:q,alloc:q,status:"Auftrag angelegt",etronOrder:[...new Set(m.lines.map(l=>l.order))].join(", "),date:d,staff:staff(),comment:"aus etron-Auftrag übernommen",createdAt:new Date().toISOString()},"set");
+      await write("orders",newId("o"),{productId:pid,customerId:cid,qty:q,alloc:q,status:"Auftrag angelegt",etron:true,etronOrder:[...new Set(m.lines.map(l=>l.order))].join(", "),date:d,staff:staff(),comment:"aus etron-Auftrag übernommen",createdAt:new Date().toISOString()},"set");
       r.miss=r.miss.filter(x=>x!==m); dlog("INFO",`Vorbestellung aus etron-Auftrag übernommen (Partner ${m.partner}, ${q} Stk.)`); toast(`Aufgenommen: ${q} Stk., Datum ${fmtDate(d)}`); render();
     }catch(e){ b.disabled=false; toast("Aufnehmen fehlgeschlagen: "+(e.message||e),6000); } });
   app.querySelectorAll("[data-etmk]").forEach(b=>b.onclick=()=>{ if(needStaff()) return; b.disabled=true; mark([b.dataset.etmk]); });
@@ -1250,7 +1273,7 @@ async function etronOrderFor(cid, list){ const c=S.customers[cid]; if(!c?.etronI
     for(const o of [...allList]){ const hit=byProd.get(artOf(o)); if(!hit) continue; const qty=hit.reduce((a,l)=>a+(l.qty||0),0), nm=[...new Set(hit.map(l=>l.order))].join(", ");
       linked.push({o,order:nm,qty}); allList.splice(allList.indexOf(o),1); }
     dlog("INFO",`Kunde ${cid}: schon in etron vorhanden: ${linked.map(x=>x.o.id+" in "+x.order+" ("+x.qty+" Stk.)").join(", ")}`);
-    await pool(linked,x=>S.db.collection("orders").doc(x.o.id).update({status:"Auftrag angelegt",etronOrder:x.order})); }
+    await pool(linked,x=>S.db.collection("orders").doc(x.o.id).update({status:"Auftrag angelegt",etron:true,etronOrder:x.order})); }
   if(!allList.length) return {oid:null,linked};
   const lines=allList.map(o=>({product_id:artOf(o),qty:o.alloc}));
   dlog("INFO",`Auftrag anlegen: Kunde ${cid}, etron-Partner ${partner}, Positionen ${allList.map(o=>o.id+"="+(S.products[o.productId].articleNo||"").trim()+"→Artikel "+artOf(o)+" x"+o.alloc).join(", ")}, Stichwort "${cfg.tag||""}"`);
@@ -1258,7 +1281,7 @@ async function etronOrderFor(cid, list){ const c=S.customers[cid]; if(!c?.etronI
   const oid=etronIdOf(r); if(!oid){ dlog("ERROR",`Auftrag für Kunde ${cid}: etron hat keine Auftragsnummer zurückgegeben`); throw new Error("etron hat keine Auftragsnummer zurückgegeben. Bitte in etron nachsehen, ob der Auftrag trotzdem angelegt wurde, und das Log schicken."); }
   dlog("INFO",`Auftrag angelegt: Kunde ${cid}, etron-Auftrag ${oid}`);
   let confirmed=false, confErr=""; if(cfg.confirm){ try{ await etronCall("order_confirm",{id:oid}); confirmed=true; dlog("INFO",`Auftrag ${oid} bestätigt`); }catch(e){ confErr=String(e.message||e); dlog("ERROR",`Auftrag ${oid} bestätigen fehlgeschlagen: ${confErr}`); } }
-  await pool(allList,o=>S.db.collection("orders").doc(o.id).update({status:"Auftrag angelegt",etronOrder:oid})); return {oid,linked,n:allList.length,confirmed,confErr}; }
+  await pool(allList,o=>S.db.collection("orders").doc(o.id).update({status:"Auftrag angelegt",etron:true,etronOrder:oid})); return {oid,linked,n:allList.length,confirmed,confErr}; }
 // "47.411", "47411", "#47411" -> 47411
 function artIdOf(v){ const t=String(v||"").replace(/[\s.#']/g,""); return /^\d{1,9}$/.test(t)&&+t>0?+t:0; }
 function etronApiPanel(){
@@ -1493,7 +1516,7 @@ function reassignDialog(pid, freed, exclude){
       box.querySelector("#m-no").onclick=close;
       box.querySelectorAll("[data-give]").forEach(b=>b.onclick=async()=>{ const o=S.orders[b.dataset.give]; const n=+b.dataset.n; b.disabled=true;
         const pt={alloc:(o.alloc||0)+n}; if(!o.productId){ pt.productId=pid; pt.comment=[o.comment,`war: ${orderLabel(o)}`].filter(Boolean).join(" · "); }
-        if(o.status==="Warteliste") pt.status="Offen";
+        if(o.status==="Warteliste"){ pt.status=isEt(o)?"Auftrag angelegt":"Offen"; if(isEt(o)) pt.comment=[pt.comment||o.comment,`+${n} nachgeteilt: Menge im etron-Auftrag anpassen`].filter(Boolean).join(" · "); }
         await write("orders",o.id,pt); left-=n; toast(`${n} Stück an ${S.customers[o.customerId]?.name||"Kunde"}`); if(left<=0) close(); else draw(); });
       box.querySelectorAll("[data-up]").forEach(b=>b.onclick=async()=>{ await write("orders",b.dataset.up,{status:"Offen"}); toast("Von der Warteliste nachgerückt"); draw(); });
     };
@@ -1672,7 +1695,7 @@ function renderSeries(anyPid){
     <p class="muted">${st.some(x=>x.s.rec==null)?"Für den Vorschlag bei allen Produkten den Wareneingang eintragen.":"Zuerst bekommen die festen Wünsche (nur A, nur B, beide) ihre Ware, dann gehen die Reste an „egal“-Kunden, jeweils an das Produkt mit mehr übrig. Zuteilungen kannst du auch direkt in der Tabelle ändern."}</p>
     ${sug?`<p class="muted">Danach übrig: ${sib.map(p=>`${esc(p.name)} ${sug.left[p.id]}`).join(" · ")}</p>`:""}</div>
   ${orderForm("se", null, null, ids)}
-  <div class="row spread"><h2>Bestellungen (${rows.length})</h2><span class="row" style="gap:6px">${waBtn(waAll)}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
+  <div class="row spread"><h2>Bestellungen (${rows.length})</h2><span class="row" style="gap:6px">${waBtn(waAll)}${relBtn([...rowsMap.values()],[...new Set([...rowsMap.values()].flat().map(o=>o.productId).filter(Boolean))])}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
   <div id="waq-box">${waqHtml()}</div>
   <p class="muted" style="margin:4px 0">Je Produkt: oben bestellt, darunter <span style="color:var(--accent);font-weight:600">zugeteilt</span>${sug?", „→“ ist der Vorschlag":""}. In ein leeres Feld „+“ eine Menge eintragen legt eine neue Vorbestellung an.</p>
   <div class="tablebox"><table class="sertab"><thead><tr><th>Kunde</th>${sib.map((p,i)=>`<th class="pc" title="${esc(p.name)}">${esc(shortN[i])}</th>`).join("")}${hasFlex?'<th class="pc" title="Kunde will eines davon, egal welches">egal</th>':""}<th>Bestellt am</th><th title="Wer die Vorbestellung aufgenommen hat">MA</th><th>Status</th><th>Auftrag</th><th>Nachricht</th><th>Kommentar</th></tr></thead><tbody>
@@ -1694,7 +1717,7 @@ function renderSeries(anyPid){
     // Stornierte bleiben storniert, außer der Kunde hat nur stornierte Bestellungen: dann gilt die Auswahl für alle (z. B. Storno → Warteliste).
     const ids2=v==="Storniert"||!act.length?all2:act;
     if (v==="Storniert") return cancelOrders(ids2);
-    await pool(ids2, id=>S.db.collection("orders").doc(id).update({status:v})); toast("Gespeichert"); });
+    await pool(ids2, id=>{ const o=S.orders[id]||{}; const pt={status:v}; if(v==="Auftrag angelegt"||(o.status==="Auftrag angelegt"&&!["Zugeteilt","Offen"].includes(v))) pt.etron=true; return S.db.collection("orders").doc(id).update(pt); }); toast("Gespeichert"); });
   $("#fstat").onchange=e=>{S.fstat=e.target.value;render();}; bindTypeSel(); bindOq(); bindSort(); bindWaq();
   $("#mode").onchange=e=>{S.mode=e.target.value; if(S.sugg[key]){S.sugg[key]=seriesSuggest(sib,S.mode);render();}};
   $("#min1").onchange=e=>{S.min1=e.target.checked; try{localStorage.setItem("vb.min1",S.min1?"1":"");}catch(x){} if(S.sugg[key]){S.sugg[key]=seriesSuggest(sib,$("#mode").value);} render();};
@@ -1808,7 +1831,7 @@ function renderCustomer(cid){
   <div class="tablebox"><table><thead><tr><th>Produkt</th><th>Release</th><th class="n">Menge</th><th>Bestellt am</th><th>Status</th><th class="n">Zuteilung</th><th>Auftrag</th><th>Nachricht</th><th>Kommentar</th></tr></thead><tbody>
   ${os.map(o=>{const p=S.products[o.productId||(o.choices||[])[0]];return `<tr data-o="${o.id}" class="${o.status==="Storniert"?"dim":""}"><td><a href="#produkt-${p?.id||""}">${esc(orderLabel(o))}</a><span class="gtag">${esc(gameOf(p))}</span></td><td>${esc(relTxt(p?.release))}</td>
     <td class="n"><input type="number" min="0" data-f="qty" id="q-${o.id}" value="${o.qty??""}"></td><td>${fmtDate(o.date)}</td>
-    <td><select data-f="status" id="s-${o.id}">${STATUSES.map(x=>`<option ${x===o.status?"selected":""}>${x}</option>`).join("")}</select></td>
+    <td><select data-f="status" id="s-${o.id}">${STATUSES.map(x=>`<option ${x===o.status?"selected":""}>${x}</option>`).join("")}</select>${o.etron&&o.status!=="Auftrag angelegt"?`<br><span class="pill" title="In etron gibt es einen Auftrag${o.etronOrder?" ("+esc(o.etronOrder)+")":""}">Auftrag ✓</span>`:""}</td>
     <td class="n">${o.alloc??""}</td><td style="text-align:center">${auftragBox([o])}</td><td>${msgBtn([o])}</td><td><input class="c" data-f="comment" id="k-${o.id}" value="${esc(o.comment||"")}"></td></tr>`}).join("")||`<tr><td colspan="8" class="empty">Keine Bestellungen.</td></tr>`}
   </tbody></table></div>
   <div class="panel"><h2>Mit anderem Kunden zusammenführen</h2>
@@ -1917,7 +1940,7 @@ function renderDupes(){
   app.querySelectorAll("[data-no]").forEach(b=>b.onclick=async()=>{ const [x,y]=b.dataset.no.split("|"); const a=S.customers[x];
     if(await write("customers",x,{notDupes:[...(a.notDupes||[]),y]})) toast("Als verschiedene Kunden markiert"); });
 }
-function exportRows(){ return Object.values(S.orders).filter(o=>o.status==="Zugeteilt"&&(o.alloc||0)>0&&inGame(S.products[o.productId])).sort((a,b)=>(S.customers[a.customerId]?.name||"").localeCompare(S.customers[b.customerId]?.name||"","de")||sortOrders(a,b)); }
+function exportRows(){ return Object.values(S.orders).filter(o=>o.status==="Zugeteilt"&&!o.etron&&(o.alloc||0)>0&&inGame(S.products[o.productId])).sort((a,b)=>(S.customers[a.customerId]?.name||"").localeCompare(S.customers[b.customerId]?.name||"","de")||sortOrders(a,b)); }
 // ---------- Odoo-Import (etron onRetail = Odoo 16): Verkaufsaufträge, ein Auftrag pro Kunde, Folgezeilen ohne Kopfdaten
 const odooCfg = () => ({ key: "id", ...(S.config?.odoo || {}) }); // etron-Kundennr. = Odoo-Partner-ID (Tommy, 23.11.)
 function odooCsv(rows){
