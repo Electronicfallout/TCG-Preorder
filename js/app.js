@@ -819,6 +819,28 @@ async function extQueuePoll1(){ // Schalter „Direkt anlegen“ an die Erweiter
 setInterval(()=>{ extQueuePoll(); },3000);
 async function extCheck(){ try{ const r=await extSend({type:"hello"}); S.extOk=r?.version||true; }catch(e){ S.extOk=false; } return S.extOk; }
 const EW = { tok:null, until:0, cfg:null };
+// vb-v254: etron baut Sets nicht über mrp.bom (HTTP 500), sondern mit eigenem Modul etron_bundle:
+// product.template.bundle_line_ids → etron_bundle.bundle_line. Feldnamen der Zeile per fields_get ermitteln.
+async function ewBundle(c){ if(EW.bundle!==undefined) return EW.bundle; let r=null;
+  try{ const fg=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["type","relation","relation_field"]}}); const F=fg?.result??fg;
+    if(F?.bundle_line_ids){ const model=F.bundle_line_ids.relation||"etron_bundle.bundle_line"; const g=await ewCall(c,"POST",`/call/${model}/fields_get`,null,{args:[],kwargs:{attributes:["string","type","relation","readonly"]}}); const L=Object.entries(g?.result??g??{});
+      const m2o=L.filter(([k,x])=>x.type==="many2one"); const inv=F.bundle_line_ids.relation_field||"";
+      const parent=inv||(m2o.find(([k,x])=>x.relation==="product.template"&&/bundle|parent|set/i.test(k+" "+(x.string||"")))||[])[0]||"";
+      const comp=(m2o.find(([k,x])=>k!==parent&&x.relation==="product.product")||m2o.find(([k,x])=>k!==parent&&x.relation==="product.template")||[]);
+      const qty=(L.find(([k,x])=>["float","integer"].includes(x.type)&&!x.readonly&&/qty|quantity|menge|anzahl/i.test(k+" "+(x.string||"")))||[])[0];
+      if(comp[0]&&qty) r={model,parent,comp:comp[0],compRel:comp[1].relation,qty}; } }catch(e){ r=null; }
+  EW.bundle=r; return r; }
+async function ewKindOf(c,tid){ const kind={}; try{ const fg=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["string","type","readonly"]}}); const F=fg?.result??fg;
+    const ks=Object.entries(F||{}).filter(([k,x])=>x.type==="selection"&&!x.readonly&&(/produktart|artikelart|product type/i.test(x.string||"")||["detailed_type","type"].includes(k))).map(([k])=>k).slice(0,6);
+    if(ks.length){ const tv=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:[["id","=",tid]],fields:ks,limit:1}))[0]||{}; for(const k of ks) if(tv[k]!=null&&tv[k]!==false) kind[k]=tv[k]; } }catch(e){} return kind; }
+// Set-Vorlage aus etron_bundle lesen: Vorlage per Nummer, sonst zuletzt angelegtes Set-Display
+async function ewBundleRef(c,q,bi){ const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v;
+  let t=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,"|",["default_code","=",q],["barcode","=",q]],fields:["id","name","bundle_line_ids"],limit:2}))[0];
+  if(!t||!(t.bundle_line_ids||[]).length){ const last=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,["bundle_line_ids","!=",false]],fields:["id","name","bundle_line_ids"],limit:1,order:"id desc"}))[0]; if(last) t=last; }
+  if(!t) throw new Error(`In etron gibt es keinen Artikel mit der Nummer ${q}.`);
+  if(!(t.bundle_line_ids||[]).length) return {tmpl:t.id,name:t.name,none:true,kind:await ewKindOf(c,t.id)};
+  const lines=ewList(await ewCall(c,"GET",`/search_read/${bi.model}`,{domain:[["id","in",t.bundle_line_ids]],fields:[bi.comp,bi.qty],limit:10}));
+  return {tmpl:t.id,name:t.name,bom:"bundle",type:"bundle",qty:1,kind:await ewKindOf(c,t.id),lines:lines.map(l=>({name:Array.isArray(l[bi.comp])?l[bi.comp][1]:String(l[bi.comp]),qty:l[bi.qty]}))}; }
 async function ewCfg(force){ if(EW.cfg&&!force) return EW.cfg; const r=await S.provider.read(ETRON_FILE); EW.cfg=r&&r.data&&r.data.key?{...r.data}:null; EW.rev=r?r.rev:null; return EW.cfg; }
 const ewBase = c => { let u=String(c.url||"").trim().replace(/\/+$/,""); const i=u.indexOf("/api/"); if(i>0) u=u.slice(0,i); return u+"/api/v2"; };
 async function ewFetch(url,opt){ const r=await extSend({type:"fetch",url,...opt}); if(r.error) throw new Error("etron nicht erreichbar: "+r.error); return r; }
@@ -970,8 +992,8 @@ const EW_ACTIONS = {
       await ewCall(c,"POST","/call/product.template/write",null,{ids:[x.tid],args:[{taxes_id:[[6,0,x.nw]]}],kwargs:{}}); out.push({tid:x.tid,ok:true}); }
     dlog("INFO",`Steuer-Korrektur: ${out.filter(o=>o.ok).length} Artikel geändert`); return {out}; },
   async art_setfix(c,b){ const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v; const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
-    const D=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&","&",A,["name","ilike","display"],["create_date",">=",since+" 00:00:00"]],fields:["id","name"],limit:60,order:"id"}));
-    const items=[]; for(const d of D){ const bom=ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",d.id]],fields:["id"],limit:1}))[0];
+    const bi=await ewBundle(c); const D=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&","&",A,["name","ilike","display"],["create_date",">=",since+" 00:00:00"]],fields:bi?["id","name","bundle_line_ids"]:["id","name"],limit:60,order:"id"}));
+    const items=[]; for(const d of D){ const bom=bi?(d.bundle_line_ids||[]).length>0:ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",d.id]],fields:["id"],limit:1}))[0];
       const bn=artBoosterName(d.name), cands=[...new Set([bn,bn.replace(/\bBooster\b(?!\s*Pack)/i,"Booster Pack")])];
       const bs=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["name","in",cands]],fields:["id","name"],limit:3}));
       items.push({tmpl:d.id,name:ewStr(d.name,120),hasBom:!!bom,booster:bs[0]?{id:bs[0].id,name:ewStr(bs[0].name,120)}:null,n:/collector/i.test(d.name)?12:30}); }
@@ -1169,6 +1191,7 @@ const EW_ACTIONS = {
     return {rows:out}; },
   // Display = Set-Artikel aus N Boostern (Tommy, 28.11.): Aufbau eines vorhandenen Displays nur lesen
   async art_bom_ref(c,b){ const q=ewStr(b.q,60); if(!q) throw new Error("Bitte die Artikelnummer eines vorhandenen Displays eintragen."); const A=["active","in",[true,false]];
+    const bi=await ewBundle(c); if(bi) return await ewBundleRef(c,q,bi);
     let t=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,"|",["default_code","=",q],["barcode","=",q]],fields:["id","name","default_code","list_price"],limit:2}))[0];
     let boms; try{ boms=t?ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",t.id]],fields:["id","type","product_qty","code"],limit:3})):[];
       // vb-v252: Vorlage fehlt oder hat keine Stückliste → zuletzt angelegtes Set-Display in etron als Vorlage nehmen
@@ -1186,9 +1209,14 @@ const EW_ACTIONS = {
     return {tmpl:t.id,name:t.name,bom:bom.id,type:bom.type,qty:bom.product_qty,kind,lines:lines.map(l=>({name:Array.isArray(l.product_id)?l.product_id[1]:String(l.product_id),qty:l.product_qty}))}; },
   // Set anlegen: Display (Vorlage tmpl) besteht aus qty × Booster (Variante comp). Nur wenn das Display noch keine Stückliste hat.
   async art_bom(c,b){ const tmpl=parseInt(b.tmpl,10), comp=parseInt(b.comp,10), qty=parseInt(b.qty,10); if(!(tmpl>0&&comp>0&&qty>0&&qty<1000)) throw new Error("Set: Angaben unvollständig");
-    const type=["phantom","normal"].includes(b.type)?b.type:"phantom";
+    const type=["phantom","normal"].includes(b.type)?b.type:"phantom"; const bi=await ewBundle(c);
     let kindSet=""; const K=Object.fromEntries(Object.entries(b.kind||{}).filter(([k,v])=>/^[a-z_][a-z0-9_]{1,60}$/.test(k)&&typeof v==="string"&&v.length<40));
     if(Object.keys(K).length){ try{ await ewCall(c,"POST","/call/product.template/write",null,{ids:[tmpl],args:[K],kwargs:{}}); kindSet=Object.values(K).join(", "); }catch(e){ kindSet="Fehler: "+String(e.message||e).slice(0,120); } }
+    if(bi){ const t=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:[["active","in",[true,false]],["id","=",tmpl]],fields:["id","bundle_line_ids"],limit:1}))[0]; if(!t) throw new Error("Display nicht gefunden");
+      if((t.bundle_line_ids||[]).length) return {bom:"bundle",existed:true,kindSet};
+      let cid=comp; if(bi.compRel==="product.template"){ const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:[["active","in",[true,false]],["id","=",comp]],fields:["id","product_tmpl_id"],limit:1}))[0]; cid=Array.isArray(pp?.product_tmpl_id)?pp.product_tmpl_id[0]:(pp?.product_tmpl_id||comp); }
+      await ewCall(c,"POST","/call/product.template/write",null,{ids:[tmpl],args:[{bundle_line_ids:[[0,0,{[bi.comp]:cid,[bi.qty]:qty}]]}],kwargs:{}});
+      return {bom:"bundle",kindSet}; }
     const ex=ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",tmpl]],fields:["id"],limit:1}))[0]; if(ex) return {bom:ex.id,existed:true,kindSet};
     const bom=etronIdOf(await ewCall(c,"POST","/create/mrp.bom",null,{values:{product_tmpl_id:tmpl,product_qty:1,type}})); if(!bom) throw new Error("etron hat keine Nummer für die Stückliste zurückgegeben");
     await ewCall(c,"POST","/create/mrp.bom.line",null,{values:{bom_id:bom,product_id:comp,product_qty:qty}});
@@ -2703,7 +2731,7 @@ function artDispHtml(){ const f=ART.f; if(!f.dispN&&!f.dispAsk) return ""; const
       <label>Einkaufspreis ${U}<input value="${bek!=null?esc(String(bek).replace(".",",")):""}" disabled placeholder="Display-EK ÷ ${n}"></label>
       <label class="wide">WPN-Seite für die Booster-EAN<span class="row" style="gap:6px;flex-wrap:nowrap"><input data-af="wpn" value="${v("wpn")}" placeholder="https://wpn.wizards.com/en/products/…" style="flex:1"><button type="button" class="sm" id="art-wpn">EAN suchen</button></span></label>
       </div>${W?`<div class="muted" id="art-wpnr">${W.err?`<span class="bad">${esc(W.err)}</span>`:W.list.length?`Gefundene Nummern (bitte die richtige anklicken): ${W.list.map(x=>`<button type="button" class="sm${x.ean===W.best?" pri":""}" data-wean="${x.ean}" title="${esc(x.ctx)}">${x.ean}</button> <span>${esc(x.ctx.slice(-60))}</span>`).join("<br>")}`:"Auf der WPN-Seite wurde keine EAN gefunden."}</div>`:""}
-      <p class="muted">Set-Aufbau wie bei: ${R?.type?`${esc(R.name)} (Stückliste Typ „${R.type==="phantom"?"Set":esc(R.type)}“)`:`<span class="bad">noch nicht gelesen</span>`} <input id="art-setq" value="${esc(R?.q||"2113000084647")}" style="width:12em" placeholder="Art.-Nr. eines Displays"> <button type="button" class="sm" id="art-setr">Aufbau aus etron lesen</button></p>
+      <p class="muted">Set-Aufbau wie bei: ${R?.type?`${esc(R.name)} (Stückliste Typ „${["phantom","bundle"].includes(R.type)?"Set":esc(R.type)}“)`:`<span class="bad">noch nicht gelesen</span>`} <input id="art-setq" value="${esc(R?.q||"2113000084647")}" style="width:12em" placeholder="Art.-Nr. eines Displays"> <button type="button" class="sm" id="art-setr">Aufbau aus etron lesen</button></p>
       ${ART.setRef?`<div class="muted">${ART.setRef}</div>`:""}`:""}</div>`; }
 const artLink = id => ART.ebase&&id?` <a href="${esc(ART.ebase)}/web#id=${+id}&model=product.product&view_type=form" target="_blank" rel="noopener">in etron öffnen</a>`:"";
 const artHard = d => (d||[]).filter(x=>!x.hint), artHint = d => (d||[]).filter(x=>x.hint);
@@ -2915,7 +2943,7 @@ async function artAppProduct(name, r, vk, extra={}){ const ex=Object.values(S.pr
   await write("products",id,{name,group:name.split("|")[0].trim(),variant:(name.split("|")[1]||"").trim(),release:extra.release||"",unit:"",game:extra.game||ART.f.game||NO_GAME,...link,...(vk!=null?{price:vk}:{}),received:null,supplierOrdered:extra.supplierOrdered??null,supplierConfirmed:null,archived:false},"set");
   return {id,note:"App-Produkt angelegt"}; }
 async function artSetRead(q){ try{ const r=await etronCall("art_bom_ref",{q}); const base=ART.ebase||"";
-    if(r.bom){ store("vb.artset",JSON.stringify({q,type:r.type,name:r.name,qty:r.qty,lines:r.lines,kind:r.kind||{}})); return `<span class="ok">✓ ${esc(r.name)}: Stückliste Typ „${r.type==="phantom"?"Set":esc(r.type)}“, ${r.lines.map(l=>`${l.qty} × ${esc(l.name)}`).join(", ")||"ohne Bestandteile"}.</span> So werden neue Displays angelegt.`; }
+    if(r.bom){ store("vb.artset",JSON.stringify({q,type:r.type,name:r.name,qty:r.qty,lines:r.lines,kind:r.kind||{}})); return `<span class="ok">✓ ${esc(r.name)}: Stückliste Typ „${["phantom","bundle"].includes(r.type)?"Set":esc(r.type)}“, ${r.lines.map(l=>`${l.qty} × ${esc(l.name)}`).join(", ")||"ohne Bestandteile"}.</span> So werden neue Displays angelegt.`; }
     if(r.none) return `<span class="bad">${esc(r.name)} hat in etron keine Stückliste.</span> Dann ist das Set dort anders aufgebaut. Bitte „Diagnose kopieren“ und mir schicken.`;
     return `<span class="bad">Stücklisten nicht lesbar: ${esc(r.err)}</span>${r.set?.length?` Mögliche Set-Felder: ${esc(r.set.join("; "))}`:""} Bitte „Diagnose kopieren“ und mir schicken.`; }
   catch(e){ return `<span class="bad">✗ ${esc(e.message||e)}</span>`; } }
