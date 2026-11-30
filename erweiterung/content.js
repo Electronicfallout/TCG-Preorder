@@ -44,7 +44,7 @@
   const show = () => {
     if (document.hidden) return; // Hintergrund-Tabs (Auslesen durch die App) bekommen keine Knöpfe
     // Asmodee: .html sind auch Kategorieseiten → nur mit „SKU#“ und Warenkorb-Knopf
-    const on = PRODUCT.test(location.href) && (!/asmodee\.de$/.test(location.host) || (/SKU#?\s*:/i.test(document.body.innerText || '') && /in den warenkorb/i.test(document.body.innerText || '')));
+    const on = PRODUCT.test(location.href) && (!/asmodee\.de$/.test(location.host) || (/SKU#?\s*:|Artikelnummer/i.test(document.body.innerText || '') && /in den warenkorb|vorbestellen|exkl\.?\s*\d+\s*%/i.test(document.body.innerText || '')));
     if (!on) { if (box) { box.remove(); box = null; } return; }
     if (box && document.body.contains(box)) return;
     box = document.createElement('div');
@@ -64,5 +64,6 @@
   };
   show(); document.addEventListener('visibilitychange', show);
   // Seiten, die ohne Neuladen weiterblättern
-  let last = location.href; setInterval(() => { if (location.href !== last) { last = location.href; show(); } else if (box && !document.body.contains(box)) { box = null; show(); } }, 1000);
+  // 1.23: Asmodee baut die Produktseite erst nach dem Laden fertig → in der ersten Minute weiter prüfen
+  const T0 = Date.now(); let last = location.href; setInterval(() => { if (location.href !== last) { last = location.href; show(); } else if (box && !document.body.contains(box)) { box = null; show(); } else if (!box && Date.now() - T0 < 60000) show(); }, 1000);
 })();
