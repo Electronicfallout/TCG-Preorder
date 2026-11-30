@@ -2673,7 +2673,7 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     await put({ok:false,done:false,msg:"prüfe Dubletten"}); const [dp]=await artDupes([vals]); const h=artHard(dp);
     if(h.length) return put({ok:false,msg:`Gibt es in etron schon: „${h[0].name}“ (ID ${h[0].id}, ${h[0].why||"gleiche Nummer/EAN"}). Nichts angelegt.`,link:ART.ebase?`${ART.ebase}/web#id=${+h[0].id}&model=product.product&view_type=form`:""});
     // Prüfung vor dem Anlegen (Tommy, 30.11.): Kategorien auf der Lieferantenseite zeigen, dort korrigieren, dann „Jetzt anlegen“
-    const P={vals,img:f.img||"",miss,t:Date.now()}; if(it.confirm){ artAutoApply(P,it); return await artAutoCreate(url,P,put); }
+    const P={vals,img:f.img||"",miss,t:Date.now()}; if(it.confirm||!/^1\.(2[5-9]|[3-9]\d)/.test(String(S.extOk||""))){ /* Erweiterung vor 1.25 kann das Prüffeld nicht zeigen: direkt anlegen */ artAutoApply(P,it); return await artAutoCreate(url,P,put); }
     (ART.autoPend=ART.autoPend||{})[url]=P;
     return put({ok:false,done:true,preview:{name:vals.name,categ:String(vals.categ||""),pub:String(vals.pub||""),vk:vals.vk,ek:vals.ek,img:!!f.img,miss:miss.slice(0,8)},msg:"Bitte Kategorien prüfen und dann „Jetzt anlegen“ klicken."}); }
   catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); }
