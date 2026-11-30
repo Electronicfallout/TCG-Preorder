@@ -2141,8 +2141,11 @@ function pull(){
   const o = S.doc.obj || {};
   S.products = live(o.products); S.customers = live(o.customers); S.orders = live(o.orders); S.templates = live(o.templates); S.staff = live(o.staff); S.config = live(o.config); S.games = live(o.games); drawStaffList();
   S.loaded = { p: true, c: true, o: true };
-  drawGames();
+  drawGames(); relBackfill();
 }
+// vb-v250: schon gesendete Release-Infos (vor vb-v250 ohne „Nachricht gesendet“) einmalig nachtragen
+function relBackfill(){ if(S.relBf) return; const os=Object.values(S.orders||{}).filter(o=>o.relInfo?.date&&(!o.notified||String(o.notified.date||"")<o.relInfo.date)); if(!os.length) return; S.relBf=true;
+  setTimeout(()=>{ const t=relTpl(); pool(os,o=>S.db.collection("orders").doc(o.id).update({notified:{date:o.relInfo.date,template:t?.name||"Releaseinfo",tid:t?.id||"t-release",staff:o.relInfo.staff||""}})).then(()=>dlog("INFO",`Release-Info: ${os.length} als Nachricht gesendet nachgetragen`)).catch(()=>{ S.relBf=false; }); },500); }
 const SYNC_TXT = { idle: "–", syncing: "Speichert …", ok: "Gespeichert", offline: "Offline, wird nachgeholt", error: "Fehler beim Speichern" };
 function drawSync(){
   const el = $("#sync"); if (!el || !S.doc) return;
