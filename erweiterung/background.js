@@ -88,7 +88,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   // 1.19: GW-Bild über trade.games-workshop.com/de/resources (Bilder und Logos, Suche nach SS Code, neuestes JPG)
   if (msg && msg.type === 'gwimg') {
     const ss = String(msg.ss || '').trim(); if (!/^[A-Z0-9]{1,6}-?\d{1,4}$/i.test(ss.replace(/\s+/g, ''))) { reply({ error: 'SS Code ungültig' }); return; }
-    gwQ = gwQ.then(() => gwImg(ss, msg.base)).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+    gwQ = gwQ.then(() => gwImg(ss, msg.base, !!msg.nameOnly)).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
   // 1.22: Asmodee-Suche (EAN oder Artikelnummer) -> Produkt-Links
   if (msg && msg.type === 'asmfind') {
@@ -224,7 +224,7 @@ function gwPage(ss, go) { // läuft in der GW-Seite
   const none = /keine ergebnisse|no results|nothing found|0 ergebnisse/i.test(T(document.body || document.documentElement));
   const dbg = { url: location.href, val: inp ? inp.value : '', nDl: cards.length, tab: imgTab, sample: cards.slice(0, 3).map((c) => c.title.slice(0, 60)), text: T(document.querySelector('main') || document.body).slice(0, 300) };
   return { cards, none, age: Date.now() - (S.t || 0), inp: !!inp, dbg }; }
-async function gwImg(ss, base) {
+async function gwImg(ss, base, nameOnly) { // 1.30: nameOnly = nur Titel/Dateiname der Treffer (englischer Name, Tommy 30.11.)
   const root = typeof base === 'string' && /^http:\/\/127\.0\.0\.1:8792\/gw\/$/.test(base) ? base : 'https://trade.games-workshop.com/de/resources/';
   clearTimeout(gwTimer); let fresh = false;
   if (gwTab) { try { const t = await chrome.tabs.get(gwTab); if (!t.url || !t.url.startsWith(root.replace(/de\/resources\/$/, ''))) gwTab = null; } catch (e) { gwTab = null; } }
@@ -237,7 +237,7 @@ async function gwImg(ss, base) {
       if (!searched) { if (!o.inp) continue; const g = await run(true); if (g && g.step === 'search') searched = true; continue; }
       last = o; const hits = o.cards.filter((c) => c.hit);
       if (hits.length && o.age > 1500) { hits.sort((a, b) => (b.t - a.t) || ((a.kind === 'jpg' ? 0 : 1) - (b.kind === 'jpg' ? 0 : 1)));
-        const c = hits.find((x) => x.t === hits[0].t && x.kind === 'jpg') || hits[0]; const url = c.href || c.img; if (!url) return { error: 'Kein Download-Link gefunden', card: c };
+        const c = hits.find((x) => x.t === hits[0].t && x.kind === 'jpg') || hits[0]; const url = c.href || c.img; if (nameOnly) return { title: c.title, href: c.href || '', img: c.img || '', date: c.date, titles: hits.slice(0, 6).map((x) => x.title), files: hits.slice(0, 6).map((x) => String(x.href || x.img || '').split('?')[0].split('/').pop()) }; if (!url) return { error: 'Kein Download-Link gefunden', card: c };
         const im = await gwFetch(url); return { ...im, title: c.title, date: c.date, kind: c.kind, n: hits.length }; }
       if (o.age > 9000 && (o.none || !hits.length)) return { none: true, cards: o.cards.length, dbg: o.dbg }; }
     return { error: 'Zeitüberschreitung', cards: last ? last.cards.length : 0, dbg: last && last.dbg };
