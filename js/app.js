@@ -2406,7 +2406,10 @@ function artParse(d){ if(d&&isBf(d.url)){ const t=artBfDescTxt(d); const bd=Stri
     const byCode=code.length>=4?L.find(x=>x.u.toLowerCase().includes(code)):null, nm=String(o.name||h1).toLowerCase().slice(0,25), byAlt=nm.length>5?L.find(x=>String(x.alt).toLowerCase().includes(nm.slice(0,20))):null;
     ART.lastImgs=L.slice(0,15).map(x=>x.u); ART.lastPick={code:byCode?.u||"",alt:byAlt?.u||"",og:m["og:image"]||"",big:d.img||""};
     ART.lastPick.ld=o.img||""; const nmF=norm(o.name||h1), byAltF=nmF.length>8?L.find(x=>norm(x.alt)===nmF||(nmF.length>30&&norm(x.alt).startsWith(nmF.slice(0,60)))):null; ART.lastPick.altF=byAltF?.u||"";
-    o.img=isCube(d.url)?((byAltF&&byAltF.u)||m["og:image"]||o.img||(byCode&&byCode.u)||d.img||""):(o.img||(byCode&&byCode.u)||(byAlt&&byAlt.u)||m["og:image"]||d.img||""); /* Cubegolem: strukturiertes Bild war ein anderes Produkt (Tommy, 30.11.) */ o.imgCount=L.length;
+    // Cubegolem (Tommy, 30.11.: bei jedem Artikel dieselbe Figur = Seiten-Standardbild): Bild mit dem ähnlichsten Alt-Text zum Seitentitel, og:image nur zuletzt
+    const tk=x=>new Set(norm(x).split(/\s+/).filter(w=>w.length>2&&!/^(the|and|mtg|magic|gathering|display|box|boxes)$/.test(w))), want=tk(h1+" "+(o.name||"")), sim=x=>{ const a=tk(x.alt||""); if(!a.size||!want.size) return 0; let n=0; for(const w of a) if(want.has(w)) n++; return n/Math.min(a.size,want.size); };
+    const bySim=isCube(d.url)?L.filter(x=>!/logo|banner|icon|avatar|placeholder|mascot|maskota/i.test(x.u)).map(x=>({x,s:sim(x)})).filter(y=>y.s>=0.6).sort((a,b)=>b.s-a.s)[0]?.x:null; if(ART.lastPick) ART.lastPick.sim=bySim?.u||"";
+    o.img=isCube(d.url)?((byAltF&&byAltF.u)||(bySim&&bySim.u)||(byCode&&byCode.u)||o.img||d.img||m["og:image"]||""):(o.img||(byCode&&byCode.u)||(byAlt&&byAlt.u)||m["og:image"]||d.img||""); /* Cubegolem: strukturiertes Bild war ein anderes Produkt (Tommy, 30.11.) */ o.imgCount=L.length;
     // Amigo: Platzhalterbild (Amigo-Logo mit Fragezeichen, vor dem Bild-Embargo) nicht übernehmen (Tommy, 30.11.)
     if(isAmigo(d.url)){ const pk=L.find(x=>x.u===o.img); if(/placeholder|no[-_]?image|nopic|dummy|logo|fragezeichen|questionmark|keinbild/i.test(String(o.img||""))||(pk&&/^\s*amigo\s*$/i.test(pk.alt||""))) o.img=""; }
     // heo-Bilder liegen unter heomedia.com/img/nrm/d_<nr>.jpg (Tommy, 28.11.)
