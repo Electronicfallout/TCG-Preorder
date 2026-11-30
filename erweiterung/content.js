@@ -4,10 +4,10 @@
   const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html)([?#].*)?$/i;
   let box = null;
   const name = () => ((document.querySelector('h1') || document.querySelector('[itemprop="name"]') || {}).textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  const send = (mode, btn) => {
+  const send = (mode, btn, extra) => {
     const old = btn.textContent; btn.disabled = true;
     const vk = pr(box && box.querySelector('input') && box.querySelector('input').value);
-    chrome.runtime.sendMessage({ type: 'queue_add', mode, url: location.href.split('#')[0], name: name(), ...(vk ? { vk } : {}) }, (r) => {
+    chrome.runtime.sendMessage({ type: 'queue_add', mode, url: location.href.split('#')[0], name: name(), ...(vk ? { vk } : {}), ...(extra || {}) }, (r) => {
       btn.disabled = false;
       if (chrome.runtime.lastError || !r || r.error) { btn.textContent = 'Fehler'; setTimeout(() => { btn.textContent = old; }, 2500); return; }
       if (r.auto) { btn.textContent = '… wird in etron angelegt'; btn.disabled = true; waitResult(btn, old); return; }
@@ -29,6 +29,23 @@
     if (!ek) { out.textContent = vk ? 'EK nicht erkannt' : ''; return; }
     if (!vk) { out.textContent = `EK${un ? ' je ' + un.u : ''} ${fmt(ek)} €`; return; }
     const net = vk / 1.2, m = net - ek; out.textContent = `EK ${fmt(ek)} € · Marge ${fmt(m)} € (${Math.round(m / net * 100)} %)`; out.style.color = m < 0 ? '#b00' : '#1a7f37'; };
+  // 1.25: Prüfung vor dem Anlegen (Tommy, 30.11.): Kategorie und Webshop-Kategorie zeigen, ändern, dann „Jetzt anlegen“
+  const check = (pv, btn) => { const old = box && box.querySelector('[data-vbcheck]'); if (old) old.remove(); const n = document.querySelector('[data-vbnote]'); if (n) n.remove();
+    const d = document.createElement('div'); d.setAttribute('data-vbcheck', '1'); d.style.cssText = 'position:absolute;right:0;bottom:calc(100% + 8px);width:400px;background:#fff;color:#222;border-radius:8px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.35);font:13px/1.35 system-ui,sans-serif;border-left:4px solid #d4a106';
+    box.style.position = 'fixed'; const t = (tag, txt, css) => { const e = document.createElement(tag); if (txt) e.textContent = txt; if (css) e.style.cssText = css; return e; };
+    d.appendChild(t('div', 'Bitte prüfen: ' + pv.name, 'font-weight:600;margin-bottom:6px'));
+    if (pv.vk || pv.ek) d.appendChild(t('div', `VK ${pv.vk ? fmt(pv.vk) + ' €' : '–'} · EK ${pv.ek ? fmt(pv.ek) + ' €' : '–'}${pv.vk && pv.ek ? ` · Marge ${Math.round((pv.vk / 1.2 - pv.ek) / (pv.vk / 1.2) * 100)} %` : ''}`, 'margin-bottom:6px;color:#444'));
+    const mkSel = (label, list, val, emptyTxt) => { const l = t('label', '', 'display:block;margin:4px 0'); l.appendChild(t('div', label, 'font-size:12px;color:#555'));
+      const sel = t('select', '', 'width:100%;border:1px solid #bbb;border-radius:4px;padding:4px;font:13px system-ui,sans-serif;color:#222;background:#fff'); const o0 = t('option', emptyTxt); o0.value = ''; sel.appendChild(o0);
+      for (const x of list.slice().sort((a, b) => a.name.localeCompare(b.name, 'de'))) { const o = t('option', x.name); o.value = String(x.id); sel.appendChild(o); }
+      sel.value = val || ''; if (val && sel.value !== String(val)) { const o = t('option', 'ID ' + val); o.value = String(val); sel.appendChild(o); sel.value = String(val); }
+      sel.addEventListener('keydown', (e) => e.stopPropagation()); l.appendChild(sel); d.appendChild(l); return sel; };
+    chrome.runtime.sendMessage({ type: 'pubs_get' }, (L) => { if (chrome.runtime.lastError || !L) L = { pubs: [], cats: [] };
+      const sc = mkSel('Produktkategorie', L.cats || [], pv.categ, '– keine –'), sp = mkSel('Webshop-Kategorie', L.pubs || [], pv.pub, '– keine –');
+      if (pv.miss && pv.miss.length) d.appendChild(t('div', 'Fehlt noch: ' + pv.miss.join(', '), 'margin-top:6px;color:#b00;font-size:12px'));
+      const row = t('div', '', 'display:flex;gap:8px;justify-content:flex-end;margin-top:8px'); const ok = t('button', 'Jetzt anlegen', 'padding:7px 12px;border:0;border-radius:6px;background:#1a7f37;color:#fff;cursor:pointer'); const no = t('button', 'Abbrechen', 'padding:7px 12px;border:0;border-radius:6px;background:#888;color:#fff;cursor:pointer');
+      ok.type = no.type = 'button'; no.onclick = () => d.remove(); ok.onclick = (e) => { e.preventDefault(); e.stopPropagation(); if (!sc.value && !confirm('Ohne Produktkategorie anlegen?')) return; d.remove(); send('one', btn, { confirm: true, categ: sc.value ? +sc.value : 0, pub: sp.value ? +sp.value : 0 }); };
+      row.appendChild(no); row.appendChild(ok); d.appendChild(row); if (!(L.cats || []).length) d.appendChild(t('div', 'Auswahllisten fehlen: App einmal öffnen (Artikel anlegen), dann neu laden.', 'margin-top:6px;color:#b00;font-size:12px')); box.appendChild(d); }); };
   // 1.15: Ergebnis der Direkt-Anlage abwarten (bis 3 Minuten) und anzeigen
   const waitResult = (btn, old) => { const url = location.href.split('#')[0], t0 = Date.now();
     const note = (txt, ok, link) => { let n = box && box.querySelector('[data-vbnote]'); if (!n && box) { n = document.createElement('div'); n.setAttribute('data-vbnote', '1'); n.style.cssText = 'position:absolute;right:0;bottom:calc(100% + 8px);max-width:420px;background:#fff;color:#222;border-radius:8px;padding:8px 10px;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:13px;line-height:1.35'; box.style.position = 'fixed'; box.appendChild(n); }
@@ -36,6 +53,7 @@
       const x = document.createElement('span'); x.textContent = ' ✕'; x.style.cssText = 'cursor:pointer;color:#888;margin-left:6px'; x.onclick = () => n.remove(); n.appendChild(x); };
     const tick = () => chrome.runtime.sendMessage({ type: 'result_get', url }, (r) => {
       if (chrome.runtime.lastError) r = null;
+      if (r && r.done && r.preview) { btn.disabled = false; btn.textContent = old; check(r.preview, btn); return; }
       if (r && r.done) { btn.disabled = false; btn.textContent = r.ok ? '✓ angelegt' : old; note(r.msg || (r.ok ? 'Angelegt.' : 'Nicht angelegt.'), r.ok, r.link); setTimeout(() => { btn.textContent = old; }, 4000); return; }
       if (r && r.msg) btn.textContent = '… ' + r.msg.slice(0, 40);
       if (Date.now() - t0 > 180000) { btn.disabled = false; btn.textContent = old; note('Keine Rückmeldung von der App. Ist die App „TCG Vorbestellungen“ in Chrome offen?', false); return; }
@@ -57,7 +75,8 @@
     inp.style.cssText = 'border:1px solid #bbb;border-radius:4px;padding:4px 6px;font:14px system-ui,sans-serif;width:140px;color:#222;background:#fff';
     const out = document.createElement('div'); out.style.cssText = 'font-size:12px;margin-top:3px;white-space:nowrap';
     inp.addEventListener('input', () => marge(inp, out)); inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); box.querySelectorAll('button')[1].click(); } }); inp.addEventListener('keyup', (e) => e.stopPropagation());
-    vb.appendChild(inp); vb.appendChild(out); box.appendChild(vb); setTimeout(() => marge(inp, out), 300);
+    vb.appendChild(inp); vb.appendChild(out);
+    box.appendChild(vb); setTimeout(() => marge(inp, out), 300);
     box.appendChild(mk('Zur Liste', 'list', '#555'));
     box.appendChild(mk('In etron anlegen', 'one', '#1a7f37'));
     document.body.appendChild(box);

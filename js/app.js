@@ -773,13 +773,18 @@ async function extQueuePoll(){ if(!S.extOk||S.extOk===true||typeof betaOn!=="fun
 const EXTQ={busy:false,cfg:null}; window.vbExtKick=()=>extQueuePoll();
 async function extQueuePoll1(){ // Schalter „Direkt anlegen“ an die Erweiterung melden (ab 1.15)
   const auto=artAutoOn(); if(EXTQ.cfg!==auto&&/^1\.(1[5-9]|[2-9]\d)/.test(String(S.extOk))){ try{ await extSend({type:"cfg",auto}); EXTQ.cfg=auto; }catch(e){} }
+  // 1.25: Webshop-Kategorien für die Auswahl am Knopf auf der Lieferantenseite (Tommy, 30.11.)
+  if(/^1\.(2[5-9]|[3-9]\d)/.test(String(S.extOk))&&ART.lists?.pub?.length&&EXTQ.pubs!==ART.lists.pub){ try{ await extSend({type:"cfg",auto,pubs:ART.lists.pub.map(x=>({id:+x.id,name:String(x.name).slice(0,120)})),cats:(ART.lists.cat||[]).map(x=>({id:+x.id,name:String(x.name).slice(0,120)}))}); EXTQ.pubs=ART.lists.pub; }catch(e){} }
   let r; try{ r=await extSend({type:"queue_take"}); }catch(e){ return; }
   let it=(r&&r.items)||[]; if(!it.length) return;
+  // Vorschlag Webshop-Kategorie für die Auswahl am Knopf
+  for(const x of it.filter(x=>x.mode==="guess")){ try{ if(!ART.lists||ART.lists.err) await artLoadLists(); await extSend({type:"guess_put",url:x.url,pub:artPubGuess(x.url,x.name)||""}); if(EXTQ.pubs!==ART.lists?.pub) EXTQ.pubs=null; }catch(e){} }
+  it=it.filter(x=>x.mode!=="guess"); if(!it.length) return;
   for(const x of it.filter(x=>x.mode==="auto")) await artAutoRun(x);
   it=it.filter(x=>x.mode!=="auto"); if(!it.length) return; const one=it.filter(x=>x.mode==="one").pop(), more=it.filter(x=>x.mode==="list");
   if(more.length){ if(!ART.L||!ART.L.rows) artListSet([],"Von Lieferanten-Seiten gesammelt"); const have=new Set(ART.L.rows.map(r=>r.url)); let n=0;
-    for(const x of more){ if(have.has(x.url)){ const r0=ART.L.rows.find(r=>r.url===x.url); if(r0&&x.vk) r0.vk=x.vk; continue; } have.add(x.url); ART.L.rows.push({name:x.name||x.url,url:x.url,on:true,...(x.vk?{vk:x.vk}:{}),st:'<span class="muted">gesammelt, Details noch nicht gelesen</span> '}); n++; } ART.L.checked=false; toast(`${n} Artikel zur Liste hinzugefügt. Dann „Details holen“ klicken.`,5000); }
-  if(one){ ART.pendUrl=one.url; ART.pendVk=one.vk||null; }
+    for(const x of more){ if(have.has(x.url)){ const r0=ART.L.rows.find(r=>r.url===x.url); if(r0&&x.vk) r0.vk=x.vk; if(r0&&x.pub){ r0.pub=String(x.pub); r0.pubSet=true; } continue; } have.add(x.url); ART.L.rows.push({name:x.name||x.url,url:x.url,on:true,...(x.vk?{vk:x.vk}:{}),...(x.pub?{pub:String(x.pub),pubSet:true}:{}),st:'<span class="muted">gesammelt, Details noch nicht gelesen</span> '}); n++; } ART.L.checked=false; toast(`${n} Artikel zur Liste hinzugefügt. Dann „Details holen“ klicken.`,5000); }
+  if(one){ ART.pendUrl=one.url; ART.pendVk=one.vk||null; ART.pendPub=one.pub?String(one.pub):null; }
   if(location.hash!=="#etartikel") location.hash="#etartikel"; else render(); }
 setInterval(()=>{ extQueuePoll(); },3000);
 async function extCheck(){ try{ const r=await extSend({type:"hello"}); S.extOk=r?.version||true; }catch(e){ S.extOk=false; } return S.extOk; }
@@ -2303,7 +2308,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.24 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.25 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 function artParse(d){ if(d&&isBf(d.url)&&!(d.bfDesc&&String(d.bfDesc).length>40)){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i>0){ const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } if(out.join(" ").length>40) d={...d,bfDesc:out.join("\n")}; } }
   // Blackfire: nie den allgemeinen „Beschreibung“-Block nehmen, der stammt oft von einem anderen Artikel weiter unten (Tommy, 29.11.: Arrakis … 5 Piece)
   // ohne Description (Tommy, 29.11.): keine Spezifikations-Tabelle, keine Artikel-Kacheln („… 5 Piece“) als Langtext
@@ -2391,8 +2396,9 @@ function artParseAsm(o,T,d){ const a=d.asm||{}, flat=T.replace(/[ \t ]+/g," "),
   const im=(d.imgs||[]).find(x=>x&&/\/catalog\/product\//.test(x.u)&&!/placeholder/i.test(x.u)); if(im) o.img=im.u; }
 // GPSR-Reiter: Name des Herstellers/Inverkehrbringers (erste Zeile nach der Beschriftung, sonst erste Textzeile)
 function artAsmGpsrName(t){ const L=String(t||"").split("\n").map(x=>x.trim()).filter(x=>x&&!/^gpsr$/i.test(x)&&!/^(produktsicherheit|sicherheitshinweise?|warnhinweise?)$/i.test(x));
-  for(let i=0;i<L.length;i++){ const m=L[i].match(/^(?:hersteller|herstellerangaben|inverkehrbringer|verantwortliche person|wirtschaftsakteur|name)\s*:?\s*(.*)$/i); if(m){ const v=(m[1]||L[i+1]||"").trim(); if(v&&v.length<=80&&!/^(adresse|anschrift|e-?mail)/i.test(v)) return v; } }
-  const f=L[0]||""; return f.length<=60&&!/[.!?]$/.test(f)&&!/warn|achtung|nicht für/i.test(f)?f:""; }
+  const cut=v=>String(v||"").replace(/\s*(\d|,|\bstr(\.|aße)|\bstreet\b|\broad\b|e-?mail|tel\.?|www\.).*$/i,"").trim();
+  for(let i=0;i<L.length;i++){ const m=L[i].match(/^(?:hersteller|herstellerangaben|inverkehrbringer|verantwortliche person|wirtschaftsakteur|name)\s*:?\s*(.*)$/i); if(m){ const v=cut(m[1]||L[i+1]||""); if(v&&v.length<=80&&!/^(adresse|anschrift|e-?mail)/i.test(v)) return v; } }
+  const f=cut(L[0]||""); return f.length<=60&&!/[.!?]$/.test(f)&&!/warn|achtung|nicht für/i.test(f)?f:""; }
 // etron nimmt kein WebP/AVIF (Tommy, 28.11.): im Browser in PNG (mit Transparenz) bzw. JPG umwandeln, höchstens 1920 px
 async function artImgConvert(b64, type){ type=String(type||""); ART.imgType=type; if(/^image\/(jpeg|png)$/.test(type)) return b64;
   try{ const bin=Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0)); const bmp=await createImageBitmap(new Blob([bin],{type:type||"image/webp"}));
@@ -2428,10 +2434,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(2[4-9]|[3-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(2[5-9]|[3-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>etron-Artikel anlegen <span class="pill s-Warteliste">Beta</span></h1>
     <p class="sub">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.24 (jetzt: ${esc(ext)}; neu: Asmodee-Knöpfe). <a href="download/erweiterung-1.24.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.25 (jetzt: ${esc(ext)}; neu: Webshop-Kategorie am Knopf). <a href="download/erweiterung-1.25.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -2636,6 +2642,7 @@ const artAutoOn = () => store("vb.autocreate")==="1";
 async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({type:"result_put",url,...o}).catch(()=>{});
   const open=async msg=>{ ART.pendUrl=url; ART.pendVk=it.vk||null; await put({ok:false,msg,open:true}); if(location.hash!=="#etartikel") location.hash="#etartikel"; else render(); };
   if(!etronOn()) return put({ok:false,msg:"etron-Verbindung in der App nicht bereit (Erweiterung/Zugang prüfen)."});
+  if(it.confirm){ const P=ART.autoPend?.[url]; if(P&&Date.now()-P.t<3600e3){ delete ART.autoPend[url]; artAutoApply(P,it); return artAutoCreate(url,P,put); } }
   const saved=ART.f; try{
     await put({ok:false,done:false,msg:"lese Seite"}); if(!ART.lists||ART.lists.err) await artLoadLists(); if(ART.lists?.err) return put({ok:false,msg:"etron-Auswahllisten nicht ladbar: "+ART.lists.err});
     const d=artDef(), f={}; for(const k of ART_COMMON) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; ART.f=f;
@@ -2646,7 +2653,7 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     { const ap=artAutoPub(f.name); if(ap) f.pub=ap; } if(isAsm(url)){ f.pub=artAsmPubFix(f.pub); const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ){ f.categ=ac.categ; ART.f.categ=ac.categ; } if(ac.pub) f.pub=ac.pub; } f.resp=""; const rp=await artAsmResp(o,f.name); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } } else { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } }
     const dn=artDispN({...o,url}), U=artDispUnit(f.name);
     if(dn&&U==="Booster") return open(`Display mit ${dn} Boostern: bitte in der App anlegen (Set). App geöffnet.`);
-    if(it.vk){ const v0=String(it.vk).replace(".",","); if(dn) f.bVk=v0; else f.vk=v0; }
+    if(it.vk){ const v0=String(it.vk).replace(".",","); if(dn) f.bVk=v0; else f.vk=v0; } if(it.pub) f.pub=String(it.pub);
     const vals=artVals(f);
     if(dn){ const n=dn; Object.assign(vals,{name:artBoosterName(vals.name), ean:"", ekList:vals.ekList!=null?r2(vals.ekList/n):null, ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), minQty:n}); }
     const miss=artMissing(vals,!!f.img).filter(m=>!(dn&&m==="EAN")); const hard=miss.filter(m=>["Name","Verkaufspreis","Einkaufspreis","Produktkategorie","Lieferant","Lieferanten-Nr.","Steuer"].includes(m));
@@ -2654,13 +2661,21 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     if(vals.vk!=null&&vals.ek!=null&&vals.vk/1.2<vals.ek) return open(`VK ${String(vals.vk).replace(".",",")} € liegt unter dem EK ${String(vals.ek).replace(".",",")} € (netto). Bitte in der App prüfen, App geöffnet.`);
     await put({ok:false,done:false,msg:"prüfe Dubletten"}); const [dp]=await artDupes([vals]); const h=artHard(dp);
     if(h.length) return put({ok:false,msg:`Gibt es in etron schon: „${h[0].name}“ (ID ${h[0].id}, ${h[0].why||"gleiche Nummer/EAN"}). Nichts angelegt.`,link:ART.ebase?`${ART.ebase}/web#id=${+h[0].id}&model=product.product&view_type=form`:""});
-    await put({ok:false,done:false,msg:"lege an"}); const img=f.img?await artImage(f.img):null; const res=await artCreate(vals,img);
+    // Prüfung vor dem Anlegen (Tommy, 30.11.): Kategorien auf der Lieferantenseite zeigen, dort korrigieren, dann „Jetzt anlegen“
+    const P={vals,img:f.img||"",miss,t:Date.now()}; if(it.confirm){ artAutoApply(P,it); return await artAutoCreate(url,P,put); }
+    (ART.autoPend=ART.autoPend||{})[url]=P;
+    return put({ok:false,done:true,preview:{name:vals.name,categ:String(vals.categ||""),pub:String(vals.pub||""),vk:vals.vk,ek:vals.ek,img:!!f.img,miss:miss.slice(0,8)},msg:"Bitte Kategorien prüfen und dann „Jetzt anlegen“ klicken."}); }
+  catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); }
+  finally{ ART.f=saved; } }
+const artAutoApply = (P,it) => { if(it.categ!=null) P.vals.categ=it.categ?String(it.categ):""; if(it.pub!=null) P.vals.pub=it.pub?String(it.pub):""; };
+async function artAutoCreate(url,P,put){ const {vals,miss}=P; try{
+    await put({ok:false,done:false,msg:"lege an"}); const img=P.img?await artImage(P.img):null; const res=await artCreate(vals,img);
     if(!res.id) return put({ok:false,msg:"etron hat keine Artikel-ID zurückgegeben. Bitte in etron prüfen, nicht nochmal klicken."});
     dlog("INFO",`Direkt angelegt: ID ${res.id}`);
     const vt=vals.vk!=null&&vals.ek!=null?(()=>{ const net=vals.vk/1.2, m=net-vals.ek; return `, Marge ${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)`; })():"";
-    return put({ok:true,msg:`✓ In etron angelegt: „${vals.name}“ (ID ${res.id}${res.code?", Art.-Nr. "+res.code:""}), VK ${String(vals.vk).replace(".",",")} €${vt}${img?", mit Bild":", ohne Bild"}${miss.length?". Ohne: "+miss.join(", "):""}.${artAttrNote(res)}`,link:res.link||""}); }
-  catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); }
-  finally{ ART.f=saved; } }
+    const cn=(ART.lists?.cat||[]).find(x=>String(x.id)===String(vals.categ))?.name||"", pn=(ART.lists?.pub||[]).find(x=>String(x.id)===String(vals.pub))?.name||"";
+    return put({ok:true,msg:`✓ In etron angelegt: „${vals.name}“ (ID ${res.id}${res.code?", Art.-Nr. "+res.code:""}), VK ${String(vals.vk).replace(".",",")} €${vt}${img?", mit Bild":", ohne Bild"}${cn?", Kategorie "+cn:""}${pn?", Webshop "+pn:", ohne Webshop-Kategorie"}${miss.length?". Ohne: "+miss.join(", "):""}.${artAttrNote(res)}`,link:res.link||""}); }
+  catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); } }
 // Blackfire-Suche (Erweiterung 1.13): erst EAN, dann Lieferanten-Nr.; Treffer mit passender EAN/Nr. bevorzugen
 async function artBfFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1[3-9]|[2-9]\d)/.test(ext)) throw new Error("Für die Blackfire-Suche braucht es Erweiterung 1.13.");
   const cache=(ART.bfQ=ART.bfQ||{}), base=location.hostname==="localhost"?"http://127.0.0.1:8792/bf/":"";
@@ -2682,6 +2697,8 @@ async function artAsmFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true
 // Asmodee-Vorgaben (Tommy, 30.11.): Produktkategorie „Brettspiele LCG“, Webshop „Brettspiele“; nur für Spiele (Spieleranzahl o. ä. angegeben), Zubehör (z. B. Gamegenic) und TCG behalten die normale Zuordnung
 // Games-Workshop-Kategorien nie für Asmodee (Tommy, 30.11.: „Der Herr der Ringe: Duell um Mittelerde“ landete bei GW Middle-earth)
 const ASM_NOGW = /games\s*workshop|warhammer|middle-?earth|tabletop/i, artAsmPubFix = id => { const x=(ART.lists?.pub||[]).find(p=>String(p.id)===String(id)); return x&&ASM_NOGW.test(x.name)?"":id; };
+// Vorschlag für die Auswahl am Knopf (nur nach Name/Seite); was dort gewählt ist, wird beim Anlegen verwendet
+function artPubGuess(url,name){ name=String(name||""); let p=artAutoPub(name); if(isAsm(url)){ p=artAsmPubFix(p); if(!ART_TYPES.some(([re])=>re.test(name))){ const a=artAsmCateg(name,true); if(a&&a.pub) p=a.pub; } } return p; }
 function artAsmCateg(name,board){ if(!board||ART_GAMES.some(g=>!g.test("games workshop")&&g.test(String(name||"")))) return null; const c=(ART.lists?.cat||[]).find(x=>/brettspiele\s*lcg/i.test(x.name)), p=(ART.lists?.pub||[]).find(x=>/^\s*brettspiele\s*$/i.test(String(x.name).split("/").pop()))||(ART.lists?.pub||[]).find(x=>/brettspiel/i.test(x.name));
   return {categ:c?String(c.id):"",pub:p?String(p.id):""}; }
 // Verantwortliche Person: GPSR-Reiter, sonst gemerkt je Verlag, sonst (leer =) Lieferant
@@ -2798,6 +2815,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       else { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; got.push("resp"); } }
       const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.bOn=!!dn; f.bName=dn?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
       // VK vom Knopf auf der Lieferantenseite (Tommy, 29.11.); bei Decks usw. ist er je Stück
+      if(ART.pendPub){ f.pub=ART.pendPub; ART.pubAuto=""; ART.pendPub=null; }
       if(ART.pendVk){ const pv0=String(ART.pendVk).replace(".",","); if(dn&&artDispUnit(f.name)!=="Booster") f.bVk=pv0; else { f.vk=pv0; const i=got.indexOf("vk"); if(i>=0) got.splice(i,1); got.push("vkBtn"); } ART.pendVk=null; }
       const nm={name:"Name",ean:"EAN",supcode:bf?"Blackfire-Nr.":cube?"Cubegolem-Nr.":asm?"Asmodee-Nr. (SKU)":"heo-Nr.",desc:"Langtext",img:"Bild",release:"Release",resp:`Verantwortliche Person ${esc(f.respName||"")}${rpVia?` (aus ${rpVia})`:""}`,mfrNo:asm?"Herstellercode = SKU":`Herstellernummer ${esc(o.mfrNo||"")} (wird Herstellercode)`,vk:"Verkaufspreis (UVP, aufgerundet)",vkBtn:"Verkaufspreis (von dir eingetragen)",ek:"Einkaufspreis"};
       ART.scrSt = got.length ? `<span class="ok">✓ Übernommen: ${got.map(k=>nm[k]).join(", ")}.</span> Bitte alles prüfen.${dn?` Display mit ${dn} Boostern erkannt (siehe unten).`:""}${o.ek==null&&o.ekList==null?` Kein Einkaufspreis gefunden (bei ${sn} angemeldet?).`:""}${o.vk==null&&!got.includes("vkBtn")?" Keine UVP gefunden, Verkaufspreis bitte selbst eintragen.":""}${o.staffel?` <b>Staffelrabatt:</b> ${esc(o.staffel)} (übernommen ist der Preis für 1 Stück).`:""}${bf&&!o.ean?" Keine EAN gefunden (Reiter „Specifications“), bitte prüfen.":""}${asm?artAsmNote(o,f):""}`
@@ -3147,7 +3165,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
       if(L.asm&&!r.url&&(r.ean||r.supcode)){ r.st="… suche bei Asmodee"; drawArtList(); try{ const h=await artAsmFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Asmodee nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
       if(L.wpn&&!r.url&&(r.wotcEan||r.ean)){ r.st="… suche bei Cubegolem"; drawArtList(); try{ const h=await artCubeFind(r); if(h){ r.url=h; r.urlAuto=true; } else r.st='<span class="bad">bei Cubegolem nicht gefunden, bitte Link selbst einfügen</span> '; }catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung|nicht angemeldet/.test(e.message||"")){ L.stop=true; toast(e.message,8000); } } drawArtList(); }
       const url=r.url||(!L.wpn&&!L.asm&&!L.bf&&r.supcode?HEO_URL(r.supcode):""); if(!url){ continue; } r.st=`… lese ${supOfUrl(url)}-Seite`; drawArtList();
-      try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.staffel) r.staffel=o.staffel; if(o.maker) r.maker=o.maker; if(isBf(url)&&o.supcode){ if(r.supcode&&r.supcode!==o.supcode&&!r.mfrNo) r.mfrNo=r.supcode; r.supcode=o.supcode; if(o.mfrNo) r.mfrNo=o.mfrNo; } if(isAsm(url)){ if(o.supcode) r.supcode=o.supcode; r.mfrNo=o.mfrNo||r.supcode||""; r.attrs=o.attrs||[]; r.gpsrName=o.gpsrName||""; if(o.ekList!=null){ r.ekList=o.ekList; r.disc=o.disc; r.ek=o.ekNet; } if(o.staffel) r.staffel=o.staffel; else if(/VE-Rabatt/.test(r.staffel||"")) r.staffel=""; r.asm=true; r.pub=artAsmPubFix(r.pub); if(r.pubAuto) r.pubAuto=artAsmPubFix(r.pubAuto); const ac=artAsmCateg(r.name,o.board); if(ac){ if(ac.categ) r.categ=ac.categ; if(ac.pub) r.pub=ac.pub; } }
+      try{ const o=await artScrape(url); if(r.wpn){ if(o.supcode&&!r.supcode) r.supcode=o.supcode; if(r.ek==null&&o.ekList==null&&o.ek!=null) r.ek=o.ek; if(!r.ean&&o.ean) r.ean=o.ean; } else { if(o.name&&!/loading/i.test(o.name)){ r.name=o.name; r.full=true; } if(o.ean) r.ean=o.ean; } if(o.vk!=null&&r.vk==null) r.vk=vkRound(o.vk); if(o.release&&!r.release) r.release=o.release; if(r.ekList==null&&o.ekList!=null){ r.ekList=o.ekList; if(o.disc!=null) r.disc=o.disc; r.ek=o.ekNet??r.ek; } if(o.staffel) r.staffel=o.staffel; if(o.maker) r.maker=o.maker; if(isBf(url)&&o.supcode){ if(r.supcode&&r.supcode!==o.supcode&&!r.mfrNo) r.mfrNo=r.supcode; r.supcode=o.supcode; if(o.mfrNo) r.mfrNo=o.mfrNo; } if(isAsm(url)){ if(o.supcode) r.supcode=o.supcode; r.mfrNo=o.mfrNo||r.supcode||""; r.attrs=o.attrs||[]; r.gpsrName=o.gpsrName||""; if(o.ekList!=null){ r.ekList=o.ekList; r.disc=o.disc; r.ek=o.ekNet; } if(o.staffel) r.staffel=o.staffel; else if(/VE-Rabatt/.test(r.staffel||"")) r.staffel=""; r.asm=true; if(!r.pubSet) r.pub=artAsmPubFix(r.pub); if(r.pubAuto) r.pubAuto=artAsmPubFix(r.pubAuto); const ac=artAsmCateg(r.name,o.board); if(ac){ if(ac.categ) r.categ=ac.categ; if(ac.pub&&!r.pubSet) r.pub=ac.pub; } }
         if(o.img) r.img=o.img; if(o.desc) r.desc=o.desc; r.pairs=o.pairs; r.textHead=o.textHead;
         r.st=o.unavail?`<span class="bad">beim Lieferanten nicht mehr verfügbar${o.vk==null?", VK bitte selbst eintragen":""}</span> `:o.name||o.ean?'<span class="ok">✓ Details</span> ':(o.login?'<span class="bad">bei heo nicht angemeldet?</span> ':'<span class="bad">keine Daten gefunden</span> '); if(o.name||o.ean) ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; if(/Erweiterung/.test(e.message||"")){ L.stop=true; } }

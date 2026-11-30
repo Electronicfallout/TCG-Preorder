@@ -17,13 +17,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
   (async () => {
     const o = await chrome.storage.local.get('q'); const q = Array.isArray(o.q) ? o.q : [];
-    const vk = Number(msg.vk); const it = { url: msg.url, name: String(msg.name || '').slice(0, 200), mode: msg.mode === 'list' ? 'list' : 'one', t: Date.now(), ...(vk > 0 && vk < 100000 ? { vk: Math.round(vk * 100) / 100 } : {}) };
-    const old = q.find((x) => x.url === it.url && x.mode === it.mode); if (old) { if (it.vk) old.vk = it.vk; } else q.push(it); await chrome.storage.local.set({ q: q.slice(-200) });
+    const vk = Number(msg.vk); const it = { url: msg.url, name: String(msg.name || '').slice(0, 200), mode: msg.mode === 'list' ? 'list' : 'one', t: Date.now(), ...(vk > 0 && vk < 100000 ? { vk: Math.round(vk * 100) / 100 } : {}), ...(/^\d{1,9}$/.test(String(msg.pub || '')) ? { pub: +msg.pub } : {}), ...(msg.pub === 0 ? { pub: 0 } : {}), ...(/^\d{1,9}$/.test(String(msg.categ || '')) ? { categ: +msg.categ } : {}), ...(msg.confirm ? { confirm: true } : {}) };
+    const old = q.find((x) => x.url === it.url && x.mode === it.mode); if (old) { if (it.vk) old.vk = it.vk; for (const k of ['pub', 'categ', 'confirm']) if (it[k] != null) old[k] = it[k]; } else q.push(it); await chrome.storage.local.set({ q: q.slice(-200) });
     const n = q.filter((x) => x.mode === 'list').length;
     // 1.15: „Direkt anlegen“ (Schalter in der App): App-Tab legt im Hintergrund an, die Seite zeigt nur das Ergebnis
     const cfg = await chrome.storage.local.get('auto');
     if (it.mode === 'one' && cfg.auto) {
-      it.mode = 'auto'; const q2 = (await chrome.storage.local.get('q')).q || []; const x = q2.find((y) => y.url === it.url && y.mode === 'one'); if (x) { x.mode = 'auto'; if (it.vk) x.vk = it.vk; } await chrome.storage.local.set({ q: q2 });
+      it.mode = 'auto'; const q2 = (await chrome.storage.local.get('q')).q || []; const x = q2.find((y) => y.url === it.url && y.mode === 'one'); if (x) { x.mode = 'auto'; if (it.vk) x.vk = it.vk; for (const k of ['pub', 'categ', 'confirm']) if (it[k] != null) x[k] = it[k]; else delete x[k]; } await chrome.storage.local.set({ q: q2 });
       const r0 = (await chrome.storage.local.get('res')).res || {}; delete r0[it.url]; await chrome.storage.local.set({ res: r0 });
       const tabs = await chrome.tabs.query({ url: APP_URL + '*' }); const t = tabs[0];
       if (t) { try { await chrome.scripting.executeScript({ target: { tabId: t.id }, world: 'MAIN', func: () => { if (window.vbExtKick) window.vbExtKick(); } }); } catch (e) {} }
@@ -39,6 +39,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   })().catch((e) => reply({ error: String(e && e.message || e) }));
   return true;
 });
+// 1.25: Webshop-Kategorie am Knopf (Tommy, 30.11.): Liste kommt von der App, Vorschlag berechnet die App (Warteschlange, Modus „guess“)
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || sender.id !== chrome.runtime.id) return;
+  if (msg.type === 'pubs_get') { chrome.storage.local.get(['pubs', 'cats']).then((o) => reply({ pubs: Array.isArray(o.pubs) ? o.pubs : [], cats: Array.isArray(o.cats) ? o.cats : [] }), () => reply({ pubs: [], cats: [] })); return true; }
+  if (msg.type === 'guess_get' && typeof msg.url === 'string') { chrome.storage.local.get('g').then((o) => reply(((o.g || {})[msg.url]) || null), () => reply(null)); return true; }
+  if (msg.type === 'guess_req' && typeof msg.url === 'string' && PRODUCT_URL.test(msg.url)) {
+    (async () => { const q = (await chrome.storage.local.get('q')).q || []; if (!q.some((x) => x.url === msg.url && x.mode === 'guess')) q.push({ url: msg.url, name: String(msg.name || '').slice(0, 200), mode: 'guess', t: Date.now() }); await chrome.storage.local.set({ q: q.slice(-200) });
+      const tabs = await chrome.tabs.query({ url: APP_URL + '*' }); const t = tabs[0]; if (t) { try { await chrome.scripting.executeScript({ target: { tabId: t.id }, world: 'MAIN', func: () => { if (window.vbExtKick) window.vbExtKick(); } }); } catch (e) {} }
+      reply({ ok: true, app: !!t }); })().catch(() => reply({ ok: false })); return true; }
+});
 // 1.15: Ergebnis der Direkt-Anlage für die Lieferantenseite
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'result_get' || sender.id !== chrome.runtime.id || typeof msg.url !== 'string') return;
@@ -49,10 +59,14 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
   if (!ALLOWED_ORIGINS.includes(origin)) { reply({ error: 'Herkunft nicht erlaubt' }); return; }
   if (msg && msg.type === 'hello') { reply({ ok: true, version: chrome.runtime.getManifest().version }); return; }
-  if (msg && msg.type === 'cfg') { chrome.storage.local.set({ auto: !!msg.auto }).then(() => reply({ ok: true }), (e) => reply({ error: String(e) })); return true; }
+  if (msg && msg.type === 'guess_put') { if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
+    (async () => { const g = (await chrome.storage.local.get('g')).g || {}; for (const k of Object.keys(g)) if (Date.now() - (g[k].t || 0) > 86400e3) delete g[k]; g[msg.url] = { pub: /^\d{1,9}$/.test(String(msg.pub || '')) ? +msg.pub : 0, t: Date.now() }; await chrome.storage.local.set({ g }); reply({ ok: true }); })().catch((e) => reply({ error: String(e) })); return true; }
+  if (msg && msg.type === 'cfg') { const L = (a) => Array.isArray(a) ? a.slice(0, 800).map((x) => ({ id: +x.id || 0, name: String(x.name || '').slice(0, 120) })).filter((x) => x.id > 0) : null, pubs = L(msg.pubs), cats = L(msg.cats);
+    chrome.storage.local.set({ auto: !!msg.auto, ...(pubs ? { pubs } : {}), ...(cats ? { cats } : {}) }).then(() => reply({ ok: true }), (e) => reply({ error: String(e) })); return true; }
   if (msg && msg.type === 'result_put') { if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
     (async () => { const o = await chrome.storage.local.get('res'); const res = o.res || {}; for (const k of Object.keys(res)) if (Date.now() - (res[k].t || 0) > 3600e3) delete res[k];
-      res[msg.url] = { ok: !!msg.ok, done: msg.done !== false, msg: String(msg.msg || '').slice(0, 400), link: typeof msg.link === 'string' && /^https:\/\//.test(msg.link) ? msg.link.slice(0, 300) : '', t: Date.now() }; await chrome.storage.local.set({ res });
+      const pv = msg.preview && typeof msg.preview === 'object' ? { name: String(msg.preview.name || '').slice(0, 200), categ: String(msg.preview.categ || '').replace(/\D/g, '').slice(0, 9), pub: String(msg.preview.pub || '').replace(/\D/g, '').slice(0, 9), vk: Number(msg.preview.vk) || null, ek: Number(msg.preview.ek) || null, img: !!msg.preview.img, miss: Array.isArray(msg.preview.miss) ? msg.preview.miss.slice(0, 8).map((x) => String(x).slice(0, 40)) : [] } : null;
+      res[msg.url] = { ok: !!msg.ok, done: msg.done !== false, ...(pv ? { preview: pv } : {}), msg: String(msg.msg || '').slice(0, 400), link: typeof msg.link === 'string' && /^https:\/\//.test(msg.link) ? msg.link.slice(0, 300) : '', t: Date.now() }; await chrome.storage.local.set({ res });
       if (msg.open) { const tabs = await chrome.tabs.query({ url: APP_URL + '*' }); const t = tabs[0]; if (t) { await chrome.tabs.update(t.id, { active: true }); try { await chrome.windows.update(t.windowId, { focused: true }); } catch (e) {} } }
       reply({ ok: true }); })().catch((e) => reply({ error: String(e) })); return true; }
   if (msg && msg.type === 'queue_take') { chrome.storage.local.get('q').then(async (o) => { const q = Array.isArray(o.q) ? o.q : []; if (q.length) await chrome.storage.local.set({ q: [] }); reply({ items: q }); }, (e) => reply({ error: String(e) })); return true; }
