@@ -2678,7 +2678,7 @@ function artWords(name){ const w=[...new Set(String(name).toLowerCase().normaliz
   return w.sort((a,b)=>b.length-a.length).slice(0,4); }
 // Kategorie nach Marke: die Kategorie, deren letzter Teil (z. B. „Ultimate Guard“) im Artikelnamen vorkommt; bei mehreren die längste, bei Gleichstand „Zubehör“ bevorzugt
 // Kürzel im Namen auch ausgeschrieben suchen (Tommy, 29.11.: „MTG - Secret Lair“ landete bei Yu-Gi-Oh!)
-const artAlias = name => { const t=String(name||""); return t+(/\bMTG\b/i.test(t)?" Magic Magic: The Gathering":"")+(/\bYGO\b/i.test(t)?" Yu-Gi-Oh! Yugioh":"")+(/pok[eé]mon/i.test(t)?" Pokemon Pokémon":"")+(/\bOP\d|\bOne Piece/i.test(t)?" One Piece":""); };
+const artAlias = name => { const t=String(name||""); return t+(/\bMTG\b/i.test(t)?" Magic Magic: The Gathering":"")+(/\bYGO\b/i.test(t)?" Yu-Gi-Oh! Yugioh":"")+(/pok[eé]mon|\bPKM\b/i.test(t)?" Pokemon Pokémon":"") /* Amigo: „PKM“ = Pokémon (Tommy, 30.11.) */+(/\bOP\d|\bOne Piece/i.test(t)?" One Piece":""); };
 function artAutoCateg(name){ const n=" "+artAlias(name).toLowerCase()+" "; let best=null, bl=0;
   for(const x of ART.lists?.cat||[]){ const seg=String(x.name).split("/").pop().trim().toLowerCase(); if(seg.length<4) continue;
     // ganzer Name (z. B. „ultimate guard“) oder erstes Wort (z. B. „Magic“ aus „Magic Neuware“, Tommy 29.11.)
