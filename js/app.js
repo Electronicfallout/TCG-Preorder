@@ -2258,7 +2258,7 @@ function artPickFor(url){ if(isAsm(url)) return artPickSup(/asmodee/i); if(isBf(
 const isWpn = u => /^https:\/\/wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\//i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/wpn\//.test(String(u||"")));
 function artPickSup(re){ const h=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>re.test(x.name)); if(h){ ART.f.supplier=String(h.id); artDefSave({supplier:ART.f.supplier}); return true; } return false; }
 // Display erkennen: „… Booster Display (30 Boosters)“ → 30
-function artDispN(o){ const nm=String(o.name||""), all=[nm,String(o.url||""),...(o.pairs||[]).map(p=>p.join(" "))].join(" \n ");
+function artDispN(o){ const nm=String(o.name||""), all=[nm,String(o.url||""),...(o.pairs||[]).map(p=>p.join(" ")),String(o.desc||"").replace(/<[^>]*>/g," ").slice(0,3000)].join(" \n ");
   if(!/display/i.test(nm+" "+(o.url||""))) return 0; const m=all.match(/(\d{1,3})\s*(?:x\s*)?(?:-\s*)?(?:booster|packs?\b|päckchen|decks?\b|tins?\b|bundles?\b|blister)/i); const n=m?+m[1]:0; return n>=2&&n<=200?n:0; }
 // passender Booster zum Display in der Liste: „… Booster - EN“ oder „… Booster Pack - EN“ (WPN)
 const artIsBoosterOf = (b, d) => { const bn=artBoosterName(d); return [bn, bn.replace(/\bBooster\b(?!\s*Pack)/i,"Booster Pack")].some(x=>norm(x)===norm(b)); };
@@ -2869,7 +2869,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       f.attrs=o.attrs||[]; f.maker=o.maker||""; let rpVia="";
       if(asm){ f.pub=artAsmPubFix(f.pub); ART.pubAuto=f.pub; const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ) f.categ=ac.categ; if(ac.pub){ f.pub=ac.pub; ART.pubAuto=ac.pub; } } f.resp=""; f.respName=""; const rp=await artAsmResp(o,f.name); if(rp){ f.resp=String(rp.id); f.respName=rp.name; rpVia=rp.via; got.push("resp"); } }
       else { const rp=await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; got.push("resp"); } }
-      const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.dispAsk=!dn&&artIsTcgDisplay(f.name); f.bOn=!!dn; f.bName=dn||f.dispAsk?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
+      const dn=artDispN({...o,url}); f.dispN=dn?String(dn):""; f.dispAsk=!dn&&artIsTcgDisplay(f.name); f.bOn=!!dn||f.dispAsk; /* TCG-Display ohne erkannte Anzahl: Booster + Set vorausgewählt, die App verlangt die Anzahl (Tommy, 30.11.: Riftbound Legacy Booster Display wurde ohne Set angelegt) */ f.bName=dn||f.dispAsk?artBoosterName(f.name):""; f.bEan=""; f.bVk=""; ART.wpn=null; ART.setRef="";
       // VK vom Knopf auf der Lieferantenseite (Tommy, 29.11.); bei Decks usw. ist er je Stück
       if(ART.pendPub){ f.pub=ART.pendPub; ART.pubAuto=""; ART.pendPub=null; } f.pub2=artAutoPub2(f.name,f.pub); ART.pub2Auto=f.pub2;
       if(ART.pendVk){ const pv0=String(ART.pendVk).replace(".",","); if(dn&&artDispUnit(f.name)!=="Booster") f.bVk=pv0; else { f.vk=pv0; const i=got.indexOf("vk"); if(i>=0) got.splice(i,1); got.push("vkBtn"); } ART.pendVk=null; }
