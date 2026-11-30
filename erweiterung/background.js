@@ -164,8 +164,8 @@ function gwPage(ss, go) { // läuft in der GW-Seite
     S.t = Date.now(); return { step: 'search' }; }
   const esc = ss.replace(/[-]/g, '\\-'), re = new RegExp('(^|[^0-9A-Z])' + esc + '($|[^0-9])', 'i');
   const D = /(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})\s*(AM|PM)?)?/i, cards = [], seen = new Set();
-  for (const dl of document.querySelectorAll('a,button,[role=button],span,div,p')) { if (dl.querySelectorAll('*').length > 6) continue; const lt = T(dl); const m = lt.match(/^download\s*(jpe?g|png)$/i); if (!m || !vis(dl)) continue; if (dl.parentElement && /^download\s*(jpe?g|png)$/i.test(T(dl.parentElement)) && dl.parentElement.matches('a,button,[role=button]')) continue;
-    let box = dl.parentElement; for (let i = 0; i < 6 && box && !D.test(T(box)); i++) box = box.parentElement; if (!box) continue;
+  for (const dl of document.querySelectorAll('a,button,[role=button],span,div,p')) { if (!dl.matches('a,button,[role=button]') && dl.querySelectorAll('*').length > 6) continue; const lt = T(dl); if (lt.length > 40) continue; const m = lt.match(/download\s*(jpe?g|png)/i); if (!m || !vis(dl)) continue; if (dl.parentElement && /^download\s*(jpe?g|png)$/i.test(T(dl.parentElement)) && dl.parentElement.matches('a,button,[role=button]')) continue;
+    let box = dl.closest('[class*="media-tile" i]:not(a)'); if (!box || !D.test(T(box))) { box = dl.parentElement; for (let i = 0; i < 6 && box && !D.test(T(box)); i++) box = box.parentElement; } if (!box) continue;
     const tx = T(box), dm = tx.match(D), title = tx.replace(D, '').replace(/download\s*(jpe?g|png)/ig, '').trim();
     const href = dl.href || (dl.closest('a[href]') || {}).href || dl.getAttribute('data-href') || dl.getAttribute('data-url') || dl.getAttribute('data-src') || (dl.closest('a') || {}).href || '';
     const im0 = box.querySelector('img') || {}; const img = ((im0.srcset || '').split(',').pop().trim().split(' ')[0]) || im0.currentSrc || im0.src || ''; const key = href || img || title; if (seen.has(key)) continue; seen.add(key);
