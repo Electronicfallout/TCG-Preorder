@@ -1071,15 +1071,28 @@ const EW_ACTIONS = {
     const sp=[...new Set(cust.map(x=>x.pid))]; let stock={}; for(let i=0;i<sp.length;i+=300){ try{ for(const x of ewList(await ewCall(c,"GET","/search_read/product.product",{domain:[["id","in",sp.slice(i,i+300)]],fields:["id","qty_available"],limit:300}))) stock[x.id]=+x.qty_available||0; }catch(e){} }
     return {cust,stock,soErr,po:po.map(x=>({name:x.name,date:String(x.date_order||"").slice(0,10),state:x.state})), rfq:pl.filter(l=>t0(l.product_id)).map(l=>({pid:t0(l.product_id),pname:nm(l.product_id),qty:+l.product_qty||0,po:nm(l.order_id)})),
       back:mv.map(m=>({pid:t0(m.product_id),pname:nm(m.product_id),qty:Math.max(0,(+m.product_uom_qty||0)-(+m.quantity_done||0)),ref:String(m.reference||""),origin:String(m.origin||""),date:String(m.create_date||m.date||"").slice(0,10)})).filter(x=>x.qty>0&&x.pid),mvErr}; },
+  // Asmodee-Preisliste (Tommy, 30.11.): passende etron-Artikel über Lief.-Nr. (Einkaufszeile), Herstellercode oder EAN lesen
+  async asm_prices(c,b){ const sup=parseInt(b.supplier,10); if(!(sup>0)) throw new Error("Lieferant Asmodee fehlt"); const t0=v=>Array.isArray(v)?v[0]:v, nm=v=>Array.isArray(v)?String(v[1]||""):"";
+    const S=[...new Set((b.skus||[]).map(x=>ewStr(x,40)).filter(Boolean))].slice(0,3000), E=[...new Set((b.eans||[]).map(x=>ewStr(x,20)).filter(x=>/^\d{8,14}$/.test(x)))].slice(0,3000);
+    const hf=/^[a-z_][a-z0-9_]{1,60}$/.test(String(b.hf||""))?b.hf:"", siF=["id","product_tmpl_id","product_code","price",...(b.disc?["discount"]:[])];
+    const si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["partner_id","=",sup]],fields:siF,limit:8000}));
+    const T=[...new Set(si.filter(l=>S.includes(String(l.product_code||"").trim())).map(l=>t0(l.product_tmpl_id)))], A=["active","=",true], pp=new Map(), PF=["id","product_tmpl_id","name","barcode","list_price","standard_price","qty_available",...(hf?[hf]:[])];
+    const q=async d=>{ for(const x of ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,d],fields:PF,limit:2000}))) pp.set(x.id,x); };
+    for(let i=0;i<T.length;i+=300) await q(["product_tmpl_id","in",T.slice(i,i+300)]);
+    for(let i=0;i<E.length;i+=300) await q(["barcode","in",E.slice(i,i+300)]);
+    if(hf) for(let i=0;i<S.length;i+=300){ try{ await q([hf,"in",S.slice(i,i+300)]); }catch(e){} }
+    const items=[...pp.values()].map(p=>{ const tid=t0(p.product_tmpl_id), l=si.find(x=>t0(x.product_tmpl_id)===tid); return {id:p.id,tid,name:ewStr(p.name,160),ean:String(p.barcode||""),herst:hf?String(p[hf]||""):"",vk:+p.list_price||0,ek:+p.standard_price||0,qty:+p.qty_available||0,line:l?{id:l.id,code:String(l.product_code||"").trim(),price:+l.price||0,disc:l.discount!=null?+l.discount:null}:null}; });
+    const seen=new Set(items.map(x=>x.tid)), other=[...new Map(si.filter(l=>!seen.has(t0(l.product_tmpl_id))).map(l=>[t0(l.product_tmpl_id),{tid:t0(l.product_tmpl_id),name:ewStr(nm(l.product_tmpl_id),160),code:String(l.product_code||"").trim()}])).values()];
+    return {items,other}; },
   async art_noimg(c,b){ const ids=(b.ids||[]).map(x=>parseInt(x,10)).filter(x=>x>0).slice(0,60); if(!ids.length) return {ids:[]}; const A=["active","in",[true,false]];
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",ids]],fields:["id","image_128"],limit:100})); return {ids:pp.filter(x=>!x.image_128).map(x=>x.id),imgs:b.withImg?pp.filter(x=>x.image_128).map(x=>({id:x.id,img:String(x.image_128)})):undefined}; },
-  async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,code:ewStr(x.code,60),name:ewStr(x.name,200),herst:ewStr(x.herst,60),minq:parseInt(x.minq,10)>=0?Math.min(9999,parseInt(x.minq,10)):null})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
+  async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,ekList:typeof x.ekList==="number"&&x.ekList>=0?x.ekList:null,disc:typeof x.disc==="number"&&x.disc>=0&&x.disc<100?x.disc:null,code:ewStr(x.code,60),name:ewStr(x.name,200),herst:ewStr(x.herst,60),minq:parseInt(x.minq,10)>=0?Math.min(9999,parseInt(x.minq,10)):null})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
     const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v, sup=parseInt(b.supplier,10)||null;
     let route=null; if(its.some(x=>x.minq)){ try{ const R=ewList(await ewCall(c,"GET","/search_read/stock.route",{domain:["|",["name","ilike","einkauf"],["name","ilike","buy"]],fields:["id","name"],limit:5})); route=(R.find(r=>/^einkauf|^buy$/i.test(r.name))||R[0]||{}).id||null; }catch(e){} }
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",its.map(x=>x.id)]],fields:["id","product_tmpl_id","name","list_price","standard_price","active"],limit:200}));
     // Herstellercode (z. B. GW „98-05 DE“, Tommy 29.11.) nur wenn das Feld bekannt ist
     const hf=/^[a-z_][a-z0-9_]{1,60}$/.test(String(b.hf||""))?b.hf:""; let HT={}; if(hf&&its.some(x=>x.herst)){ try{ for(const t of ewList(await ewCall(c,"GET","/search_read/product.template",{domain:[["id","in",pp.map(p=>t0(p.product_tmpl_id))]],fields:["id",hf],limit:200}))) HT[t.id]=t[hf]||""; }catch(e){} }
-    let si=[]; if(sup){ try{ si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","in",pp.map(p=>t0(p.product_tmpl_id))]],fields:["id","product_tmpl_id","price","product_code"],limit:400})); }catch(e){} }
+    let si=[]; if(sup){ try{ si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","in",pp.map(p=>t0(p.product_tmpl_id))]],fields:["id","product_tmpl_id","price","product_code",...(b.discF?["discount"]:[])],limit:400})); }catch(e){} }
     const out=[]; for(const x of its){ const p=pp.find(q=>q.id===x.id); if(!p){ out.push({id:x.id,err:"nicht gefunden"}); continue; } const tid=t0(p.product_tmpl_id), w={}, ch=[];
       if(x.vk!=null&&Math.abs((p.list_price||0)-x.vk)>=0.005){ w.list_price=x.vk; ch.push("VK"); } if(x.ek!=null&&Math.abs((p.standard_price||0)-x.ek)>=0.005){ w.standard_price=x.ek; ch.push("EK"); }
       // Name (nur wenn gewünscht) und Mindestbestand = Nachbestellregel „Min.“ (Tommy, 29.11.)
@@ -1093,7 +1106,7 @@ const EW_ACTIONS = {
             const diff=!op||op.active===false||Math.abs((op.product_min_qty||0)-x.minq)>=0.5||want.route_id||want.supplier_id;
             if(diff){ opCh=op?(op.active===false?"Regel wieder aktiv, ":"")+`Min. ${op.product_min_qty} → ${x.minq}`:`neue Regel, Min. ${x.minq}`; if(want.route_id) opCh+=", Route Einkaufen"; if(want.supplier_id) opCh+=", Lieferant"; ch.push("Min");
               if(!b.dry){ try{ if(op) await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:[op.id],args:[want],kwargs:{}}); else await ewCall(c,"POST","/create/stock.warehouse.orderpoint",null,{values:{product_id:x.id,...want}}); }catch(e){ opCh="Fehler: "+String(e.message||e).slice(0,100); } } } } } }
-      const line=si.find(l=>t0(l.product_tmpl_id)===tid), lw={}; if(line&&x.ek!=null&&Math.abs((line.price||0)-x.ek)>=0.005) lw.price=x.ek; if(line&&x.code&&!line.product_code) lw.product_code=x.code;
+      const line=si.find(l=>t0(l.product_tmpl_id)===tid), lw={}; if(line&&x.ekList!=null){ if(Math.abs((line.price||0)-x.ekList)>=0.005) lw.price=x.ekList; if(b.discF&&x.disc!=null&&Math.abs((line.discount||0)-x.disc)>=0.005) lw.discount=x.disc; } else if(line&&x.ek!=null&&Math.abs((line.price||0)-x.ek)>=0.005) lw.price=x.ek; if(line&&x.code&&!line.product_code) lw.product_code=x.code;
       if(!b.dry){ if(Object.keys(w).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[w],kwargs:{}}); if(Object.keys(lw).length) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[line.id],args:[lw],kwargs:{}}); }
       out.push({id:x.id,name:ewStr(p.name,120),active:p.active!==false,oldVk:p.list_price,newVk:x.vk,oldEk:p.standard_price,newEk:x.ek,newName:x.name||"",oldHerst:hf&&(tid in HT)?String(HT[tid]||""):"",newHerst:x.herst||"",opCh,ch,line:!!line,lineCh:Object.keys(lw)}); }
     if(!b.dry) dlog("INFO",`Preisabgleich: ${out.filter(o=>o.ch?.length||o.lineCh?.length).length} Artikel geändert`);
@@ -2522,6 +2535,7 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row notgw" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
     <p class="muted notgw" id="art-wpnst">${ART.wpnSt||""}</p>
     <div id="art-gw" class="gwonly">${artGwHtml()}</div>${ART.G&&ART.tab!=="gw"?`<p class="note">Die GW-Liste (${ART.G.rows.length} Artikel) ist geladen: <a href="#gw">zum Reiter Games Workshop</a></p>`:""}
+    <div id="art-ap" class="notgw">${artApHtml()}</div>
     <div id="art-list">${artListHtml()}</div>
     <p class="notgw"><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p>
     ${sup?`<details class="notgw" id="art-fixd" ${ART.fix?"open":""}><summary><b>Lieferant korrigieren</b> <span class="muted">(Artikel mit falschem Lieferanten angelegt)</span></summary>
@@ -2919,6 +2933,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
         const em=artGwEanMapRead(wb); if(em){ store("vb.gwean",JSON.stringify(em.map)); let n=0; if(ART.G) for(const r of ART.G.rows){ const e=artGwEanFor(r,em.map); if(e&&r.ean!==e){ r.ean=e; r.checked=false; n++; } } if(ART.G&&n){ ART.G.checked=false; ART.G.compared=false; }
           toast(`${em.n} Einzel-EANs gespeichert${ART.G?`, ${n} Artikel der GW-Liste damit ergänzt. Bitte nochmal „Mit etron abgleichen“.`:". Sie werden bei der nächsten GW-Liste verwendet."}`,8000); render(); return; }
         rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:"",raw:true}); const ws0=wb.Sheets[wb.SheetNames[0]]; if(ws0&&ws0["!ref"]){ const R0=XLSX.utils.decode_range(ws0["!ref"]).s; rows.xlsx={buf:await file.arrayBuffer(),r0:R0.r,c0:R0.c}; } }
+      const ap=artApParse(rows); if(ap){ ART.AP={src:file.name,...ap,all:false}; if(!artPickSup(/asmodee/i)) toast("Bitte oben den Lieferanten Asmodee wählen."); render(); setTimeout(()=>$("#art-ap")?.scrollIntoView({block:"start"}),50); return; }
       const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,xlsx:rows.xlsx||null,ordCol:gw.ordCol,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); if(location.hash!=="#gw") location.hash="#gw"; else render(); return; }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
@@ -2939,7 +2954,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix();
       const bad=gw.rows.filter(r=>r.vk==null||r.ek==null); artPickSup(/games\s*workshop/i); artListSet(artGwListRows(gw.rows),"Games Workshop","eingefügte Zeilen"); $("#art-paste").value="";
       toast(`${gw.rows.length} GW-Zeile(n) übernommen${bad.length?`, bei ${bad.length} fehlt EK oder VK`:""}. Jetzt „Mit etron abgleichen“, dann „Ausgewählte anlegen“.`,7000); return; }
     const x=artTextRows(t); if(x) artListSet(x.rows,x.kind,"eingefügter Text"); else artListLoad(parseCsv(t),"eingefügter Text"); $("#art-paste").value=""; };
-  bindArtList(); bindGw(); }
+  bindArtList(); bindGw(); bindAp(); }
 
 // ---- Liste / Bestellung
 const ART_COLS = [["name","Name"],["supcode","Lieferanten-Art.-Nr."],["ean","EAN"],["ek","Einkaufspreis"],["vk","Verkaufspreis"],["qty","Menge"],["release","Release"]];
@@ -3202,6 +3217,47 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
       try{ const res=await etronCall("art_prices",{supplier:ART.f.supplier||"",hf:artMap().herst||"",items:part.map(r=>({id:r.pid,vk:r.pv.ch.includes("VK")?r.vk:null,ek:r.pv.ch.includes("EK")||r.pv.lineCh.length?r.ek:null,code:r.supcode,name:r.pv.ch.includes("Name")?r.name:"",herst:r.pv.ch.includes("Herstellercode")?r.ss:"",minq:r.pv.ch.includes("Min")?artGwMinQ(r):null}))}); for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ if(o.err) r.err=o.err; else { r.done=true; ok++; } } } }
       catch(e){ part.forEach(r=>r.err=String(e.message||e)); } }
     G.busy=false; G.st=`<span class="ok">✓ ${ok} Artikel in etron aktualisiert.</span>`; dlog("INFO",`GW-Preisabgleich: ${ok} Artikel aktualisiert`); draw(); };
+}
+// ===== Asmodee-Preisliste (Tommy, 30.11.): lagernde Artikel abgleichen, EK = Listenpreis − Rabatt, VK um dieselben % erhöhen, auf 0,50 € aufrunden, nie senken =====
+function artApParse(rows){ for(let h=0;h<Math.min(rows.length,15);h++){ const H=(rows[h]||[]).map(x=>String(x??"").trim()), f=re=>H.findIndex(x=>re.test(x));
+    const iS=f(/^artikel-?nr/i), iE=f(/^ean$/i), iOld=f(/^bis\s/i), iNew=f(/^ab\s/i); if(iS<0||iE<0||iOld<0||iNew<0) continue; const iN=f(/artikelname|bezeichnung/i), iV=f(/^verlag/i);
+    const num=v=>{ if(typeof v==="number") return v; const t=String(v??"").trim().replace(/[€\s]/g,""); if(!t) return null; const n=parseFloat(/,\d{1,2}$/.test(t)?t.replace(/\./g,"").replace(",","."):t.replace(/,/g,"")); return isFinite(n)?n:null; };
+    const out=[]; for(const r of rows.slice(h+1)){ const sku=String(r[iS]??"").trim(); if(!sku) continue; const o=num(r[iOld]), n=num(r[iNew]); if(n==null) continue;
+      out.push({sku,name:iN>=0?String(r[iN]??"").trim():"",ean:String(r[iE]??"").replace(/\D/g,""),verlag:iV>=0?String(r[iV]??"").trim():"",old:o,neu:n}); }
+    return out.length?{rows:out,colOld:H[iOld],colNew:H[iNew]}:null; } return null; }
+const vkHalfUp = x => Math.ceil(Math.round(x*100)/50-1e-9)/2;
+function artApCalc(){ const P=ART.AP; if(!P||!P.items) return []; const bySku=new Map(), byEan=new Map(); for(const r of P.rows){ bySku.set(r.sku.toUpperCase(),r); if(r.ean) byEan.set(r.ean,r); }
+  return P.items.map(it=>{ const r=(it.line&&bySku.get(it.line.code.toUpperCase()))||(it.herst&&bySku.get(it.herst.toUpperCase()))||(it.ean&&byEan.get(it.ean))||null; if(!r) return null;
+    const disc=it.line&&it.line.disc!=null?it.line.disc:11, ek=Math.round(r.neu*(1-disc/100)*100)/100, done=it.line?Math.abs(it.line.price-r.neu)<0.005:Math.abs(it.ek-ek)<0.005; /* ohne Asmodee-Einkaufszeile: aktuell, wenn der EK schon stimmt (sonst würde der VK bei jedem Lauf erneut steigen) */
+    const f=r.old>0?r.neu/r.old:1, vk=done||f<=1||!(it.vk>0)?it.vk:Math.max(it.vk,vkHalfUp(it.vk*f)); const ch=!done&&(Math.abs(vk-it.vk)>=0.005||Math.abs(ek-it.ek)>=0.005||!it.line||Math.abs(it.line.price-r.neu)>=0.005);
+    const net=vk/1.2, m=net-ek; return {it,r,disc,ek,vk,f,done,ch,marge:net>0?Math.round(m/net*100):null,key:String(it.id)}; }).filter(Boolean).sort((a,b)=>a.it.name.localeCompare(b.it.name,"de")); }
+function artApHtml(){ const P=ART.AP; if(!P) return ""; const busy=!!P.busy, C=artApCalc(), V=C.filter(e=>P.all||e.it.qty>0), todo=V.filter(e=>e.ch&&P.off?.[e.key]!==true&&!e.ok), eur=x=>x==null?"–":x.toFixed(2).replace(".",",");
+  return `<div class="card"><h2>Asmodee-Preisliste</h2><p class="muted">${esc(P.src)}: ${P.rows.length} Artikel (${esc(P.colOld)} → ${esc(P.colNew)}). EK = neuer Listenpreis − Rabatt der Einkaufszeile (sonst 11 %). VK steigt um dieselben % wie der Listenpreis, aufgerundet auf 0,50 €, wird nie gesenkt. Schon angepasste Artikel (Listenpreis in etron = neuer Preis) bleiben unverändert.</p>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><button type="button" class="pri" id="ap-chk" ${busy?"disabled":""}>Mit etron abgleichen</button><label class="row" style="gap:6px"><input type="checkbox" id="ap-all" ${P.all?"checked":""}> auch Artikel ohne Bestand</label>
+      ${P.items?`<button type="button" id="ap-go" ${busy||!todo.length?"disabled":""}>${todo.length} Artikel in etron ändern</button>`:""}${busy?`<button type="button" id="ap-stop">Anhalten</button>`:""}<button type="button" class="sm" id="ap-x" ${busy?"disabled":""}>Liste schließen</button></div>
+    ${P.st?`<p>${P.st}</p>`:""}
+    ${P.items?`<p class="muted">${V.length} Artikel${P.all?"":" mit Bestand"} gefunden, davon ${V.filter(e=>e.done).length} schon aktuell${C.length-V.length?`, ${C.length-V.length} ohne Bestand ausgeblendet`:""}.</p>
+    <div class="tablebox scroll" style="max-height:65vh"><table><thead><tr><th></th><th>Artikel</th><th>SKU</th><th>Bestand</th><th>Listenpreis</th><th>EK alt → neu</th><th>VK alt → neu</th><th>Marge</th></tr></thead><tbody>
+      ${V.map(e=>`<tr${e.ch?"":' class="dim"'}><td>${e.ch&&!e.ok?`<input type="checkbox" data-apon="${e.key}" ${P.off?.[e.key]?"":"checked"}>`:e.ok?'<span class="ok">✓</span>':""}</td><td>${esc(e.it.name)}${artLink(e.it.id)}${e.err?` <span class="bad">${esc(e.err)}</span>`:""}</td><td class="mono">${esc(e.r.sku)}</td><td>${e.it.qty}</td>
+        <td>${eur(e.r.old)} → ${eur(e.r.neu)} <span class="muted">${e.f!==1?(e.f>1?"+":"")+String(Math.round((e.f-1)*1000)/10).replace(".",",")+" %":""}</span>${e.done?' <span class="ok">schon aktuell</span>':""}</td>
+        <td>${eur(e.it.ek)} → <b>${eur(e.ek)}</b> <span class="muted">(−${String(e.disc).replace(".",",")} %)</span>${e.it.line?"":' <span class="bad">keine Asmodee-Einkaufszeile (nur über EAN gefunden, nicht vorausgewählt)</span>'}</td><td>${eur(e.it.vk)} → <b>${eur(e.vk)}</b></td><td>${e.marge!=null?`<span class="${e.marge<20?"bad":""}">${e.marge} %</span>`:"–"}</td></tr>`).join("")}</tbody></table></div>
+    ${P.other?.length?`<details><summary>${P.other.length} Asmodee-Artikel in etron stehen nicht in der Preisliste</summary><p class="muted">${P.other.slice(0,300).map(o=>esc(o.name)+(o.code?` (${esc(o.code)})`:"")).join(" · ")}${P.other.length>300?" …":""}</p></details>`:""}
+    ${P.unmatched?`<p class="muted">${P.unmatched} Zeilen der Preisliste haben in etron keinen Artikel (nicht angelegt).</p>`:""}`:""}</div>`; }
+function bindAp(){ const P=ART.AP; if(!P) return; const draw=()=>{ const el=$("#art-ap"); if(el){ el.innerHTML=artApHtml(); bindAp(); } };
+  const x=$("#ap-x"); if(x) x.onclick=()=>{ ART.AP=null; draw(); }; const a=$("#ap-all"); if(a) a.onchange=()=>{ P.all=a.checked; draw(); }; const st=$("#ap-stop"); if(st) st.onclick=()=>{ P.stop=true; };
+  app.querySelectorAll("[data-apon]").forEach(c=>c.onchange=()=>{ (P.off=P.off||{})[c.dataset.apon]=!c.checked; P.sure=false; const g=$("#ap-go"); if(g) g.textContent=`${artApCalc().filter(e=>(P.all||e.it.qty>0)&&e.ch&&P.off?.[e.key]!==true&&!e.ok).length} Artikel in etron ändern`; });
+  const ck=$("#ap-chk"); if(ck) ck.onclick=async()=>{ const sup=(ART.lists?.sup||[]).concat(ART.supX||[]).find(s=>/asmodee/i.test(s.name)); if(!sup) return toast("Lieferant „Asmodee“ in etron nicht gefunden (oben bei Lieferant suchen).",6000);
+    P.busy=true; P.st="… lese Asmodee-Artikel aus etron"; draw();
+    try{ const r=await etronCall("asm_prices",{supplier:sup.id,skus:P.rows.map(x=>x.sku),eans:P.rows.map(x=>x.ean),hf:artMap().herst||"",disc:!!artMap().disc}); P.items=r.items||[]; P.other=r.other||[]; P.sup=sup.id; P.off={}; for(const it of P.items) if(!it.line) P.off[String(it.id)]=true; /* nur über EAN gefunden, anderer Lieferant: nicht vorausgewählt */
+      const C=artApCalc(), hit=new Set(C.map(e=>e.r.sku)); P.unmatched=P.rows.filter(x=>!hit.has(x.sku)).length; P.st=`<span class="ok">✓ ${C.length} Artikel der Preisliste in etron gefunden.</span> Bitte prüfen, dann „in etron ändern“.`; }
+    catch(e){ P.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } P.busy=false; draw(); };
+  const go=$("#ap-go"); if(go) go.onclick=async()=>{ const todo=artApCalc().filter(e=>(P.all||e.it.qty>0)&&e.ch&&P.off?.[e.key]!==true&&!e.ok); if(!todo.length) return;
+    if(!P.sure){ P.sure=true; go.textContent=`Wirklich ${todo.length} Artikel in etron ändern?`; return; } P.sure=false; P.busy=true; P.stop=false; draw(); let ok=0, bad=0; const okSet=new Set(), errs={};
+    for(let i=0;i<todo.length&&!P.stop;i+=20){ const part=todo.slice(i,i+20); P.st=`… ändere Preise: ${i} von ${todo.length}`; draw();
+      try{ const res=await etronCall("art_prices",{supplier:P.sup,discF:!!artMap().disc,items:part.map(e=>({id:e.it.id,vk:e.vk,ek:e.ek,ekList:e.r.neu,disc:e.disc}))}); for(const o of res.rows||[]){ if(o.err){ errs[o.id]=o.err; bad++; } else { okSet.add(String(o.id)); ok++; } } }
+      catch(e){ part.forEach(x=>errs[x.it.id]=String(e.message||e)); bad+=part.length; } }
+    for(const it of P.items){ if(okSet.has(String(it.id))){ const e=todo.find(t=>t.it.id===it.id); it.ek=e.ek; it.vk=e.vk; if(it.line){ it.line.price=e.r.neu; it.line.disc=e.disc; } } }
+    P.busy=false; P.st=`<span class="ok">✓ ${ok} Artikel in etron aktualisiert.</span>${bad?` <span class="bad">${bad} Fehler: ${esc(Object.values(errs)[0]||"")}</span>`:""}${P.stop?" (angehalten)":""}`; dlog("INFO",`Asmodee-Preisabgleich: ${ok} Artikel aktualisiert`); draw(); };
 }
 function artListLoad(rows, src){ rows=(rows||[]).map(r=>r.map(x=>x instanceof Date?x.toISOString().slice(0,10):String(x??"").trim())).filter(r=>r.some(Boolean)); if(!rows.length) return toast("Keine Zeilen gefunden.");
   const head=rows[0], hits=ART_COLS.filter(([k])=>head.some(h=>ART_GUESS[k].test(h))).length, hasHead=hits>=2;
