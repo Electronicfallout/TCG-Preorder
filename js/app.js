@@ -2325,6 +2325,8 @@ function artWpnTabs(R){ const clean=x=>String(x||"").replace(/[™®]/g,"").repl
     // ohne „EN:/DE:“ (Tommy, 30.11.: Marvel Darkhold Destiny zeigt nur „UPC: 1951…“ und „Languages: English, French, …“) → eine Nummer, Sprache EN
     if(!found.length){ for(const l of lines){ const m=l.match(/^(?:UPC|EAN|GTIN)\s*[:#]?\s*(\d{12,13})\b/i)||(/^(?:UPC|EAN|GTIN)\s*:?$/i.test(l)?["",(lines[lines.indexOf(l)+1]||"").match(/^\d{12,13}$/)?.[0]]:null); if(m&&m[1]&&!found.some(f=>f[1]===m[1])) found.push([/\/de(-[a-z]{2})?\//i.test(String(R.url||""))?"DE":"EN",m[1]]); /* Sprache aus dem Link (…/de/products/…) */ const k=l.match(/^SKU\s*[:#]?\s*([A-Z]\d{6,10}[A-Z]?)\b/i), lk=/\/de(-[a-z]{2})?\//i.test(String(R.url||""))?"DE":"EN"; if(k&&!sku[lk]) sku[lk]=k[1].toUpperCase(); } }
     const full=clean(it.label.split(" / ").pop()), hd=it.sub&&full.startsWith(set+" ")?full:(it.heads||[]).map(clean).find(h=>h.startsWith(set+" ")&&h.length>set.length+2); const ht=hd?hd.slice(set.length+1).replace(/\s*[–—]\s*/g," - ").trim():"";
+    // Display-Reiter ohne UPC/EAN (Tommy, 30.11.: Darkhold-Displays fehlten) → trotzdem als Zeile, EAN leer
+    if(!found.length&&/display/i.test(label)&&/\S/.test(String(it.text||""))){ const lk=/\/de(-[a-z]{2})?\//i.test(String(R.url||""))?"DE":"EN"; found.push([lk,""]); }
     if(!found.length) continue; if(it.sub===undefined&&(R.items||[]).some(x=>x.label.startsWith(it.label+" / "))) continue;
     if(ht&&seen.has("T:"+ht)) continue; if(ht) seen.add("T:"+ht);
     const typ=ht||(it.sub?`${parent.replace(/\bDecks\b/,"Deck")} - ${label}`:label.replace(/\bDecks\b/,"Deck")); const tx=String(it.text||""), ci=tx.search(/contents|inhalt/i);
