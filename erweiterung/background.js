@@ -364,7 +364,14 @@ function bfPrep() { const T = (el) => (el.innerText || el.textContent || '').rep
     if (done.some((d) => d.contains(el) || el.contains(d))) continue; try { el.click(); done.push(el); } catch (e) {} }
   return done.length; }
 // 1.17: Blackfire-Langtext = Text unter den Reitern „Description | Specifications“ (vor dem Umschalten), bis zu einem Folgeabschnitt
-function bfDescRead() { const t = document.body ? document.body.innerText : ''; const m = t.match(/(?:^|\n)[ \t]*(?:description|beschreibung)[ \t]*(?:\n[ \t]*|\t+|[ \t]{2,})(?:specifications|spezifikationen|technische daten)[ \t]*\n/i);
+// 1.29: zuerst „Read full description“ öffnen (Tommy, 30.11.: Langtext war nach ~300 Zeichen abgeschnitten); Text aus dem geöffneten Fenster bevorzugen
+async function bfDescRead() { const T = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim(); let full = '';
+  try { const btn = [...document.querySelectorAll('a,button,span,div,p')].find((el) => { const t = T(el); if (!t || t.length > 40 || !/^[›»>\s]*(read full description|read more|full description|ganze beschreibung( lesen)?|mehr lesen|weiterlesen)[\s›»>]*$/i.test(t)) return false; const a = el.closest('a'); const h = a ? (a.getAttribute('href') || '') : ''; return !(a && h && !/^(#|javascript:)/i.test(h)); });
+    if (btn) { const sel = '[role=dialog],dialog,.modal,[class*="modal"],[class*="Modal"],[class*="drawer"],[class*="offcanvas"],[class*="popup"]'; const vis = (d) => { const cs = getComputedStyle(d); return cs.display !== 'none' && cs.visibility !== 'hidden' && (d.offsetWidth > 0 || cs.position === 'fixed'); }; const before = new Set([...document.querySelectorAll(sel)].filter(vis)); btn.click(); await new Promise((r) => setTimeout(r, 1000));
+      const D = [...document.querySelectorAll(sel)].filter((d) => vis(d) && !before.has(d)).map((d) => (d.innerText || '').trim()).filter((t) => t.length > 80).sort((x, y) => x.length - y.length);
+      if (D[0]) full = D[0].split('\n').filter((l) => !/^\s*(description|beschreibung|close|schließen|×|x)\s*$/i.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000); } } catch (e) {}
+  const r = bfDescRead0(); return full.length > r.length ? full : r; }
+function bfDescRead0() { const t = document.body ? document.body.innerText : ''; const m = t.match(/(?:^|\n)[ \t]*(?:description|beschreibung)[ \t]*(?:\n[ \t]*|\t+|[ \t]{2,})(?:specifications|spezifikationen|technische daten)[ \t]*\n/i);
   if (!m) return ''; let s = t.slice(m.index + m[0].length, m.index + m[0].length + 6000);
   const e = s.search(/\n\s*(related products|similar products|you may also like|customers (who )?(also )?bought|recently viewed|newsletter|ähnliche (produkte|artikel)|passende (produkte|artikel)|zuletzt angesehen|kunden kauften auch)\b/i); if (e > 0) s = s.slice(0, e);
   return s.replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000); }
