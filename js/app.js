@@ -608,7 +608,7 @@ const relGroups = (groups, wl) => groups.map(r=>r.filter(o=>relCand(o,wl))).filt
 const relBtn = (groups, pids) => { const n=relGroups(groups,false).length, nw=relGroups(groups,true).length; return nw?`<button class="sm" id="rel-go" data-relg="${esc(groups.map(r=>r.map(o=>o.id).join(",")).join(";"))}" data-relp="${esc(pids.join(","))}" title="Allen aktiven Vorbesteller nacheinander per WhatsApp die Release-Info schicken (Vorlage „Releaseinfo“, Abholdatum wählbar)">📢 Release-Info an alle (${n})</button>`:""; };
 // Abholdatum vorschlagen: Release des Produkts, wenn es ein Datum in der Zukunft ist, sonst heute
 const relDay = pids => { const d=pids.map(id=>String(S.products[id]?.release||"")).find(r=>/^\d{4}-\d{2}-\d{2}$/.test(r)&&r>=today()); return d||today(); };
-const markRel = (os, tag) => pool(os, o=>S.db.collection("orders").doc(o.id).update({relInfo:{date:today(),pickup:tag||"",staff:staff()}}));
+const markRel = (os, tag) => pool(os, o=>S.db.collection("orders").doc(o.id).update({relInfo:{date:today(),pickup:tag||"",staff:staff()},notified:{date:today(),template:relTpl()?.name||"Releaseinfo",tid:relTpl()?.id||"t-release",staff:staff()}}));
 const waqTpl = (q, os) => q.rel ? relTpl() : quickTpl(os);
 const waqFill = (q, t, os) => t ? (q.rel ? fillTemplate(String(t.text).replace(/\{Releasetag\}/g,"{Tag}"), os, q.tag) : fillTemplate(t.text, os, q.tag)) : "";
 // Womit WhatsApp geöffnet wird: Einstellung pro PC (Einstellungen → WhatsApp). Standard: WhatsApp-App am PC (Tommy, 25.11.).
