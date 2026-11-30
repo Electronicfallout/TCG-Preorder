@@ -1,7 +1,7 @@
 // 1.12: Knöpfe „In etron anlegen“ und „Zur Liste“ auf Produktseiten von heo und Cubegolem (Tommy, 29.11.), ab 1.13 auch Blackfire.
 // Übergeben wird nur der Link der Seite und der angezeigte Produktname, an die eigene Erweiterung; nichts geht an Dritte.
 (() => {
-  const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+)([?#].*)?$/i;
+  const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+)([?#].*)?$/i;
   let box = null;
   const name = () => ((document.querySelector('h1') || document.querySelector('[itemprop="name"]') || {}).textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const send = (mode, btn, extra) => {

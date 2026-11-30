@@ -2306,7 +2306,7 @@ const r2 = x => x==null?null:Math.round(x*100)/100;
 // 1.4: Cubegolem-Artikelseiten und WPN-Produktseiten (Booster-EAN) über die Erweiterung lesen
 const isCube = u => /^https:\/\/(www\.)?cubegolem\.si\/([a-z]{2}\/)?product\//i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/cube\//.test(String(u||"")));
 // 1.13: Blackfire-Artikelseiten (…/en-gb/<name>-<Item No.>), Lieferant „ADC Blackfire Entertainment“
-const isBf = u => /^https:\/\/(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/[A-Za-z0-9-]+-\d{3,8}([?#].*)?$/i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/bf\//.test(String(u||"")));
+const isBf = u => /^https:\/\/(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+-)?\d{3,8}([?#].*)?$/i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/bf\//.test(String(u||"")));
 // 1.22: Asmodee-Produktseiten (retail.asmodee.de/<slug>.html), Lieferant „Asmodee GmbH“, Login nötig
 const isAsm = u => /^https:\/\/retail\.asmodee\.de\/[A-Za-z0-9-]+\.html([?#].*)?$/i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/asm\/[A-Za-z0-9-]+\.html/.test(String(u||"")));
 // Amigo (Tommy, 30.11.): amigo-webshop.de/de-de/products/<id>
@@ -2416,7 +2416,7 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.33 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.34 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 // Blackfire-Langtext aus dem Text über „Read full description“ (auch wenn der Beschreibungs-Reiter nichts Brauchbares lieferte, Tommy 30.11.: Riftbound Binder)
 function artBfDescTxt(d){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i<=0) return ""; const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].replace(/[›‹]\s*$/,"").trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } const t=out.join("\n"); if(t.length<=40) return "";
   // Volltext weiter unten auf der Seite (Tommy, 30.11.: oben steht nur die gekürzte Vorschau): gleicher Anfang, länger
@@ -2577,10 +2577,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(3[3-9]|[4-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(3[4-9]|[4-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.33 (jetzt: ${esc(ext)}; neu: eigenes Bild im Prüffeld, Name änderbar). <a href="download/erweiterung-1.33.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.34 (jetzt: ${esc(ext)}; neu: Anlage-Knopf auch auf Blackfire-Links aus dem Newsletter). <a href="download/erweiterung-1.34.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -3344,7 +3344,7 @@ function artGwEnBind(G,draw){ const sel=$("#gw-defield"); if(sel) sel.onchange=(
   const u=$("#gw-useen"); if(u) u.onchange=()=>{ G.useEn=u.checked; G.compared=false; draw(); };
   app.querySelectorAll("[data-gwen]").forEach(i=>i.onchange=()=>{ const r=G.rows[+i.dataset.gwen]; r.en=i.value.trim(); const M=artGwEnMap(); if(r.en) M[r.ssBare]=r.en; else delete M[r.ssBare]; store("vb.gwen",JSON.stringify(M)); G.compared=false; });
   const d=document.querySelector('[data-gwsec="en"]'); if(d) d.ontoggle=()=>{ G.secEn=d.open; };
-  const g=$("#gw-enget"); if(g) g.onclick=async()=>{ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(3[3-9]|[4-9]\d)/.test(ext)) return toast("Dafür braucht es die Chrome-Erweiterung 1.30 (Link oben).",6000);
+  const g=$("#gw-enget"); if(g) g.onclick=async()=>{ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(3[4-9]|[4-9]\d)/.test(ext)) return toast("Dafür braucht es die Chrome-Erweiterung 1.30 (Link oben).",6000);
     const todo=G.rows.filter(r=>(r.pid||(r.checked&&r.nOn))&&!r.en&&r.ssBare) /* vorhandene + zum Anlegen ausgewählte */, M=artGwEnMap(); if(!todo.length) return toast("Alle englischen Namen sind schon da. Erst „Mit etron abgleichen“, dann holen.");
     G.busy=true; G.stop=false; G.secEn=true; let ok=0, none=0, err="";
     for(let i=0;i<todo.length&&!G.stop;i++){ const r=todo[i]; G.st=`… englischer Name ${i+1} von ${todo.length}: ${esc(r.ssBare)} (gefunden ${ok}, ohne ${none}) <button type="button" class="sm" id="gw-enstop">Anhalten</button>`; draw(); const st=$("#gw-enstop"); if(st) st.onclick=()=>{ G.stop=true; };
