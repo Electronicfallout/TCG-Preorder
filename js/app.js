@@ -232,7 +232,9 @@ const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slic
 
 // ---------- views
 const h0=()=>(location.hash||"#produkte").slice(1);
-function route(){ const h=(location.hash||"#produkte").slice(1); if(h!=="gw"&&typeof app!=="undefined"&&app) app.classList.remove("gwtab"); document.querySelectorAll("#nav a").forEach(a=>{const v=a.dataset.v; a.classList.toggle("on", h===v || (v==="produkte"&&(h.startsWith("produkt-")||h.startsWith("serie-"))) || (v==="kunden"&&h.startsWith("kunde-")) || (v==="etartikel"&&h.startsWith("etartikel")));}); render(); }
+function route(){ const h=(location.hash||"#produkte").slice(1); if(h!=="gw"&&typeof app!=="undefined"&&app) app.classList.remove("gwtab"); document.querySelectorAll("#nav a").forEach(a=>{const v=a.dataset.v; a.classList.toggle("on", h===v || (v==="produkte"&&(h.startsWith("produkt-")||h.startsWith("serie-"))) || (v==="kunden"&&h.startsWith("kunde-")) || (v==="etartikel"&&h.startsWith("etartikel")));}); document.querySelectorAll("#nav .navdd").forEach(d=>{ d.classList.remove("open"); d.querySelector(".navbtn").classList.toggle("on",!!d.querySelector("a.on")); }); render(); }
+// Dropdown-Menüs oben (Tommy, 30.11.): „etron ▾“ und „Mehr ▾“
+document.addEventListener("click",e=>{ const b=e.target.closest&&e.target.closest("#nav .navbtn"); document.querySelectorAll("#nav .navdd").forEach(d=>{ if(b&&d.contains(b)) d.classList.toggle("open"); else d.classList.remove("open"); }); });
 // Ruhig neu zeichnen (Tommy, 26.11.): Während die Maustaste gedrückt ist, wird nicht neu gezeichnet (sonst geht der Klick verloren).
 // Scrollposition (Seite und Tabellen), Fokus und ein gerade getippter Wert bleiben erhalten.
 // Höchstens 700 ms warten (z. B. öffnet eine Auswahlliste und Chrome meldet das Loslassen nicht), danach wird auf jeden Fall gezeichnet.
@@ -2196,8 +2198,9 @@ function renderSettings(){
 function betaOk(){ try{ return staff()==="TU"; }catch(e){ return false; } }
 function betaOn(){ return betaOk() && store("vb.beta")==="1"; }
 function betaNav(){ try{ const nav=document.querySelector("#nav"); if(!nav) return; let a=nav.querySelector('a[data-v="etartikel"]');
-  if(betaOn()&&!a){ a=document.createElement("a"); a.href="#etartikel"; a.dataset.v="etartikel"; a.innerHTML=`Artikel anlegen <span class="pill s-Warteliste">Beta</span>`; nav.insertBefore(a, nav.querySelector('a[data-v="protokoll"]')); }
-  let g=nav.querySelector('a[data-v="gw"]'); if(betaOn()&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; nav.insertBefore(g, nav.querySelector('a[data-v="protokoll"]')); } if(!betaOn()&&g) g.remove();
+  const em=nav.querySelector('[data-dd="etron"] .navmenu');
+  if(betaOn()&&!a){ a=document.createElement("a"); a.href="#etartikel"; a.dataset.v="etartikel"; a.innerHTML=`Artikel anlegen <span class="pill s-Warteliste">Beta</span>`; em.insertBefore(a, em.firstChild); }
+  let g=nav.querySelector('a[data-v="gw"]'); if(betaOn()&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; a.after(g); } if(!betaOn()&&g) g.remove();
   if(!betaOn()&&a){ a.remove(); if(h0().startsWith("etartikel")) render(); } }catch(e){} }
 document.addEventListener("click", e => { const b=e.target.closest?.("[data-hash]"); if(b){ e.preventDefault(); location.hash=b.dataset.hash; } });
 function betaPanel(){ if(!betaOk()) return "";

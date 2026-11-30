@@ -20,10 +20,12 @@
   <nav id="nav">
     <a href="#produkte" data-v="produkte">Produkte</a>
     <a href="#kunden" data-v="kunden">Kunden</a>
-    <a href="#dubletten" data-v="dubletten">Dubletten</a>
-    <a href="#export" data-v="export">etron-Export</a>
-    <a href="#protokoll" data-v="protokoll">Protokoll</a>
-    <a href="#einstellungen" data-v="einstellungen">Einstellungen</a>
+    <div class="navdd" data-dd="etron"><button type="button" class="navbtn" aria-haspopup="true">etron ▾</button><div class="navmenu">
+      <a href="#export" data-v="export">etron-Export</a></div></div>
+    <div class="navdd" data-dd="mehr"><button type="button" class="navbtn" aria-haspopup="true">Mehr ▾</button><div class="navmenu">
+      <a href="#dubletten" data-v="dubletten">Dubletten</a>
+      <a href="#protokoll" data-v="protokoll">Protokoll</a>
+      <a href="#einstellungen" data-v="einstellungen">Einstellungen</a></div></div>
   </nav>
   <span class="sync" id="sync" title="Speicherstatus"><i></i><span>–</span></span>
   <label class="staff" for="staff" id="staffl">Kürzel <input id="staff" maxlength="4" placeholder="JF"></label>

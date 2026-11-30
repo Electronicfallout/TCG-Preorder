@@ -188,3 +188,10 @@ details.artset[open] .artsum,details.artset[open] .artsum-chg{display:none}
 /* Reiter „Games Workshop“ (vb-v217): gleiche Seite wie „Artikel anlegen“, nur GW-Teile */
 #app.gwtab .notgw{display:none!important}
 #app:not(.gwtab) .gwonly{display:none!important}
+/* Menüs oben (vb-v222) */
+.navdd{position:relative}
+.navbtn{padding:6px 12px;border-radius:6px;color:var(--muted);background:none;border:0;font:inherit;font-weight:600;cursor:pointer}
+.navbtn.on{background:var(--accent-soft);color:var(--accent)}
+.navmenu{display:none;position:absolute;top:100%;left:0;z-index:50;min-width:190px;margin-top:4px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+.navdd.open .navmenu{display:flex;flex-direction:column;gap:2px}
+.navmenu a{white-space:nowrap}
