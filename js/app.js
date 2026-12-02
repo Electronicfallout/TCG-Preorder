@@ -416,6 +416,9 @@ function renderProduct(pid){
     <div class="tile ${s.over?"bad":s.free===0?"ok":""}"><b>${s.free??"–"}</b><span>noch frei</span></div>
     <div class="tile ${s.rec!=null&&s.pre>s.rec?"bad":""}"><b>${s.rec==null?"–":Math.max(0,s.pre-s.rec)}</b><span>Fehlmenge</span></div>
   </div>
+  ${(()=>{ /* vb-v267: woraus „zugeteilt“ besteht (Tommy, 02.12.: mehr zugeteilt als angeliefert) */ const os=ordersOf(pid).filter(o=>o.status!=="Storniert"&&(o.alloc||0)>0), g=f=>os.filter(f).reduce((t,o)=>t+(o.alloc||0),0);
+    const old=g(o=>/Alte Zuteilung/.test(o.comment||"")), dl=g(o=>o.status==="Abgeholt"&&!/Alte Zuteilung/.test(o.comment||"")), et=g(o=>o.status!=="Abgeholt"&&isEt(o)), zt=g(o=>o.status!=="Abgeholt"&&!isEt(o));
+    return s.alloc?`<p class="muted" style="margin:4px 0 0">Zugeteilt ${s.alloc} = ${old?`<b>${old} alte Zuteilung (Excel, schon früher bekommen)</b> + `:""}${dl} abgeholt/ausgeliefert + ${et} mit etron-Auftrag + ${zt} neu zugeteilt (ohne etron-Auftrag).${old&&s.over?` <span class="bad">Die alte Zuteilung stammt aus früherer Ware: der Wareneingang muss sie mit enthalten (alte Menge + neue Lieferung), sonst ist „zugeteilt“ zu hoch. Unten bei „Zubuchungen in etron“ → „Wareneingang auf … setzen“.</span>`:""}</p>`:""; })()}
   ${s.over?`<div class="note bad">Es sind ${s.alloc-s.rec} Stück mehr zugeteilt als geliefert. Bitte Zuteilungen reduzieren.</div>`:""}
   ${(p.etronArtId?(b=>foldPanel("pd-"+pid,`Produktdaten <span class="muted" style="font-size:.8em;font-weight:500">${p.articleNo?"Art.-Nr. "+esc(p.articleNo)+" · ":""}${p.price!=null?fmtPrice(p.price)+" · ":""}Wareneingang ${s.rec??"–"}</span>`,b)):(b=>`<div class="panel"><h2>Produktdaten</h2>${b}</div>`))(`
     <div class="form">
