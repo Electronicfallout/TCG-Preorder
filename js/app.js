@@ -441,7 +441,7 @@ function renderProduct(pid){
       ${sug?`<button class="pri" id="apply" ${S.canWrite?"":"disabled"}>${sug.nach?`Nachzuteilung übernehmen (+${sugSum} Stück)`:`Vorschlag übernehmen (${sugSum} Stück)`}</button><button id="dis">Verwerfen</button>`:""}
       <button id="close" ${s.alloc?"":"disabled"} title="Alle offenen Bestellungen mit Zuteilung auf Zugeteilt setzen">Zuteilung abschließen</button>
       <button id="rest" title="Alle offenen Bestellungen ohne Zuteilung auf Warteliste setzen">Rest auf Warteliste</button>
-      ${etronOn()&&(p.etronArtId||p.articleNo)?`<button id="etchk" title="In etron nachsehen, ob Vorbesteller dieses Artikels schon einen Auftrag oder ein Angebot haben">etron-Aufträge prüfen</button>`:""}
+      ${etronOn()&&(p.etronArtId||p.articleNo||p.supCode)?`<button id="etchk" title="In etron nachsehen, ob Vorbesteller dieses Artikels schon einen Auftrag oder ein Angebot haben">etron-Aufträge prüfen</button>`:""}
     </div></div>
     <div id="etchk-box">${etChkHtml(pid)}</div>
     ${!sug&&closed&&nFree>0&&!nCand?`<div class="note">Es sind ${nFree} Stück frei, aber keine Bestellung wartet noch auf Ware (alle haben ihre bestellte Menge oder sind storniert). Wer wieder Interesse hat: Status auf „Warteliste“ oder „Offen“ setzen, dann erscheint hier „Freie Menge nachzuteilen“.</div>`:""}
@@ -897,6 +897,14 @@ const EW_ACTIONS = {
     const values={firstname,lastname,type:"contact",customer_rank:1}; if(ewStr(b.phone)) values.phone=ewStr(b.phone,40); /* ins Feld „Telefon“: „Mobil“ sieht man in der etron-Übersicht nicht (Tommy, 25.11.) */ if(ewStr(b.email)) values.email=ewStr(b.email);
     const cc=ewStr(b.country||"AT",2).toUpperCase(); if(/^[A-Z]{2}$/.test(cc)){ const cs=ewList(await ewCall(c,"GET","/search_read/res.country",{domain:[["code","=",cc]],fields:["id","code"],limit:1})); if(cs[0]?.id) values.country_id=cs[0].id; else throw new Error(`Land ${cc} in etron nicht gefunden`); }
     return {result:await ewCall(c,"POST","/create/res.partner",null,{values})}; },
+  // vb-v259: Artikel über die Lieferanten-Artikelnummer finden (z. B. aus dem Kopf einer alten Zuteilungs-Excel)
+  async product_by_supcode(c,b){ const code=ewStr(b.code,40).trim(); if(!code) return {}; const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v;
+    const si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_code","=",code]],fields:["id","product_tmpl_id","product_id"],limit:5}));
+    let tid=si.map(x=>t0(x.product_tmpl_id)).find(Boolean);
+    if(!tid){ const t=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,"|",["default_code","=",code],["barcode","=",code]],fields:["id"],limit:2}))[0]; tid=t?.id; }
+    if(!tid) return {};
+    const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["product_tmpl_id","=",tid]],fields:["id","default_code","name","list_price"],limit:2}))[0]; if(!pp) return {};
+    return {id:pp.id,default_code:pp.default_code||"",name:ewStr(pp.name,80),price:typeof pp.list_price==="number"?pp.list_price:null,many:si.length>1}; },
   async product_find(c,b){ const codes=(b.codes||[]).map(x=>ewStr(x,60)).filter(Boolean).slice(0,50); if(!codes.length) return {items:[]};
     const F=["id","default_code","barcode","name","active"], norm=x=>String(x||"").trim().toUpperCase();
     const items=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:[["default_code","in",codes]],fields:F})); const have=new Set(items.map(p=>norm(p.default_code))); const near={};
@@ -923,7 +931,7 @@ const EW_ACTIONS = {
     const r=ewList(await ewCall(c,"GET","/search_read/sale.order.line",{domain:["&","&",["product_id","=",prod],["order_partner_id","in",ids],["state","!=","cancel"]],fields:["order_id","order_partner_id","product_uom_qty","state","product_id"],limit:300}));
     const pidOf=l=>Array.isArray(l.product_id)?l.product_id[0]:l.product_id, rr=r.filter(l=>pidOf(l)===prod); if(rr.length<r.length) dlog("WARN",`etron lieferte ${r.length-rr.length} Auftragszeilen anderer Artikel (ignoriert)`); return {items:rr.map(l=>({order:Array.isArray(l.order_id)?String(l.order_id[1]||l.order_id[0]):String(l.order_id||""),partner:Array.isArray(l.order_partner_id)?l.order_partner_id[0]:l.order_partner_id,qty:l.product_uom_qty||0,state:l.state||""}))}; },
   async order_lines_product(c,b){ const prod=parseInt(b.product_id,10); if(!prod) return {items:[]};
-    const r=ewList(await ewCall(c,"GET","/search_read/sale.order.line",{domain:["&",["product_id","=",prod],["state","!=","cancel"]],fields:["order_id","order_partner_id","product_uom_qty","state","create_date","product_id"],limit:500,order:"id desc"}));
+    const r=ewList(await ewCall(c,"GET","/search_read/sale.order.line",{domain:["&",["product_id","=",prod],["state","!=","cancel"]],fields:["order_id","order_partner_id","product_uom_qty","qty_delivered","state","create_date","product_id"],limit:500,order:"id desc"}));
     const pidOf=l=>Array.isArray(l.product_id)?l.product_id[0]:l.product_id, rr=r.filter(l=>pidOf(l)===prod); if(rr.length<r.length) dlog("WARN",`etron lieferte ${r.length-rr.length} Auftragszeilen anderer Artikel (ignoriert)`); const pn=rr.find(l=>Array.isArray(l.product_id))?.product_id?.[1]||""; return {pname:ewStr(pn,120),other:r.length-rr.length,items:rr.map(l=>({order:Array.isArray(l.order_id)?String(l.order_id[1]||l.order_id[0]):String(l.order_id||""),partner:Array.isArray(l.order_partner_id)?l.order_partner_id[0]:l.order_partner_id,pname:Array.isArray(l.order_partner_id)?ewStr(l.order_partner_id[1],80):"",qty:l.product_uom_qty||0,state:l.state||"",date:String(l.create_date||"").slice(0,10)}))}; },
   async order_lines_find(c,b){ const partner=parseInt(b.partner_id,10), ids=(b.product_ids||[]).map(x=>parseInt(x,10)).filter(Boolean); if(!partner||!ids.length) return {items:[]};
     const r=ewList(await ewCall(c,"GET","/search_read/sale.order.line",{domain:["&","&",["order_partner_id","=",partner],["product_id","in",ids],["state","!=","cancel"]],fields:["order_id","product_id","product_uom_qty","state"],limit:50}));
@@ -1250,6 +1258,7 @@ async function etChkRun(pid){ const p=S.products[pid]; if(!p) return;
   if(odooCfg().key!=="id") throw new Error("Prüfung geht nur, wenn die etron-Nr. die Partner-ID ist (Einstellungen).");
   let prod=null, pinfo=null; if(artIdOf(p.etronArtId)){ pinfo=await etronCall("product_by_id",{id:artIdOf(p.etronArtId),code:p.articleNo||""}); prod=pinfo.id; }
   else if(p.articleNo){ const r=await etronCall("product_find",{codes:[p.articleNo.trim()]}); pinfo=(r.items||[])[0]||null; prod=pinfo?.id; }
+  else if(p.supCode){ pinfo=await etronCall("product_by_supcode",{code:String(p.supCode)}); prod=pinfo?.id; if(prod) await write("products",pid,{etronArtId:String(prod),...(pinfo.default_code?{articleNo:pinfo.default_code}:{})}); else throw new Error(`In etron gibt es keinen Artikel mit der Lieferanten-Nr. ${p.supCode}. Bitte oben „Artikel in etron suchen“.`); }
   if(!prod) throw new Error("Artikel nicht mit etron verknüpft: oben „Artikel in etron suchen“ und übernehmen.");
   const os=ordersOf(pid).filter(o=>!["Storniert","Auftrag angelegt","Abgeholt"].includes(o.status)&&!isEt(o)&&(o.qty||0)>0);
   const withEt=os.filter(o=>parseInt(S.customers[o.customerId]?.etronId,10)>0); const ids=[...new Set(withEt.map(o=>parseInt(S.customers[o.customerId].etronId,10)))];
@@ -3679,8 +3688,11 @@ async function xlStart(file, sheetName){
   let sheets = {};
   try {
     if (/\.csv$|\.txt$/i.test(file.name)) sheets = { CSV: parseCsv(await file.text()) };
-    else { await loadXlsx(); const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
-      for (const n of wb.SheetNames) sheets[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: true }); }
+    else { await loadXlsx(); const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true, cellStyles: true });
+      // vb-v259: Zellfarben mitlesen (alte Zuteilung: grün = bekommen, ganze Zeile rot = nicht abgeholt)
+      for (const n of wb.SheetNames) { const ws = wb.Sheets[n]; if (!ws["!ref"]) { sheets[n] = []; continue; } const rg = XLSX.utils.decode_range(ws["!ref"]); const rows = [];
+        for (let r = rg.s.r; r <= rg.e.r; r++) { const row = [], col = []; for (let c = 0; c <= rg.e.c; c++) { const cell = ws[XLSX.utils.encode_cell({ r, c })]; row.push(cell && cell.v != null ? cell.v : ""); col.push(xlColor(cell)); } row.col = col; rows.push(row); }
+        sheets[n] = rows; } }
   } catch (e) { ui.innerHTML = `<div class="note bad">Datei nicht lesbar: ${esc(e.message)}</div>`; return; }
   const names = Object.keys(sheets).filter(n => sheets[n].some(r => r.some(v => String(v).trim() !== "")));
   if (!names.length) { ui.innerHTML = `<div class="note bad">In der Datei steht nichts.</div>`; return; }
@@ -3688,15 +3700,28 @@ async function xlStart(file, sheetName){
   let rows = sheets[sn].filter(r => r.some(v => String(v).trim() !== ""));
   // Eine Excel-Zeile mit Semikolons in einer Zelle (z. B. "Name;Telefon;…") aufteilen
   if (rows.length && rows[0].filter(v => String(v).trim() !== "").length === 1 && String(rows[0][0]).includes(";")) rows = rows.map(r => String(r[0] ?? "").split(";"));
+  // Zeilen, die nur farbig sind (z. B. rot markierter Kunde ohne Werte), bleiben drin, wenn ein Name dasteht – leere Zeilen fallen weg (oben)
   // Kopfzeile = erste Zeile, in der „Name“ vorkommt (Titelzeilen darüber werden übersprungen)
   let hi = rows.slice(0, 15).findIndex(r => r.some(v => /name/i.test(String(v)))); if (hi < 0) hi = 0;
   const head = rows[hi].map(h => String(h).trim()); const X = { file, sheet: sn, sheets: names, head, rows: rows.slice(hi + 1) };
   if (!X.rows.length) { ui.innerHTML = `<div class="note bad">Unter der Kopfzeile stehen keine Einträge.</div>`; return; }
   const find = re => head.findIndex(h => re.test(h));
-  X.cName = find(/name/i); X.cTel = find(/tel|handy|phone|nummer/i); X.cMail = find(/mail/i);
-  X.prodCols = head.map((h, i) => i).filter(i => ![X.cName, X.cTel, X.cMail].includes(i) && (head[i] || X.rows.some(r => String(r[i] ?? "").trim() !== "")));
+  X.cName = find(/name/i); X.cTel = find(/^(tel|handy|phone|nummer|telefon)/i); if (X.cTel === X.cName) X.cTel = -1; X.cMail = find(/mail/i); X.cStat = find(/^(erledigt|status|abgeholt|bemerkung|notiz)/i);
+  X.prodCols = head.map((h, i) => i).filter(i => ![X.cName, X.cTel, X.cMail, X.cStat].includes(i) && (head[i] || X.rows.some(r => String(r[i] ?? "").trim() !== "")));
+  X.colored = X.rows.some(r => (r.col || []).some(c => c === "red" || c === "green")); X.old = X.colored;
   S.xl = X; xlDraw();
 }
+// Zellfarbe für den Import: rot (nicht abgeholt) / grün (bekommen) / sonst
+function xlColor(cell){ const s = cell && cell.s; if (!s || !s.patternType || s.patternType === "none") return ""; const fg = s.fgColor || {}; const h = String(fg.rgb || "").slice(-6);
+  if (/^[0-9a-f]{6}$/i.test(h)) { const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    if (r > 180 && g < 110 && b < 110) return "red"; if (g > 120 && g >= r + 25 && g >= b + 25) return "green"; if (r > 240 && g > 240 && b > 240) return ""; return "other"; }
+  return fg.theme != null ? "other" : ""; }
+// Name und Telefon in einer Zelle („Max Muster 0664 1234567“) trennen
+function xlNameTel(v){ const t = String(v ?? "").replace(/\s+/g, " ").trim(); const m = t.match(/(\+?\d[\d\s\/().-]{5,}\d)/); if (!m) return { name: t, tel: "" };
+  return { name: (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).replace(/[,;:|·\/-]+\s*$/,"").replace(/^\s*[,;:|·\/-]+/,"").replace(/\s+/g, " ").trim(), tel: m[1].trim() }; }
+// Lieferanten-Artikelnummer aus dem Spaltenkopf („Tin Tag 14698“, „14524 Booster Bundles“)
+const xlSupCode = h => (String(h || "").match(/(?:^|\s)(\d{4,7})(?=\s|$)/) || ["", ""])[1];
+
 function xlDraw(){
   const X = S.xl, ui = $("#xlui"); if (!X) return;
   const colSel = (id, cur) => `<select id="${id}"><option value="-1">–</option>${X.head.map((h, i) => `<option value="${i}" ${i === cur ? "selected" : ""}>${esc(h || "Spalte " + (i + 1))}</option>`).join("")}</select>`;
@@ -3707,23 +3732,28 @@ function xlDraw(){
       <label>Spalte Name${colSel("xl-n", X.cName)}</label><label>Spalte Telefon${colSel("xl-t", X.cTel)}</label><label>Spalte E-Mail${colSel("xl-m", X.cMail)}</label>
       <label>Serie<input id="xl-s" placeholder="z. B. Mega Evolution" value="${esc(X.series || "")}"></label>
       <label>Spiel<select id="xl-g">${gameOptions(X.game || "Pokémon")}</select></label>
+      ${X.colored ? `<label class="wide"><span><input type="checkbox" id="xl-old" ${X.old ? "checked" : ""}> <b>Alte Zuteilung übernehmen:</b> grüne Zellen = hat bekommen (Status „Abgeholt“), rot markierte Zeilen / „nicht abgeholt“ = gesperrt (Status „Storniert“, bekommt keine neue Zuteilung). Alles andere bleibt offen für deine neue Zuteilung.</span></label>` : ""}
       <label class="wide">Mehrere Produkte angekreuzt bedeutet<select id="xl-r"><option value="any" ${X.rule !== "all" ? "selected" : ""}>egal welches (Kunde bekommt eines davon)</option><option value="all" ${X.rule === "all" ? "selected" : ""}>beide (Kunde bekommt alle angekreuzten)</option></select></label>
     </div>
     <h2 style="margin-top:12px">Produktspalten</h2>
     <div class="form">${X.prodCols.map(i => `<label>${esc(X.head[i] || "Spalte " + (i + 1))}<select data-pc="${i}"><option value="">nicht importieren</option><option value="new" ${(X.map?.[i] ?? "new") === "new" ? "selected" : ""}>neu anlegen: ${esc(X.head[i])}</option>${prods.map(p => `<option value="${p.id}" ${X.map?.[i] === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`).join("")}</div>
     <p class="muted" id="xl-sum"></p><div id="xl-err"></div>
     <div class="row"><button class="pri" id="xl-go">Importieren</button><button id="xl-x">Abbrechen</button></div>`;
-  const read = () => { X.cName = +$("#xl-n").value; X.cTel = +$("#xl-t").value; X.cMail = +$("#xl-m").value; X.series = $("#xl-s").value.trim(); X.game = $("#xl-g").value; X.rule = $("#xl-r").value;
+  const read = () => { X.cName = +$("#xl-n").value; X.cTel = +$("#xl-t").value; X.cMail = +$("#xl-m").value; X.series = $("#xl-s").value.trim(); X.game = $("#xl-g").value; X.rule = $("#xl-r").value; X.old = !!$("#xl-old")?.checked;
     X.map = {}; ui.querySelectorAll("[data-pc]").forEach(el => X.map[el.dataset.pc] = el.value); };
   const plan = () => { read(); const cols = Object.entries(X.map).filter(([, v]) => v).map(([i]) => +i);
     const items = []; let skip = 0;
-    for (const r of X.rows) { const name = String(r[X.cName] ?? "").trim(); if (!name) { skip++; continue; }
+    for (const r of X.rows) { const raw = String(r[X.cName] ?? "").trim(); if (!raw) { skip++; continue; }
+      const nt = X.cTel < 0 ? xlNameTel(raw) : { name: raw, tel: String(r[X.cTel] ?? "").trim() }; const name = nt.name || raw;
       const hit = cols.map(i => ({ i, v: r[i] })).filter(x => String(x.v ?? "").trim() !== "" && !/^(0|nein|-)$/i.test(String(x.v).trim()));
       if (!hit.length) { skip++; continue; }
-      items.push({ name, tel: X.cTel >= 0 ? String(r[X.cTel] ?? "").trim() : "", mail: X.cMail >= 0 ? String(r[X.cMail] ?? "").trim() : "", hit: hit.map(x => ({ i: x.i, q: typeof x.v === "number" && x.v > 0 ? Math.round(x.v) : (parseInt(x.v, 10) > 0 ? parseInt(x.v, 10) : 1) })) }); }
+      const col = r.col || [], filled = col.filter(c => c).length, stat = X.cStat >= 0 ? String(r[X.cStat] ?? "") : "";
+      const red = /nicht\s*abgeholt/i.test(stat) || col[X.cName] === "red" || (filled >= 2 && col.filter(c => c === "red").length * 2 >= filled);
+      items.push({ name, red, tel: nt.tel, mail: X.cMail >= 0 ? String(r[X.cMail] ?? "").trim() : "", hit: hit.map(x => ({ i: x.i, got: col[x.i] === "green" || (col[x.i] === "other" && !red), eo: /^(entweder|oder)$/i.test(String(x.v).trim()), q: typeof x.v === "number" && x.v > 0 ? Math.round(x.v) : (parseInt(x.v, 10) > 0 ? parseInt(x.v, 10) : 1) })) }); }
     return { cols, items, skip }; };
   const sum = () => { const { items, skip } = plan(); const multi = items.filter(x => x.hit.length > 1).length; const nw = items.filter(x => !custByName(x.name)).length;
-    $("#xl-sum").textContent = `${items.length} Zeilen werden übernommen (${multi} mit mehreren Produkten, ${nw} neue Kunden). ${skip} Zeilen ohne Name oder Produkt werden übersprungen.`; };
+    $("#xl-sum").textContent = `${items.length} Zeilen werden übernommen (${multi} mit mehreren Produkten, ${nw} neue Kunden). ${skip} Zeilen ohne Name oder Produkt werden übersprungen.`
+      + (X.old ? ` Alte Zuteilung: ${items.reduce((n, x) => n + (x.red ? 0 : x.hit.filter(h => h.got).length), 0)} Positionen bekommen (grün), ${items.filter(x => x.red).length} Kunden gesperrt (rot / nicht abgeholt), ${items.reduce((n, x) => n + (x.red ? 0 : x.hit.filter(h => !h.got).length), 0)} Positionen offen.` : ""); };
   ui.querySelectorAll("select,input").forEach(el => el.onchange = sum); sum();
   const sh = $("#xl-sh"); if (sh) sh.onchange = () => xlStart(X.file, sh.value);
   const err = m => { $("#xl-err").innerHTML = `<div class="note bad">${esc(m)}</div>`; };
@@ -3740,8 +3770,9 @@ function xlDraw(){
     for (const i of cols) { const v = X.map[i];
       if (v === "new") { const name = X.head[i] || "Produkt " + (i + 1); const ex = Object.values(S.products).find(p => p.name.toLowerCase() === name.toLowerCase());
         if (ex) { pid[i] = ex.id; const pt = {}; if (X.series && !ex.series) pt.series = X.series; if (ex.archived) pt.archived = false; if (Object.keys(pt).length) await write("products", ex.id, pt); }
-        else { pid[i] = newId("p"); await write("products", pid[i], { name, group: X.series || name, variant: "", series: X.series, game: X.game, release: "", unit: "", received: null, supplierOrdered: null, supplierConfirmed: null, archived: false }, "set"); } }
-      else { pid[i] = v; const pt = {}; if (X.series && seriesOf(S.products[v]) !== X.series) pt.series = X.series; if (S.products[v]?.archived) pt.archived = false; if (Object.keys(pt).length) await write("products", v, pt); } }
+        else { pid[i] = newId("p"); await write("products", pid[i], { name, group: X.series || name, variant: "", series: X.series, game: X.game, release: "", unit: "", received: null, supplierOrdered: null, supplierConfirmed: null, archived: false, ...(xlSupCode(name) ? { supCode: xlSupCode(name) } : {}) }, "set"); }
+        if (ex && xlSupCode(name) && !ex.supCode) await write("products", ex.id, { supCode: xlSupCode(name) }); }
+      else { pid[i] = v; const pt = {}; if (xlSupCode(X.head[i]) && !S.products[v]?.supCode) pt.supCode = xlSupCode(X.head[i]); if (X.series && seriesOf(S.products[v]) !== X.series) pt.series = X.series; if (S.products[v]?.archived) pt.archived = false; if (Object.keys(pt).length) await write("products", v, pt); } }
     let n = 0;
     for (const it of items) {
       let c = custByName(it.name); let cid = c?.id;
@@ -3749,6 +3780,13 @@ function xlDraw(){
       if (!cid) { cid = newId("c"); await write("customers", cid, { name: it.name, contact, note: "" }, "set"); }
       else if (!c.contact && contact) await write("customers", cid, { contact });
       const base = { customerId: cid, date: today(), staff: staff(), status: "Offen", alloc: null, comment: "Excel-Import", createdAt: new Date().toISOString() };
+      // vb-v259: alte Zuteilung (Tommy, 02.12.): grün = bekommen → Abgeholt, rot = nicht abgeholt → gesperrt, Rest offen; „entweder/oder“ = nur eines davon
+      if (X.old) { const put = async (h, st, cm) => { await write("orders", newId("o"), { ...base, productId: pid[h.i], qty: h.q, status: st, alloc: st === "Abgeholt" ? h.q : null, comment: cm }, "set"); n++; };
+        if (it.red) { for (const h of it.hit) await put(h, "Storniert", "Alte Zuteilung nicht abgeholt: keine neue Zuteilung (Excel-Import)"); if (c?.note == null || !/nicht abgeholt/i.test(c?.note || "")) await write("customers", cid, { note: [c?.note, "Alte Zuteilung nicht abgeholt (Excel-Import " + fmtDate(today()) + ")"].filter(Boolean).join(" · ") }); continue; }
+        const eo = it.hit.filter(h => h.eo), one = it.hit.filter(h => !h.eo);
+        for (const h of one) { if (h.got) await put(h, "Abgeholt", "Alte Zuteilung bekommen (Excel-Import)"); else { await saveOrder({ ...base, productId: pid[h.i], qty: h.q }, "one"); n++; } }
+        if (eo.length) { const g = eo.find(h => h.got); if (g) await put(g, "Abgeholt", "Alte Zuteilung bekommen, entweder/oder (Excel-Import)"); else if (eo.length === 1) { await saveOrder({ ...base, productId: pid[eo[0].i], qty: eo[0].q }, "one"); n++; } else { await saveOrder({ ...base, productId: null, qty: Math.max(...eo.map(h => h.q)), comment: "Excel-Import: entweder/oder" }, "any", eo.map(h => pid[h.i])); n++; } }
+        continue; }
       if (it.hit.length === 1) { await saveOrder({ ...base, productId: pid[it.hit[0].i], qty: it.hit[0].q }, "one"); n++; }
       else if (X.rule === "any") { await saveOrder({ ...base, productId: null, qty: Math.max(...it.hit.map(h => h.q)) }, "any", it.hit.map(h => pid[h.i])); n++; }
       else { const g = newId("g"); for (const h of it.hit) { await write("orders", newId("o"), { ...base, productId: pid[h.i], qty: h.q, pairId: g }, "set"); n++; } }
