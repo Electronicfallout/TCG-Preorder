@@ -1328,6 +1328,81 @@ function etronApiPanel(){
       <label>Client Secret<input id="ea-sec" type="password" autocomplete="new-password" spellcheck="false"></label>
       <button id="ea-save" class="pri">Speichern</button><button id="ea-test">Verbindung testen</button><button id="ea-del" class="sm danger">Zugang löschen</button>
     </div><div id="ea-st" class="muted">Lade …</div><div id="ea-res"></div></div>`; }
+// ---------- heo Retailer-API (vb-v256, Tommy 02.12.): nur LESEN (Katalog, Verfügbarkeit), nie bestellen.
+// Zugang (Client ID/Secret, Test- oder Produktiv-Client) liegt in der Dropbox (heo-zugang.json), Anfragen laufen über die Chrome-Erweiterung (ab 1.35).
+const HEO_FILE = "heo-zugang.json";
+const HEO_DEF = { token:"https://my.heo.com/realms/heo-retailer/protocol/openid-connect/token", api:"https://integrate.heo.com/retailer-api/v1" };
+const HEOA = { cfg:null, rev:null, tok:null, until:0, key:"" };
+async function heoCfg(force){ if(HEOA.cfg&&!force) return HEOA.cfg; const r=await S.provider.read(HEO_FILE); HEOA.cfg=r&&r.data&&(r.data.test||r.data.live)?{...r.data}:null; HEOA.rev=r?r.rev:null; return HEOA.cfg; }
+const heoProf = c => { const u=c&&(c.use==="live"?"live":"test"), x=c&&c[u]; return x&&x.id&&x.secret?{...x,use:u,token:x.token||HEO_DEF.token,api:String(x.api||HEO_DEF.api).replace(/\/+$/,"")}:null; };
+const heoOn = () => !!heoProf(HEOA.cfg) && !!S.extOk;
+async function heoFetch(url,opt){ let r; try{ r=await extSend({type:"fetch",url,...opt}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
+  if(r.error) throw new Error(r.error==="Adresse nicht erlaubt"?"Die Chrome-Erweiterung ist zu alt für die heo-API. Bitte auf Version 1.35 aktualisieren (Link unter etron-Artikel anlegen).":"heo nicht erreichbar: "+r.error); return r; }
+async function heoToken(P,force){ const k=P.use+P.id; if(!force&&HEOA.tok&&HEOA.key===k&&Date.now()<HEOA.until) return HEOA.tok;
+  const r=await heoFetch(P.token,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials&client_id="+encodeURIComponent(P.id)+"&client_secret="+encodeURIComponent(P.secret)});
+  dlog("INFO",`HEO Anmeldung (${P.use==="live"?"Produktiv":"Test"}) -> HTTP ${r.status}`);
+  if(r.status!==200){ let m=""; try{ const j=JSON.parse(r.text); m=j.error_description||j.error||""; }catch(e){} throw new Error(`heo-Anmeldung abgelehnt (HTTP ${r.status})${m?": "+String(m).slice(0,160):""}${r.status===401||r.status===400?". Client ID/Secret und Test/Produktiv prüfen.":r.status===403?". Produktiv-Zugang geht nur von der Shop-IP.":""}`); }
+  const j=JSON.parse(r.text); if(!j.access_token) throw new Error("heo-Anmeldung: unerwartete Antwort"); HEOA.tok=j.access_token; HEOA.key=k; HEOA.until=Date.now()+Math.max(30,(j.expires_in||900)-60)*1000; return HEOA.tok; }
+async function heoGet(P,path){ for(let a=0;a<2;a++){ const t=await heoToken(P,a>0), t0=Date.now(); const r=await heoFetch(P.api+path,{method:"GET",headers:{Authorization:"Bearer "+t}});
+    dlog("INFO",`HEO GET ${path} -> HTTP ${r.status}, ${Date.now()-t0} ms, Antwort: ${ewShape(r.text)}`); if(r.status===401&&a===0) continue;
+    if(r.status>=300) throw new Error(`heo-API: HTTP ${r.status}${r.status===403?" (kein Zugriff, Produktiv-Zugang nur von der Shop-IP)":""} ${String(r.text).slice(0,160)}`); try{ return JSON.parse(r.text); }catch(e){ throw new Error("heo-API: Antwort ist kein JSON"); } }
+  throw new Error("heo-API: Anmeldung abgelaufen"); }
+// Werte suchen, ohne das genaue Antwortformat zu kennen: Schlüssel in der Breite suchen (oben zuerst)
+function heoFind(o,re,max){ const q=[[o,0]]; while(q.length){ const [x,d]=q.shift(); if(!x||typeof x!=="object"||d>(max??4)) continue; for(const [k,v] of Object.entries(x)){ if(re.test(k)&&v!=null&&v!==""&&!(Array.isArray(v)&&!v.length)) return v; } for(const v of Object.values(x)) if(v&&typeof v==="object") q.push([v,d+1]); } return null; }
+function heoTxt(v){ if(v==null) return ""; if(typeof v!=="object") return String(v); if(Array.isArray(v)){ const L=v.find(x=>x&&/^de/i.test(String(x.language||x.lang||x.locale||x.languageCode||"")))||v.find(x=>x&&/^en/i.test(String(x.language||x.lang||x.locale||x.languageCode||"")))||v[0]; return heoTxt(L); }
+  for(const k of ["de","DE","de_DE","de-DE","deu","en","EN","en_GB","en_US","value","text","name","label","title","description"]) if(v[k]!=null&&v[k]!=="") return heoTxt(v[k]); return ""; }
+function heoNum(v){ if(v==null) return null; if(typeof v==="number") return v; if(typeof v==="object"){ for(const k of ["amount","value","net","price","gross"]) if(v[k]!=null) return heoNum(v[k]); return null; } return priceOf(String(v)); }
+// Aufbau der Antwort (nur Feldnamen und Typen, keine Werte) für die Diagnose
+function heoShape(x,d=0){ if(x===null) return "null"; if(Array.isArray(x)) return `[${x.length}]`+(x.length&&d<5?" "+heoShape(x[0],d+1):""); if(typeof x!=="object") return typeof x; if(d>=5) return "{…}"; return "{"+Object.keys(x).slice(0,40).map(k=>k+": "+heoShape(x[k],d+1)).join(", ")+"}"; }
+function heoImgs(o){ const out=[]; const walk=(x,d)=>{ if(d>6||out.length>20) return; if(typeof x==="string"){ if(/^https:\/\/\S+\.(jpe?g|png|webp)(\?\S*)?$/i.test(x)) out.push(x); return; } if(x&&typeof x==="object") for(const v of Object.values(x)) walk(v,d+1); }; walk(o,0); return out; }
+function heoMap(j,nr){ const A=x=>Array.isArray(x)?x:null; const em=j&&j._embedded&&Object.values(j._embedded).find(Array.isArray);
+  const L=A(j)||A(j?.content)||A(j?.items)||A(j?.data)||A(j?.products)||A(j?.results)||A(j?.elements)||em||(j&&typeof j==="object"&&heoFind(j,/^productnumber$/i,0)?[j]:[]);
+  const p=L.find(x=>String(heoTxt(heoFind(x,/^productnumber$/i,1))).toUpperCase()===nr)||L[0]; if(!p) return null;
+  const g=(re,m)=>heoFind(p,re,m), code=String(heoTxt(g(/^productnumber$/i,1))||nr).toUpperCase();
+  const o={pairs:[],src:"api",supcode:code,url:HEO_URL(code)};
+  o.name=heoTxt(g(/^(productname|name|title|designation|bezeichnung|artikelbezeichnung)$/i)).trim().slice(0,200);
+  { let e=g(/^(eans?|gtins?|ean13|barcodes?)$/i); if(Array.isArray(e)) e=e[0]; o.ean=(String(heoTxt(e)).match(/\d{8,14}/)||[""])[0]; }
+  o.mfrNo=heoTxt(g(/^(manufacturer(product|article)?(number|no|code)|mpn|herstellernummer|herstellerartikelnummer)$/i)).trim().slice(0,60);
+  const ek=heoNum(g(/^(price|purchaseprice|netprice|yourprice|dealerprice|retailerprice|customerprice|discountedprice|netpurchaseprice)$/i)), bl=heoNum(g(/^(baseprice|listprice|regularprice|basepurchaseprice)$/i)), vk=heoNum(g(/^(rrp|srp|uvp|msrp|recommendedretailprice|suggestedretailprice|retailprice|consumerprice|endcustomerprice|recommendedprice)$/i));
+  if(bl!=null&&bl>0){ o.ekList=bl; if(ek!=null&&ek<bl){ o.ekNet=ek; const d=(1-ek/bl)*100; o.disc=Math.abs(d-Math.round(d))<0.3?Math.round(d):Math.round(d*10)/10; } } else if(ek!=null) o.ek=ek; if(vk!=null&&vk>0) o.vk=vk;
+  { const r=heoTxt(g(/^(releasedate|release|firstdeliverydate|firstsalesdate|erstverkaufstag|streetdate|launchdate|availablefrom|expecteddeliverydate|deliverydate|eta)$/i)), m=r.match(/\d{4}-\d{2}-\d{2}/), m2=r.match(/\d{1,2}\.\d{1,2}\.\d{4}/); o.release=m?m[0]:m2?isoFix(m2[0]):""; }
+  o.desc=heoTxt(g(/^(longdescription|description|descriptions|descriptiontext|longtext|text|beschreibung)$/i)).trim().slice(0,4000);
+  { const mk=heoTxt(g(/^(manufacturer|manufacturername|brand|brandname|hersteller|label)$/i)).trim(); if(mk&&mk.length<60) o.maker=mk; }
+  const im=heoImgs(p); o.img=(im.find(u=>/\/x_/i.test(u))||im[0]||`https://www.heomedia.com/img/nrm/x_${code.toLowerCase()}.jpg`).replace(/(heomedia\.com\/img\/[a-z]+\/)[a-z]_([a-z0-9-]+\.jpg)/i,"$1x_$2"); o.imgCount=im.length;
+  return o; }
+async function heoProduct(nr){ const P=heoProf(await heoCfg()); if(!P) throw new Error("Kein heo-Zugang gespeichert (Einstellungen → heo-Schnittstelle)."); nr=String(nr||"").trim().toUpperCase(); if(!/^[A-Z0-9][A-Z0-9.\-\/]{2,}$/.test(nr)) throw new Error("Bitte eine heo-Artikelnummer angeben.");
+  const j=await heoGet(P,"/catalog/products?query="+encodeURIComponent("productNumber=="+nr)); const o=heoMap(j,nr); if(!o) return {none:true,shape:heoShape(j).slice(0,3000)};
+  try{ const a=await heoGet(P,"/catalog/availabilities?query="+encodeURIComponent("productNumber=="+nr)); const st=heoTxt(heoFind(a,/^(status|availabilitystatus|stockstatus|state)$/i)??heoFind(a,/^availability$/i)), qn=heoFind(a,/^(quantity|stock|availablequantity|available|amount)$/i); o.avail=[st,qn!=null&&typeof qn!=="object"?String(qn)+" Stk.":""].filter(Boolean).join(", "); }catch(e){ o.avail=""; }
+  o.shape=heoShape(j).slice(0,3000); return o; }
+function heoApiPanel(){
+  return `<div class="panel"><h2>heo-Schnittstelle (Retailer-API)</h2>
+    <p class="muted">Damit holt die Artikelanlage Name, EAN, Preise, Release, Bilder und Verfügbarkeit direkt über die heo-API statt über die heo-Seite. Nur lesen, es wird nie über die API bestellt. Zugang aus heoGATE (Client ID + Client Secret); gespeichert nur in eurer Dropbox (<span class="mono">${HEO_FILE}</span>). Der Produktiv-Zugang funktioniert nur aus dem Shop-Netz (feste IP). Braucht die Chrome-Erweiterung ab Version 1.35.</p>
+    <div class="row" style="gap:12px"><label><input type="radio" name="heo-use" value="test"> Testinstanz (Sandbox)</label><label><input type="radio" name="heo-use" value="live"> Produktiv</label></div>
+    <div class="form">
+      <label>Client ID<input id="heo-id" autocomplete="off" spellcheck="false"></label>
+      <label>Client Secret<input id="heo-sec" type="password" autocomplete="new-password" spellcheck="false"></label>
+      <label class="wide">Token-Adresse<input id="heo-tok" placeholder="${HEO_DEF.token}" autocomplete="off" spellcheck="false"></label>
+      <label class="wide">API-Adresse<input id="heo-api" placeholder="${HEO_DEF.api}" autocomplete="off" spellcheck="false"></label>
+      <button id="heo-save" class="pri">In Dropbox speichern</button><input id="heo-nr" placeholder="heo-Nr. zum Testen, z. B. 3DL49463" style="width:16em"><button id="heo-test">Verbindung testen</button><button id="heo-del" class="sm danger">Zugang löschen</button>
+    </div><p class="muted">Token-/API-Adresse leer lassen = Standard (Produktiv). Für die Testinstanz die Adressen eintragen, die heoGATE/developer.heo.com für die Sandbox nennt.</p><div id="heo-st" class="muted">Lade …</div><div id="heo-res"></div></div>`; }
+function bindHeoApi(){ const st=$("#heo-st"); if(!st) return; let use="test";
+  const fill=()=>{ const c=HEOA.cfg||{}, x=c[use]||{}; $("#heo-id").value=""; $("#heo-sec").value=""; $("#heo-id").placeholder=x.id?"gespeichert (…"+String(x.id).slice(-4)+")":""; $("#heo-sec").placeholder=x.secret?"gespeichert":""; $("#heo-tok").value=x.token||""; $("#heo-api").value=x.api||""; };
+  const show=()=>{ const c=HEOA.cfg; use=c?.use==="live"?"live":"test"; document.querySelectorAll('input[name="heo-use"]').forEach(r=>r.checked=r.value===use);
+    const P=heoProf(c); st.innerHTML=P?`Aktiv: <b>${P.use==="live"?"Produktiv":"Testinstanz"}</b> (Client …${esc(String(P.id).slice(-4))}${c.savedAt?", gespeichert "+esc(c.savedAt):""}${c.savedBy?" von "+esc(c.savedBy):""}). ID/Secret leer lassen = unverändert.`:"Noch kein heo-Zugang gespeichert."; fill(); };
+  heoCfg(true).then(show).catch(e=>{ st.textContent="Dropbox nicht lesbar: "+(e.message||e); });
+  document.querySelectorAll('input[name="heo-use"]').forEach(r=>r.onchange=()=>{ use=r.value; fill(); st.innerHTML+=` <span class="bad">Auswahl erst mit „Speichern“ aktiv.</span>`; });
+  $("#heo-save").onclick=async()=>{ if(needStaff()) return; const c={...(HEOA.cfg||{})}, x={...(c[use]||{})}; const id=$("#heo-id").value.trim()||x.id||"", secret=$("#heo-sec").value.trim()||x.secret||"", tok=$("#heo-tok").value.trim(), api=$("#heo-api").value.trim();
+    if(!id||!secret) return toast("Bitte Client ID und Client Secret eintragen."); for(const u of [tok,api]) if(u&&!/^https:\/\/([a-z0-9-]+\.)*heo\.com\//i.test(u)) return toast("Die Adressen müssen mit https:// beginnen und auf heo.com liegen.");
+    c[use]={id,secret,token:tok,api}; c.use=use; c.savedAt=new Date().toLocaleString("de-AT"); c.savedBy=staff();
+    try{ await heoCfg(true); const r=await S.provider.write(HEO_FILE,c,HEOA.rev||null); HEOA.cfg=c; HEOA.rev=r.rev; HEOA.tok=null; show(); toast("heo-Zugang in der Dropbox gespeichert"); }catch(e){ toast("Nicht gespeichert: "+(e.message||e)); } };
+  $("#heo-del").onclick=async()=>{ const c={...(HEOA.cfg||{})}; if(!c[use]) return toast("Für diese Auswahl ist kein Zugang gespeichert."); if(!confirm(`heo-Zugang „${use==="live"?"Produktiv":"Testinstanz"}“ löschen?`)) return; delete c[use];
+    try{ await heoCfg(true); const r=await S.provider.write(HEO_FILE,c.test||c.live?c:{},HEOA.rev); HEOA.cfg=c.test||c.live?c:null; HEOA.rev=r.rev; HEOA.tok=null; show(); toast("Zugang gelöscht"); }catch(e){ toast("Nicht gelöscht: "+(e.message||e)); } };
+  $("#heo-test").onclick=async()=>{ const res=$("#heo-res"), b=$("#heo-test"); b.disabled=true; res.innerHTML="… verbinde"; try{ await extCheck(); const P=heoProf(await heoCfg(true)); if(!P) throw new Error("Bitte zuerst einen Zugang speichern."); await heoToken(P,true);
+      const nr=$("#heo-nr").value.trim(); if(!nr){ res.innerHTML=`<span class="ok">✓ Anmeldung bei heo klappt (${P.use==="live"?"Produktiv":"Testinstanz"}).</span> Für einen Artikel-Test eine heo-Nr. eintragen.`; return; }
+      const o=await heoProduct(nr); if(o.none){ res.innerHTML=`<span class="bad">Anmeldung klappt, aber zu „${esc(nr)}“ kam kein Artikel.</span><pre class="mono" style="white-space:pre-wrap">${esc(o.shape)}</pre>`; return; }
+      res.innerHTML=`<span class="ok">✓ ${esc(o.name||"(kein Name erkannt)")}</span><br>EAN ${esc(o.ean||"–")} · EK ${o.ekNet??o.ek??o.ekList??"–"}${o.ekList!=null?" (Liste "+o.ekList+")":""} · UVP ${o.vk??"–"} · Release ${esc(o.release||"–")} · Hersteller ${esc(o.maker||"–")} · Bilder ${o.imgCount}${o.avail?" · Verfügbarkeit "+esc(o.avail):""}
+        <details><summary>Aufbau der heo-Antwort (zum Schicken, falls etwas fehlt)</summary><pre class="mono" style="white-space:pre-wrap">${esc(o.shape)}</pre></details>`; }
+    catch(e){ res.innerHTML=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } finally{ b.disabled=false; } }; }
 function etronWebPanel(){
   return `<div class="panel"><h2>etron-Schnittstelle</h2>
     <p class="muted">Für etron braucht jeder PC einmal die Chrome-Erweiterung „TCG Vorbestellungen – etron-Verbindung“ (Ordner <span class="mono">erweiterung</span>, Anleitung in der Wiki). Sie darf nur mit eurer etron-Adresse sprechen und nur Anfragen von dieser App annehmen. Der Zugang aus etron (API &amp; Hooks → Authentication, Benutzer mit wenig Rechten) liegt in eurer Dropbox (<span class="mono">${ETRON_FILE}</span>), nie im Programmcode.</p>
@@ -2281,6 +2356,7 @@ function renderSettings(){
     <div class="row"><button id="inv">Einladungscode anzeigen</button></div><textarea id="invt" hidden rows="3" style="width:100%" readonly></textarea></div>` : ""}
   ${etronPanel()}
   ${etronApiPanel()}
+  ${heoApiPanel()}
   ${betaPanel()}
   ${fixPanel()}
   ${waPanel()}
@@ -2295,7 +2371,7 @@ function renderSettings(){
     <p class="muted">Liest eine Excel-Liste (z. B. Name, Telefon, E-Mail, Produkt A, Produkt B) nur hier im Browser ein. In den Produktspalten zählt eine Zahl als Menge, jeder andere Eintrag als 1 Stück.</p>
     <div class="row"><input type="file" id="xlf" accept=".xlsx,.xls,.csv"></div><div id="xlui"></div></div>`;
   $("#xlf").onchange = e => xlStart(e.target.files[0]);
-  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
+  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindHeoApi(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
   if (isDisk) { bindMigrate();
     $("#openlog").onclick = () => desk("/api/openlog", { method: "POST" }).then(r => r.json()).then(j => toast("Log: " + j.path, 6000));
     $("#openlogdir").onclick = () => desk("/api/openlog?folder=1", { method: "POST" }).then(r => r.json()).then(j => toast("Ordner: " + j.path, 6000)); $("#quit").onclick = async () => { await S.doc.sync(); try { await desk("/api/quit", { method: "POST" }); } catch (e) {}
@@ -2447,8 +2523,12 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
   return `<select data-af="${key}"><option value="">${empty}</option>${list.map(x=>`<option value="${x.id}" ${String(x.id)===String(v??"")?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`; };
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
-async function artScrape(url){ let r; try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
-  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.34 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
+async function artScrape(url){ let r;
+  // vb-v256: heo-Artikel zuerst über die heo-API (wenn ein Zugang gespeichert ist), sonst wie bisher die heo-Seite lesen
+  if(isHeo(url)&&!isAmigo(url)){ const nr=decodeURIComponent((String(url).match(/\/product\/([^/?#]+)/i)||["",""])[1]); let c=null; try{ c=await heoCfg(); }catch(e){}
+    if(nr&&heoProf(c)){ try{ const o=await heoProduct(nr); if(!o.none&&o.name){ toast(`Daten über die heo-API geholt${o.avail?" · Verfügbarkeit: "+o.avail:""}`,5000); return o; } dlog("WARN",`HEO ${nr}: API ohne Artikel, lese Seite`); }
+      catch(e){ dlog("WARN",`HEO ${nr}: API-Fehler ${e.message||e}, lese Seite`); toast("heo-API: "+(e.message||e)+" – lese stattdessen die heo-Seite.",6000); } } } try{ r=await extSend({type:"scrape",url}); }catch(e){ throw new Error("Chrome-Erweiterung nicht gefunden."); }
+  if(r?.error) throw new Error(/Adresse nicht erlaubt$|^Nur Artikelseiten von heo\.com(, cubegolem\.si und wpn| können)/.test(r.error)?"Die Chrome-Erweiterung ist zu alt. Bitte auf Version 1.35 aktualisieren (Anleitung oben auf dieser Seite).":r.error); return artParse(r); }
 // Blackfire-Langtext aus dem Text über „Read full description“ (auch wenn der Beschreibungs-Reiter nichts Brauchbares lieferte, Tommy 30.11.: Riftbound Binder)
 function artBfDescTxt(d){ const L=String(d.text||"").split("\n"), i=L.findIndex(l=>/read full description|ganze beschreibung|mehr lesen/i.test(l)); if(i<=0) return ""; const out=[]; for(let j=i-1;j>=0&&out.length<20;j--){ const l=L[j].replace(/[›‹]\s*$/,"").trim(); if(/deadline|release date|erscheinungsdatum|\d{2}\/\d{2}\/\d{4}|item no|product no/i.test(l)) break; if(l) out.unshift(l); } const t=out.join("\n"); if(t.length<=40) return "";
   // Volltext weiter unten auf der Seite (Tommy, 30.11.: oben steht nur die gekürzte Vorschau): gleicher Anfang, länger
@@ -2609,10 +2689,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(3[4-9]|[4-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(3[5-9]|[4-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.34 (jetzt: ${esc(ext)}; neu: Anlage-Knopf auch auf Blackfire-Links aus dem Newsletter). <a href="download/erweiterung-1.34.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.35 (jetzt: ${esc(ext)}; neu: heo-API für die Artikelanlage). <a href="download/erweiterung-1.35.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -3376,7 +3456,7 @@ function artGwEnBind(G,draw){ const sel=$("#gw-defield"); if(sel) sel.onchange=(
   const u=$("#gw-useen"); if(u) u.onchange=()=>{ G.useEn=u.checked; G.compared=false; draw(); };
   app.querySelectorAll("[data-gwen]").forEach(i=>i.onchange=()=>{ const r=G.rows[+i.dataset.gwen]; r.en=i.value.trim(); const M=artGwEnMap(); if(r.en) M[r.ssBare]=r.en; else delete M[r.ssBare]; store("vb.gwen",JSON.stringify(M)); G.compared=false; });
   const d=document.querySelector('[data-gwsec="en"]'); if(d) d.ontoggle=()=>{ G.secEn=d.open; };
-  const g=$("#gw-enget"); if(g) g.onclick=async()=>{ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(3[4-9]|[4-9]\d)/.test(ext)) return toast("Dafür braucht es die Chrome-Erweiterung 1.30 (Link oben).",6000);
+  const g=$("#gw-enget"); if(g) g.onclick=async()=>{ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(3[5-9]|[4-9]\d)/.test(ext)) return toast("Dafür braucht es die Chrome-Erweiterung 1.30 (Link oben).",6000);
     const todo=G.rows.filter(r=>(r.pid||(r.checked&&r.nOn))&&!r.en&&r.ssBare) /* vorhandene + zum Anlegen ausgewählte */, M=artGwEnMap(); if(!todo.length) return toast("Alle englischen Namen sind schon da. Erst „Mit etron abgleichen“, dann holen.");
     G.busy=true; G.stop=false; G.secEn=true; let ok=0, none=0, err="";
     for(let i=0;i<todo.length&&!G.stop;i++){ const r=todo[i]; G.st=`… englischer Name ${i+1} von ${todo.length}: ${esc(r.ssBare)} (gefunden ${ok}, ohne ${none}) <button type="button" class="sm" id="gw-enstop">Anhalten</button>`; draw(); const st=$("#gw-enstop"); if(st) st.onclick=()=>{ G.stop=true; };

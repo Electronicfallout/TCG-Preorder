@@ -4,6 +4,8 @@
 // Ab 1.1: heo-Artikelseiten lesen (Seite kurz im Hintergrund öffnen, angezeigte Artikeldaten auslesen, Tab wieder schließen) und heo-Produktbilder laden.
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
 const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
+const HEO_TOKEN = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/(auth\/)?realms\/[a-z0-9-]+\/protocol\/openid-connect\/token$/i;
+const HEO_API = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/([a-z0-9-]+\/)?retailer-api\/v\d+\/(catalog|collections)(\/|\?|$)/i;
 // 1.13: Artikelseiten von blackfire.eu (Knöpfe, Auslesen inkl. Specifications/Staffel)
 // 1.4: zusätzlich Artikelseiten von cubegolem.si und Produktseiten von wpn.wizards.com (Booster-EAN)
 const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+)([?#].*)?$/i;
@@ -105,7 +107,9 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
       const buf = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 32768) s += String.fromCharCode.apply(null, buf.subarray(i, i + 32768)); reply({ b64: btoa(s), type: b.type }); })
       .catch((e) => reply({ error: String(e && e.message || e) })); return true;
   }
-  if (!msg || msg.type !== 'fetch' || typeof msg.url !== 'string' || !ALLOWED_URL.test(msg.url)) { reply({ error: 'Adresse nicht erlaubt' }); return; }
+  // 1.35: heo Retailer-API, nur lesen: Token holen (POST) und Katalog/Verfügbarkeit/Collections (nur GET). Bestellen geht damit nicht.
+  const heoTok = typeof msg.url === 'string' && HEO_TOKEN.test(msg.url) && msg.method === 'POST', heoApi = typeof msg.url === 'string' && HEO_API.test(msg.url) && (msg.method || 'GET') === 'GET';
+  if (!msg || msg.type !== 'fetch' || typeof msg.url !== 'string' || !(ALLOWED_URL.test(msg.url) || heoTok || heoApi)) { reply({ error: 'Adresse nicht erlaubt' }); return; }
   const method = ['GET', 'POST', 'PUT'].includes(msg.method) ? msg.method : 'GET';
   const headers = {};
   for (const [k, v] of Object.entries(msg.headers || {})) if (/^(authorization|content-type)$/i.test(k)) headers[k] = String(v);
