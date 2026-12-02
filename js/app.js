@@ -1268,7 +1268,8 @@ async function etChkRun(pid){ const p=S.products[pid]; if(!p) return;
   // etron-Aufträge für diesen Artikel ohne Vorbestellung in der App (Tommy, 27.11.): zum Aufnehmen anbieten
   const AL=await etronCall("order_lines_product",{product_id:prod}), all=AL.items||[]; const known=new Set(ordersOf(pid).map(o=>parseInt(S.customers[o.customerId]?.etronId,10)).filter(Boolean));
   const missMap=new Map(); for(const l of all){ if(!l.partner||known.has(l.partner)) continue; const k=l.partner; if(!missMap.has(k)) missMap.set(k,{partner:k,pname:l.pname,lines:[]}); missMap.get(k).lines.push(l); }
-  const miss=[...missMap.values()].map(m=>({...m,cid:Object.values(S.customers).find(c=>parseInt(c.etronId,10)===m.partner)?.id||null}));
+  // vb-v260: Kunden ohne etron-Nr. (z. B. aus dem Excel-Import) über den Namen zuordnen, damit kein Kunde doppelt angelegt und nichts doppelt zugeteilt wird
+  const miss=[...missMap.values()].map(m=>{ const byId=Object.values(S.customers).find(c=>parseInt(c.etronId,10)===m.partner); const wk=x=>norm(x).split(/\s+/).filter(Boolean).sort().join(" "), bn=byId?null:(custByName(m.pname)||Object.values(S.customers).find(c=>wk(c.name)&&wk(c.name)===wk(m.pname))); const byName=bn&&!parseInt(bn.etronId,10)?bn:null; return {...m,cid:byId?.id||byName?.id||null,byName:!!byName}; });
   S.etChk[pid]={at:Date.now(),rows,miss,prod,pname:String(pinfo?.name||AL.pname||""),pcode:String(pinfo?.default_code||""),other:AL.other||0,checked:withEt.length,noEt:os.length-withEt.length};
   dlog("INFO",`etron-Auftragsprüfung Produkt ${pid}: ${withEt.length} geprüft, ${rows.length} mit Auftrag, ${os.length-withEt.length} ohne etron-Nr.`); }
 function etChkHtml(pid){ const r=S.etChk[pid]; if(!r) return ""; const rows=r.rows.filter(x=>S.orders[x.oid]&&!LOCKED.has(S.orders[x.oid].status));
@@ -1279,7 +1280,7 @@ function etChkHtml(pid){ const r=S.etChk[pid]; if(!r) return ""; const rows=r.ro
   ${(r.miss||[]).length?`<div class="note bad" style="margin-top:8px"><b>${r.miss.length} Kunden haben in etron einen Auftrag für diesen Artikel, aber keine Vorbestellung in der App.</b> „Aufnehmen“ legt die Vorbestellung mit Status „Auftrag angelegt“ und dem Datum des etron-Auftrags an.
   <div class="tablebox" style="margin-top:6px"><table><thead><tr><th>Kunde in etron</th><th>In etron</th><th></th></tr></thead><tbody>${r.miss.map((m,i)=>`<tr><td>${m.cid?`<a href="#kunde-${m.cid}">${esc(S.customers[m.cid]?.name||m.pname)}</a>`:esc(m.pname||"?")} <span class="muted">Nr. ${m.partner}${m.cid?"":" · noch nicht in der App"}</span></td>
     <td>${m.lines.map(l=>`${esc(l.order)}: ${l.qty} Stk. (${esc(ET_STATE[l.state]||l.state)}${l.date?", "+fmtDate(l.date):""})`).join("<br>")}</td>
-    <td><button class="sm" data-etadd="${i}">${m.cid?"Aufnehmen":"Kunde anlegen und aufnehmen"}</button></td></tr>`).join("")}</tbody></table></div></div>`:""}`; }
+    <td><button class="sm" data-etadd="${i}">${m.cid?(m.byName?"Zuordnen":"Aufnehmen"):"Kunde anlegen und aufnehmen"}</button>${m.byName?`<br><span class="muted">gleicher Name, wird mit etron-Nr. ${m.partner} verknüpft</span>`:""}</td></tr>`).join("")}</tbody></table></div></div>`:""}`; }
 function bindEtChk(pid){ const run=$("#etchk"); if(run) run.onclick=async()=>{ if(needStaff()) return; run.disabled=true; run.textContent="Prüfe etron …";
     try{ await etChkRun(pid); }catch(e){ toast("Prüfung nicht möglich: "+(e.message||e),7000); } render(); };
   const mark=async ids=>{ const r=S.etChk[pid]; await pool(ids,id=>{ const x=r.rows.find(y=>y.oid===id), o=S.orders[id]; const q=x.lines.reduce((t,l)=>t+(l.qty||0),0);
@@ -1291,7 +1292,12 @@ function bindEtChk(pid){ const run=$("#etchk"); if(run) run.onclick=async()=>{ i
       if(!cid){ let contact=""; try{ const pp=await etronPartner(m.partner); if(pp) contact=joinContact(etronTel(pp).split(" / ")[0]||"",pp.email&&pp.email!==false?pp.email:"",null); }catch(e){}
         const parts=String(m.pname||"").trim().split(/\s+/); const ln=parts.length>1?parts.pop():""; const fn=parts.join(" ")||ln;
         cid=newId("c"); if(!await write("customers",cid,{name:m.pname,firstName:fn,lastName:ln,etronId:String(m.partner),contact,note:"aus etron-Auftrag übernommen"},"set")) throw new Error("Kunde nicht gespeichert"); }
-      const q=m.lines.reduce((t,l)=>t+(l.qty||0),0), d=m.lines.map(l=>l.date).filter(Boolean).sort()[0]||today();
+      const q=m.lines.reduce((t,l)=>t+(l.qty||0),0), d=m.lines.map(l=>l.date).filter(Boolean).sort()[0]||today(), eo=[...new Set(m.lines.map(l=>l.order))].join(", ");
+      if(m.byName&&!parseInt(S.customers[cid]?.etronId,10)) await write("customers",cid,{etronId:String(m.partner)});
+      // schon eine Vorbestellung (z. B. aus der Excel) → diese als Auftrag markieren statt eine zweite anzulegen
+      const ex=ordersOf(pid).filter(o=>o.customerId===cid&&o.status!=="Storniert"); const open=ex.find(o=>!["Abgeholt"].includes(o.status)&&!isEt(o));
+      if(open){ await write("orders",open.id,{status:open.status==="Warteliste"?"Warteliste":"Auftrag angelegt",etron:true,etronOrder:eo,alloc:q||open.qty}); r.miss=r.miss.filter(x=>x!==m); toast(`Vorhandene Vorbestellung als etron-Auftrag markiert (${q} Stk.)`); return render(); }
+      if(ex.length){ r.miss=r.miss.filter(x=>x!==m); toast("Hat dieses Produkt laut App schon (Abgeholt/Auftrag), nichts doppelt angelegt.",6000); return render(); }
       await write("orders",newId("o"),{productId:pid,customerId:cid,qty:q,alloc:q,status:"Auftrag angelegt",etron:true,etronOrder:[...new Set(m.lines.map(l=>l.order))].join(", "),date:d,staff:staff(),comment:"aus etron-Auftrag übernommen",createdAt:new Date().toISOString()},"set");
       r.miss=r.miss.filter(x=>x!==m); dlog("INFO",`Vorbestellung aus etron-Auftrag übernommen (Partner ${m.partner}, ${q} Stk.)`); toast(`Aufgenommen: ${q} Stk., Datum ${fmtDate(d)}`); render();
     }catch(e){ b.disabled=false; toast("Aufnehmen fehlgeschlagen: "+(e.message||e),6000); } });
