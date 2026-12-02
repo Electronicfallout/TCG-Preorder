@@ -230,6 +230,22 @@ async function run(X) {
       if (skipped) V.notes.push(`${skipped} Kassenzeilen waren Abholungen von Aufträgen und sind nur beim Auftrag gezählt (nicht doppelt).`);
     } catch (e) { V.notes.push("Kassenverkäufe konnten nicht gelesen werden: " + (e.message || e)); }
 
+    // 3b) Lagerausgänge an Kunden ohne Auftrag/Kassa (Tommy, 02.12.: z. B. Fil1/OUT/… 720 Play Booster mit 0,00 = Umwandlung in Einzelkarten)
+    try {
+      const mf = await fieldsOf("stock.move"), kf = await fieldsOf("stock.picking");
+      if (!mf || !mf.has("sale_line_id")) throw new Error("Feld sale_line_id fehlt, Lagerausgänge werden nicht ausgewertet (sonst doppelt)");
+      const qf = mf.has("quantity_done") ? "quantity_done" : mf.has("quantity") ? "quantity" : "product_uom_qty";
+      const dom = [["state", "=", "done"], ["location_dest_id.usage", "=", "customer"], ["location_id.usage", "=", "internal"], ["sale_line_id", "=", false]];
+      if (kf?.has("pos_order_id")) dom.push(["picking_id.pos_order_id", "=", false]);
+      if (kf?.has("pos_session_id")) dom.push(["picking_id.pos_session_id", "=", false]);
+      const ml = [];
+      for (const ch of chunks(pids, 150)) ml.push(...await all("stock.move", [["product_id", "in", ch], ...dom], ["id", "product_id", qf, "date", "reference", "picking_id"], "Lagerausgänge"));
+      let n = 0, q = 0;
+      for (const m of ml) { const date = String(m.date || ""), out = date < dFrom || date > dTo, qty = +m[qf] || 0; if (!qty) continue;
+        lines.push({ pid: idOf(m.product_id), qty, amt: 0, net: 0, date, key: "Lagerausgang ohne Auftrag/Kassa", doc: "m" + (idOf(m.picking_id) || m.id), out }); if (!out) { n++; q += qty; } }
+      diag.push(`Lagerausgänge ohne Auftrag/Kassa: ${ml.length} (im Zeitraum ${n}, ${q} Stk.), Mengenfeld ${qf}`);
+    } catch (e) { V.notes.push("Lagerausgänge ohne Auftrag/Kassa konnten nicht gelesen werden: " + (e.message || e)); }
+
     // 4) Geliefert vom Lieferanten (Einkauf, gleicher Zeitraum)
     let hasRecv = false;
     try {
