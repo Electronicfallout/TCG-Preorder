@@ -20,6 +20,24 @@ export const SALES_GAMES = {
       const set = n.slice(0, h.index).replace(/[\s\-–:|,]+$/, "").trim();
       return { set: set || "(ohne Set)", type: n.slice(h.index).replace(/^[\s\-–:|]+/, "").trim() };
     },
+    // Produkttyp vereinheitlichen (Tommy, 02.12.): alle Collector Displays, alle Play Displays … zusammen
+    typeOf(t, name) {
+      const s = String(t || name || "").toLowerCase(), all = String(name || "").toLowerCase(), disp = /display|\bbox\b|\b(24|30|36)er\b/.test(s);
+      if (/collector/.test(s)) return disp ? "Collector Booster Display" : "Collector Booster";
+      if (/play[- ]?booster/.test(s)) return disp ? "Play Booster Display" : "Play Booster";
+      if (/set[- ]?booster/.test(s)) return disp ? "Set Booster Display" : "Set Booster";
+      if (/draft[- ]?booster/.test(s)) return disp ? "Draft Booster Display" : "Draft Booster";
+      if (/jumpstart/.test(s) || (/jumpstart/.test(all) && /booster|display/.test(s))) return disp ? "Jumpstart Display" : "Jumpstart Booster";
+      if (/gift[- ]?bundle/.test(s)) return "Gift Bundle";
+      if (/bundle|fat[- ]?pack/.test(s)) return "Bundle";
+      if (/commander/.test(s)) return "Commander Deck";
+      if (/prerelease|vorab/.test(s)) return "Prerelease Pack";
+      if (/secret[- ]?lair/.test(s)) return "Secret Lair";
+      if (/starter|beginner|scene[- ]?box|precon|\bdecks?\b/.test(s)) return "Starter / Decks";
+      if (/booster/.test(s)) return disp ? "Booster Display (sonstige)" : "Booster (sonstige)";
+      if (/display/.test(s)) return "Display (sonstige)";
+      return "Sonstiges";
+    },
   },
 };
 const cleanName = s => String(s || "").replace(/^\s*\[[^\]]*\]\s*/, "").trim();
@@ -29,11 +47,11 @@ const CH = ["Kassa", "Lokal", "Cardmarket", "Webshop", "Sonstige", "Nicht zähle
 const CH_SHOW = CH.filter(c => c !== "Nicht zählen");
 const chGuess = key => /cardmarket|mkm|magiccardmarket/i.test(key) ? "Cardmarket" : /^Kasse/i.test(key) ? "Kassa" : /webshop|website|online|shop/i.test(key) ? "Webshop" : "Lokal";
 
-const V = { game: "mtg", from: "", to: "", busy: false, prog: "", err: "", data: null, open: new Set(), sort: "amt", q: "", notes: [] };
+const V = { view: "", closedT: new Set(), game: "mtg", from: "", to: "", busy: false, prog: "", err: "", data: null, open: new Set(), sort: "amt", q: "", notes: [] };
 
 export function renderVerkauf(app, X) {
   const { esc, store } = X;
-  if (!V.from) { V.from = store("vb.vk.from") || "2020-01-01"; V.to = ""; }
+  if (!V.from) { V.from = store("vb.vk.from") || "2020-01-01"; V.to = ""; V.view = store("vb.vk.view") || "set"; }
   if (!X.etronOn()) {
     app.innerHTML = `<div class="panel"><h1>Verkäufe je Set</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`;
     X.extCheck().then(v => v && X.rerender()); return;
@@ -52,6 +70,20 @@ export function renderVerkauf(app, X) {
   const chCells = (o, cls = "") => CH_SHOW.filter(c => agg.used.has(c)).map(c => `<td class="n ${cls}">${o.ch[c] ? `${n0(o.ch[c])} <span class="muted">${pct(o.ch[c], o.qty)}</span>` : ""}</td>`).join("");
   const stockCells = o => agg.hasStock ? `<td class="n">${o.recv != null ? n0(o.recv) : ""}</td><td class="n">${o.stock != null ? n0(o.stock) : ""}</td><td class="n">${o.recv ? pct(o.qty, o.recv) : ""}</td>` : "";
 
+  function typeTable() {
+    let ts = [...agg.types.values()].sort((a, b) => b.amt - a.amt);
+    const rowsOf = t => [...t.rows.values()].filter(r => !q || r.set.toLowerCase().includes(q) || t.type.toLowerCase().includes(q)).sort((a, b) => (b.first || "").localeCompare(a.first || ""));
+    if (q) ts = ts.filter(t => rowsOf(t).length);
+    const chs = CH_SHOW.filter(c => agg.used.has(c));
+    return `<style>#vk-tt td.n{white-space:nowrap}.vkbar{display:inline-block;height:8px;border-radius:4px;background:var(--accent);vertical-align:middle;margin-right:6px;opacity:.7}</style>
+    <p class="muted" style="margin:0">Je Produkttyp alle Sets, neueste oben. „Erste 30/90 Tage“ zählt ab dem ersten Verkauf des Sets in diesem Typ, damit alte und neue Sets vergleichbar sind. Falsch erkannte Typen in der Ansicht „nach Set“ mit dem Typ-Knopf beim Produkt ändern.</p>
+    <div class="tablebox scroll" style="max-height:75vh"><table id="vk-tt"><thead><tr><th>Produkttyp / Set</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Erste 30 Tage</th><th class="n">Erste 90 Tage</th><th class="n">Ø VK</th><th class="n">Gesamt</th>
+      ${chs.map(c => `<th class="n">${esc(c)}</th>`).join("")}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n">Abverkauf</th>` : ""}</tr></thead><tbody>
+    ${ts.map(t => { const op = !V.closedT.has(t.type) || !!q; const rs = rowsOf(t); const mx = Math.max(1, ...rs.map(r => r.d90 || r.qty));
+      return `<tr data-vktype="${esc(t.type)}" style="cursor:pointer;background:var(--surface2)"><td><b>${op ? "▾" : "▸"} ${esc(t.type)}</b> <span class="muted">${t.rows.size} Sets</span></td><td></td><td class="n"><b>${n0(t.qty)}</b></td><td></td><td></td><td class="n">${t.qty ? money(t.amt / t.qty) : ""}</td><td class="n"><b>${money(t.amt)}</b></td>${chCells(t)}${stockCells(t)}</tr>`
+        + (op ? rs.map(r => `<tr><td style="padding-left:28px">${esc(r.set)}${r.prods.size > 1 ? ` <span class="muted">(${r.prods.size} Artikel)</span>` : ""}</td><td>${esc(fmtD(r.first))}</td><td class="n">${n0(r.qty)}</td><td class="n">${n0(r.d30)}</td><td class="n"><span class="vkbar" style="width:${Math.round(60 * r.d90 / mx)}px"></span>${n0(r.d90)}</td><td class="n">${r.qty ? money(r.amt / r.qty) : ""}</td><td class="n">${money(r.amt)}</td>${chCells(r)}${stockCells(r)}</tr>`).join("") : ""); }).join("")}
+    </tbody></table></div>`;
+  }
   app.innerHTML = `<div><h1>Verkäufe je Set · ${esc(SALES_GAMES[V.game].name)}</h1><p class="sub">Liest Aufträge und Kassenverkäufe direkt aus etron (nur Artikel, Mengen, Preise, Datum, Kanal, keine Kundendaten). Beträge brutto inkl. Rabatt. Nichts davon wird gespeichert.</p></div>
   <div class="panel"><div class="row">
     <label>Spiel <select id="vk-game">${Object.entries(SALES_GAMES).map(([k, g]) => `<option value="${k}" ${k === V.game ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>
@@ -65,16 +97,17 @@ export function renderVerkauf(app, X) {
   ${agg ? `
   <div class="tiles"><div class="tile"><b>${n0(agg.tot.qty)}</b><span>Stück verkauft</span></div><div class="tile"><b>${money(agg.tot.amt)}</b><span>Umsatz brutto</span></div><div class="tile"><b>${agg.sets.size}</b><span>Sets</span></div>
     ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<div class="tile"><b>${pct(agg.tot.ch[c] || 0, agg.tot.qty) || "0 %"}</b><span>${esc(c)} (${n0(agg.tot.ch[c] || 0)} Stk., ${money(agg.tot.cha[c] || 0)})</span></div>`).join("")}</div>
-  <div class="row"><input id="vk-q" placeholder="Set oder Produkt suchen" value="${esc(V.q)}" style="min-width:240px">
-    <label>Sortieren <select id="vk-sort">${[["amt", "Umsatz"], ["qty", "Stück"], ["first", "Neueste zuerst"], ["name", "Name"]].map(([k, t]) => `<option value="${k}" ${V.sort === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-    <button id="vk-all" class="sm">${V.open.size ? "Alle zuklappen" : "Alle aufklappen"}</button>
+  <div class="row"><span class="seg"><button class="sm ${V.view !== "type" ? "pri" : ""}" data-vkview="set">nach Set</button> <button class="sm ${V.view === "type" ? "pri" : ""}" data-vkview="type">nach Produkttyp</button></span>
+    <input id="vk-q" placeholder="Set oder Produkt suchen" value="${esc(V.q)}" style="min-width:240px">
+    ${V.view === "type" ? "" : `<label>Sortieren <select id="vk-sort">${[["amt", "Umsatz"], ["qty", "Stück"], ["first", "Neueste zuerst"], ["name", "Name"]].map(([k, t]) => `<option value="${k}" ${V.sort === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}
+    ${V.view === "type" ? "" : `<button id="vk-all" class="sm">${V.open.size ? "Alle zuklappen" : "Alle aufklappen"}</button>`}
     <button id="vk-xlsx">Excel herunterladen</button><button id="vk-csv">CSV herunterladen</button></div>
-  <style>#vk-t td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:70vh"><table id="vk-t"><thead><tr><th>Set / Produkt</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Ø VK</th><th class="n">Gesamt</th>
+  ${V.view === "type" ? typeTable() : `<style>#vk-t td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:70vh"><table id="vk-t"><thead><tr><th>Set / Produkt</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Ø VK</th><th class="n">Gesamt</th>
     ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<th class="n">${esc(c)}</th>`).join("")}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n">Abverkauf</th>` : ""}</tr></thead><tbody>
     ${sets.map(s => { const op = V.open.has(s.set) || !!q; const ps = [...s.prods.values()].filter(p => !q || s.set.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)).sort((a, b) => b.amt - a.amt);
       return `<tr data-vkset="${esc(s.set)}" style="cursor:pointer;background:var(--surface2)"><td><b>${op ? "▾" : "▸"} ${esc(s.set)}</b> <span class="muted">${s.prods.size} Produkte</span></td><td>${esc(fmtD(s.first))}</td><td class="n"><b>${n0(s.qty)}</b></td><td class="n"></td><td class="n"><b>${money(s.amt)}</b></td>${chCells(s)}${stockCells(s)}</tr>`
-        + (op ? ps.map(p => `<tr><td style="padding-left:28px">${esc(p.name)}${p.archived ? ` <span class="muted">(archiviert)</span>` : ""} <button class="sm" data-vkfix="${p.pid}" title="Set-Zuordnung ändern">Set ✎</button></td><td>${esc(fmtD(p.first))}</td><td class="n">${n0(p.qty)}</td><td class="n">${p.qty ? money(p.amt / p.qty) : ""}</td><td class="n">${money(p.amt)}</td>${chCells(p)}${stockCells(p)}</tr>`).join("") : ""); }).join("")}
-  </tbody></table></div>
+        + (op ? ps.map(p => `<tr><td style="padding-left:28px">${esc(p.name)}${p.archived ? ` <span class="muted">(archiviert)</span>` : ""} <button class="sm" data-vkfix="${p.pid}" title="Set-Zuordnung ändern">Set ✎</button> <button class="sm" data-vktfix="${p.pid}" title="Produkttyp ändern">${esc(V.data.prods.get(p.pid)?.ptype || "Typ")} ✎</button></td><td>${esc(fmtD(p.first))}</td><td class="n">${n0(p.qty)}</td><td class="n">${p.qty ? money(p.amt / p.qty) : ""}</td><td class="n">${money(p.amt)}</td>${chCells(p)}${stockCells(p)}</tr>`).join("") : ""); }).join("")}
+  </tbody></table></div>`}
   <details class="panel" ${agg.unmapped ? "open" : ""}><summary><b>Kanal-Zuordnung</b> <span class="muted">(${agg.keys.length} Quellen${agg.unmapped ? `, ${agg.unmapped} automatisch geraten` : ""})</span></summary>
     <p class="muted">So unterscheidet die App die Kanäle: Kassenverkäufe nach Kasse, Aufträge nach Webshop, Verkaufsteam, Quelle und Hinweisen auf Cardmarket (Herkunft/Stichwort). Wenn etwas falsch zugeordnet ist, hier umstellen. Das wird auf diesem PC gemerkt.</p>
     <div class="tablebox"><table><thead><tr><th>Quelle in etron</th><th class="n">Belege</th><th class="n">Stück</th><th>Kanal</th></tr></thead><tbody>
@@ -89,8 +122,13 @@ export function renderVerkauf(app, X) {
   $("#vk-go").onclick = () => run(X);
   if (!agg) return;
   $("#vk-q").oninput = e => { V.q = e.target.value; X.rerender(); };
-  $("#vk-sort").onchange = e => { V.sort = e.target.value; X.rerender(); };
-  $("#vk-all").onclick = () => { if (V.open.size) V.open.clear(); else agg.sets.forEach((s, k) => V.open.add(k)); X.rerender(); };
+  app.querySelectorAll("[data-vkview]").forEach(b => b.onclick = () => { V.view = b.dataset.vkview; store("vb.vk.view", V.view); X.rerender(); });
+  app.querySelectorAll("[data-vktype]").forEach(r => r.onclick = () => { const k = r.dataset.vktype; V.closedT.has(k) ? V.closedT.delete(k) : V.closedT.add(k); X.rerender(); });
+  app.querySelectorAll("[data-vktfix]").forEach(b => b.onclick = e => { e.stopPropagation(); const p = V.data.prods.get(+b.dataset.vktfix); if (!p) return;
+    const v = prompt(`Produkttyp für „${p.name}“ (leer = automatisch), z. B. Collector Booster Display, Play Booster Display, Bundle:`, typeFix(X)[p.name] ?? p.ptype); if (v == null) return;
+    const f = typeFix(X); if (v.trim()) f[p.name] = v.trim(); else delete f[p.name]; store("vb.vk.typefix", JSON.stringify(f)); applySets(X); X.rerender(); });
+  const so = $("#vk-sort"); if (so) so.onchange = e => { V.sort = e.target.value; X.rerender(); };
+  const al = $("#vk-all"); if (al) al.onclick = () => { if (V.open.size) V.open.clear(); else agg.sets.forEach((s, k) => V.open.add(k)); X.rerender(); };
   app.querySelectorAll("[data-vkset]").forEach(r => r.onclick = () => { const k = r.dataset.vkset; V.open.has(k) ? V.open.delete(k) : V.open.add(k); X.rerender(); });
   app.querySelectorAll("[data-vkch]").forEach(s => s.onchange = () => { const m = chMap(X); m[s.dataset.vkch] = s.value; store("vb.vk.ch", JSON.stringify(m)); X.rerender(); });
   app.querySelectorAll("[data-vkfix]").forEach(b => b.onclick = e => { e.stopPropagation(); const p = V.data.prods.get(+b.dataset.vkfix); if (!p) return;
@@ -105,7 +143,8 @@ export function renderVerkauf(app, X) {
 const fmtD = d => d ? d.slice(0, 10).split("-").reverse().join(".") : "";
 function chMap(X) { try { return JSON.parse(X.store("vb.vk.ch") || "{}") || {}; } catch (e) { return {}; } }
 function setFix(X) { try { return JSON.parse(X.store("vb.vk.setfix") || "{}") || {}; } catch (e) { return {}; } }
-function applySets(X) { const f = setFix(X), g = SALES_GAMES[V.game]; for (const p of V.data.prods.values()) { const a = g.setOf(p.name); p.set = f[p.name] || a.set; p.type = a.type; } }
+function typeFix(X) { try { return JSON.parse(X.store("vb.vk.typefix") || "{}") || {}; } catch (e) { return {}; } }
+function applySets(X) { const f = setFix(X), tf = typeFix(X), g = SALES_GAMES[V.game]; for (const p of V.data.prods.values()) { const a = g.setOf(p.name); p.set = f[p.name] || a.set; p.type = a.type; p.ptype = tf[p.name] || (g.typeOf ? g.typeOf(a.type, p.name) : (a.type || "Sonstiges")); } }
 
 // ---------- Daten aus etron lesen
 async function run(X) {
@@ -209,8 +248,18 @@ function aggregate(d, map) {
   for (const p of d.prods.values()) { const s = sets.get(p.set); if (!s) continue;
     if (!s.prods.has(p.pid) && (p.recv || p.stock)) s.prods.set(p.pid, { pid: p.pid, name: p.name, type: p.type, archived: p.archived, stock: p.stock, recv: p.recv, ...blank() });
     if (p.recv != null) s.recv = (s.recv || 0) + p.recv; if (p.stock != null) s.stock = (s.stock || 0) + p.stock; }
+  // nach Produkttyp: je Typ eine Zeile pro Set; Verkauf in den ersten 30/90 Tagen ab erstem Verkauf (Sets fair vergleichen)
+  const types = new Map();
+  for (const l of d.lines) { const c = map[l.key] || chGuess(l.key); if (c === "Nicht zählen") continue; const p = d.prods.get(l.pid); if (!p) continue;
+    const t = types.get(p.ptype) || { type: p.ptype, ...blank(), rows: new Map() }; types.set(p.ptype, t);
+    const r = t.rows.get(p.set) || { set: p.set, ...blank(), prods: new Set(), d30: 0, d90: 0, lines: [] }; t.rows.set(p.set, r);
+    r.prods.add(p.pid); r.lines.push(l); add(r, l, c); add(t, l, c); }
+  const plus = (dt, n) => { const x = new Date(dt.slice(0, 10) + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  for (const t of types.values()) for (const r of t.rows.values()) { const a = plus(r.first, 30), b = plus(r.first, 90);
+    for (const l of r.lines) { const dd = l.date.slice(0, 10); if (dd < a) r.d30 += l.qty; if (dd < b) r.d90 += l.qty; } delete r.lines;
+    for (const pid of r.prods) { const p = d.prods.get(pid); if (p.recv != null) { r.recv = (r.recv || 0) + p.recv; t.recv = (t.recv || 0) + p.recv; } if (p.stock != null) { r.stock = (r.stock || 0) + p.stock; t.stock = (t.stock || 0) + p.stock; } } }
   const kl = [...keys.values()].map(k => ({ key: k.key, docs: k.docs.size, qty: k.qty })).sort((a, b) => b.qty - a.qty);
-  return { sets, tot, used, keys: kl, unmapped: kl.filter(k => !map[k.key]).length, hasStock: d.hasStock };
+  return { sets, types, tot, used, keys: kl, unmapped: kl.filter(k => !map[k.key]).length, hasStock: d.hasStock };
 }
 
 // ---------- Export
@@ -234,7 +283,11 @@ async function exportXlsx(X, agg, sets) {
   const sh3 = XL.utils.aoa_to_sheet([["Kanal", "Stück", "Anteil Stück", "Umsatz brutto", "Anteil Umsatz"], ...chs.map(c => [c, agg.tot.ch[c] || 0, agg.tot.qty ? (agg.tot.ch[c] || 0) / agg.tot.qty : 0, Math.round((agg.tot.cha[c] || 0) * 100) / 100, agg.tot.amt ? (agg.tot.cha[c] || 0) / agg.tot.amt : 0])]);
   for (const r of [2, 3, 4, 5, 6].slice(0, chs.length)) for (const col of ["C", "E"]) { const cell = sh3[col + r]; if (cell) cell.z = "0%"; }
   sh1["!cols"] = [{ wch: 36 }]; sh2["!cols"] = [{ wch: 30 }, { wch: 60 }, { wch: 24 }];
-  XL.utils.book_append_sheet(wb, sh1, "Sets"); XL.utils.book_append_sheet(wb, sh2, "Produkte"); XL.utils.book_append_sheet(wb, sh3, "Kanäle");
+  const r2 = x => Math.round(x * 100) / 100;
+  const tRows = [...agg.types.values()].sort((a, b) => b.amt - a.amt).flatMap(t => [...t.rows.values()].sort((a, b) => (b.first || "").localeCompare(a.first || "")).map(r => [t.type, r.set, fmtD(r.first), r2(r.qty), r2(r.d30), r2(r.d90), r.qty ? r2(r.amt / r.qty) : "", r2(r.amt), ...chs.map(c => r2(r.ch[c] || 0)), ...(agg.hasStock ? [r.recv ?? "", r.stock ?? ""] : [])]));
+  const sh4 = XL.utils.aoa_to_sheet([["Produkttyp", "Set", "Erster Verkauf", "Stück", "Erste 30 Tage", "Erste 90 Tage", "Ø VK brutto", "Gesamt brutto", ...chs.map(c => c + " Stück"), ...(agg.hasStock ? ["Geliefert", "Lagernd"] : [])], ...tRows]);
+  sh4["!cols"] = [{ wch: 28 }, { wch: 34 }];
+  XL.utils.book_append_sheet(wb, sh1, "Sets"); XL.utils.book_append_sheet(wb, sh2, "Produkte"); XL.utils.book_append_sheet(wb, sh3, "Kanäle"); XL.utils.book_append_sheet(wb, sh4, "Produkttypen");
   XL.writeFile(wb, fname("xlsx"));
 }
 function exportCsv(agg, sets) {
