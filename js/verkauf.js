@@ -51,14 +51,14 @@ const V = { view: "", closedT: new Set(), game: "mtg", from: "", to: "", busy: f
 
 export function renderVerkauf(app, X) {
   const { esc, store } = X;
-  if (!V.from) { V.from = store("vb.vk.from") || "2020-01-01"; V.to = ""; V.view = store("vb.vk.view") || "set"; }
+  if (!V.from) { V.from = store("vb.vk.from") || "2020-01-01"; V.to = ""; V.view = store("vb.vk.view") || "set"; V.dispEq = store("vb.vk.deq") === "1"; V.margin = store("vb.vk.mg") === "1"; }
   if (!X.etronOn()) {
     app.innerHTML = `<div class="panel"><h1>Verkäufe je Set</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`;
     X.extCheck().then(v => v && X.rerender()); return;
   }
   const map = chMap(X);
   const d = V.data;
-  const agg = d ? aggregate(d, map) : null;
+  const agg = d ? aggregate(d, map, V.view === "type" && V.dispEq ? dSizes(X) : null) : null;
   const pct = (a, b) => b ? Math.round(a * 100 / b) + " %" : "";
   const money = x => x == null ? "" : Number(x).toLocaleString("de-AT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
   const n0 = x => x == null ? "" : Number(x).toLocaleString("de-AT", { maximumFractionDigits: 2 });
@@ -68,20 +68,28 @@ export function renderVerkauf(app, X) {
   const sorters = { amt: (a, b) => b.amt - a.amt, qty: (a, b) => b.qty - a.qty, name: (a, b) => a.set.localeCompare(b.set), first: (a, b) => (b.first || "").localeCompare(a.first || "") };
   sets.sort(sorters[V.sort] || sorters.amt);
   const chCells = (o, cls = "") => CH_SHOW.filter(c => agg.used.has(c)).map(c => `<td class="n ${cls}">${o.ch[c] ? `${n0(o.ch[c])} <span class="muted">${pct(o.ch[c], o.qty)}</span>` : ""}</td>`).join("");
-  const stockCells = o => agg.hasStock ? `<td class="n">${o.recv != null ? n0(o.recv) : ""}</td><td class="n">${o.stock != null ? n0(o.stock) : ""}</td><td class="n">${o.recv ? pct(o.qty, o.recv) : ""}</td>` : "";
+  const stockCells = o => agg.hasStock ? `<td class="n">${o.recv != null ? n0(o.recv) : ""}</td><td class="n">${o.stock != null ? n0(o.stock) : ""}</td><td class="n">${o.recv ? pct(o.qty, o.recv) : ""}</td>${V.margin ? `<td class="n">${o.sval != null ? money(o.sval) : ""}</td>` : ""}` : "";
 
+  const mg = !!V.margin;
+  const mHead = () => mg ? `<th class="n">Umsatz netto</th><th class="n">Wareneinsatz</th><th class="n">Gewinn</th><th class="n">Marge</th>` : "";
+  const mCells = o => { if (!mg) return ""; const pr = o.netC - o.cost, warn = o.miss ? ` <span class="bad" title="${n0(o.miss)} Stück ohne Einkaufspreis, nicht im Gewinn enthalten">*</span>` : "";
+    return `<td class="n">${money(o.net)}</td><td class="n">${o.netC || o.cost ? money(o.cost) : ""}</td><td class="n">${o.netC || o.cost ? money(pr) : ""}${warn}</td><td class="n">${o.netC ? pct(pr, o.netC) : ""}</td>`; };
   function typeTable() {
     let ts = [...agg.types.values()].sort((a, b) => b.amt - a.amt);
     const rowsOf = t => [...t.rows.values()].filter(r => !q || r.set.toLowerCase().includes(q) || t.type.toLowerCase().includes(q)).sort((a, b) => (b.first || "").localeCompare(a.first || ""));
     if (q) ts = ts.filter(t => rowsOf(t).length);
-    const chs = CH_SHOW.filter(c => agg.used.has(c));
-    return `<style>#vk-tt td.n{white-space:nowrap}.vkbar{display:inline-block;height:8px;border-radius:4px;background:var(--accent);vertical-align:middle;margin-right:6px;opacity:.7}</style>
+    const chs = CH_SHOW.filter(c => agg.used.has(c)), eq = !!agg.dsz;
+    const sgl = o => eq ? `<td class="n">${o.singles ? `${n0(o.singles)} Booster <span class="muted">= ${n0(o.singleEq)}</span>` : ""}</td>` : "";
+    return `<div class="row"><label class="row" style="gap:6px"><input type="checkbox" id="vk-deq" ${eq ? "checked" : ""}> Einzelbooster in Displays umrechnen und mitzählen</label>
+      ${eq ? `<span class="muted">Booster je Display:</span> ${Object.entries(agg.dsz).map(([k, v]) => `<label class="muted">${esc(k.replace(/ Display.*$| Display$/, "").replace(" (sonstige)", " sonst."))} <input type="number" min="1" max="99" data-vkdsz="${esc(k)}" value="${v}" style="width:52px"></label>`).join(" ")}` : ""}</div>
+    ${eq ? `<p class="muted" style="margin:0">Einzeln verkaufte Booster werden als Teil-Displays beim passenden Display gezählt (z. B. 18 Collector Booster = 1,5 Displays). „Stück“ ist dann die Zahl der Displays gesamt. Geliefert/Lagernd bleiben die echten Displays.</p>` : ""}
+    <style>#vk-tt td.n{white-space:nowrap}.vkbar{display:inline-block;height:8px;border-radius:4px;background:var(--accent);vertical-align:middle;margin-right:6px;opacity:.7}</style>
     <p class="muted" style="margin:0">Je Produkttyp alle Sets, neueste oben. „Erste 30/90 Tage“ zählt ab dem ersten Verkauf des Sets in diesem Typ, damit alte und neue Sets vergleichbar sind. Falsch erkannte Typen in der Ansicht „nach Set“ mit dem Typ-Knopf beim Produkt ändern.</p>
-    <div class="tablebox scroll" style="max-height:75vh"><table id="vk-tt"><thead><tr><th>Produkttyp / Set</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Erste 30 Tage</th><th class="n">Erste 90 Tage</th><th class="n">Ø VK</th><th class="n">Gesamt</th>
-      ${chs.map(c => `<th class="n">${esc(c)}</th>`).join("")}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n">Abverkauf</th>` : ""}</tr></thead><tbody>
+    <div class="tablebox scroll" style="max-height:75vh"><table id="vk-tt"><thead><tr><th>Produkttyp / Set</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Erste 30 Tage</th><th class="n">Erste 90 Tage</th><th class="n">Ø VK</th><th class="n">Gesamt</th>${eq ? `<th class="n">davon Einzelbooster</th>` : ""}${mHead()}
+      ${chs.map(c => `<th class="n">${esc(c)}</th>`).join("")}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n">Abverkauf</th>${mg ? `<th class="n">Lagerwert (FIFO)</th>` : ""}` : ""}</tr></thead><tbody>
     ${ts.map(t => { const op = !V.closedT.has(t.type) || !!q; const rs = rowsOf(t); const mx = Math.max(1, ...rs.map(r => r.d90 || r.qty));
-      return `<tr data-vktype="${esc(t.type)}" style="cursor:pointer;background:var(--surface2)"><td><b>${op ? "▾" : "▸"} ${esc(t.type)}</b> <span class="muted">${t.rows.size} Sets</span></td><td></td><td class="n"><b>${n0(t.qty)}</b></td><td></td><td></td><td class="n">${t.qty ? money(t.amt / t.qty) : ""}</td><td class="n"><b>${money(t.amt)}</b></td>${chCells(t)}${stockCells(t)}</tr>`
-        + (op ? rs.map(r => `<tr><td style="padding-left:28px">${esc(r.set)}${r.prods.size > 1 ? ` <span class="muted">(${r.prods.size} Artikel)</span>` : ""}</td><td>${esc(fmtD(r.first))}</td><td class="n">${n0(r.qty)}</td><td class="n">${n0(r.d30)}</td><td class="n"><span class="vkbar" style="width:${Math.round(60 * r.d90 / mx)}px"></span>${n0(r.d90)}</td><td class="n">${r.qty ? money(r.amt / r.qty) : ""}</td><td class="n">${money(r.amt)}</td>${chCells(r)}${stockCells(r)}</tr>`).join("") : ""); }).join("")}
+      return `<tr data-vktype="${esc(t.type)}" style="cursor:pointer;background:var(--surface2)"><td><b>${op ? "▾" : "▸"} ${esc(t.type)}</b> <span class="muted">${t.rows.size} Sets</span></td><td></td><td class="n"><b>${n0(t.qty)}</b></td><td></td><td></td><td class="n">${t.qty ? money(t.amt / t.qty) : ""}</td><td class="n"><b>${money(t.amt)}</b></td>${sgl(t)}${mCells(t)}${chCells(t)}${stockCells(t)}</tr>`
+        + (op ? rs.map(r => `<tr><td style="padding-left:28px">${esc(r.set)}${r.prods.size > 1 ? ` <span class="muted">(${r.prods.size} Artikel)</span>` : ""}${eq && r.singles && !r.prods.size ? ` <span class="muted">(nur Einzelbooster)</span>` : ""}</td><td>${esc(fmtD(r.first))}</td><td class="n">${n0(r.qty)}</td><td class="n">${n0(r.d30)}</td><td class="n"><span class="vkbar" style="width:${Math.round(60 * r.d90 / mx)}px"></span>${n0(r.d90)}</td><td class="n">${r.qty ? money(r.amt / r.qty) : ""}</td><td class="n">${money(r.amt)}</td>${sgl(r)}${mCells(r)}${chCells(r)}${stockCells(r)}</tr>`).join("") : ""); }).join("")}
     </tbody></table></div>`;
   }
   app.innerHTML = `<div><h1>Verkäufe je Set · ${esc(SALES_GAMES[V.game].name)}</h1><p class="sub">Liest Aufträge und Kassenverkäufe direkt aus etron (nur Artikel, Mengen, Preise, Datum, Kanal, keine Kundendaten). Beträge brutto inkl. Rabatt. Nichts davon wird gespeichert.</p></div>
@@ -95,18 +103,20 @@ export function renderVerkauf(app, X) {
     ${V.notes.length ? `<div class="note">${V.notes.map(esc).join("<br>")}</div>` : ""}
   </div>
   ${agg ? `
-  <div class="tiles"><div class="tile"><b>${n0(agg.tot.qty)}</b><span>Stück verkauft</span></div><div class="tile"><b>${money(agg.tot.amt)}</b><span>Umsatz brutto</span></div><div class="tile"><b>${agg.sets.size}</b><span>Sets</span></div>
+  <div class="tiles"><div class="tile"><b>${n0(agg.tot.qty)}</b><span>Stück verkauft</span></div><div class="tile"><b>${money(agg.tot.amt)}</b><span>Umsatz brutto</span></div><div class="tile"><b>${agg.sets.size}</b><span>Sets</span></div>${V.margin ? `<div class="tile"><b>${money(agg.tot.netC - agg.tot.cost)}</b><span>Gewinn (Marge ${pct(agg.tot.netC - agg.tot.cost, agg.tot.netC) || "–"})</span></div><div class="tile"><b>${money(agg.tot.sval || 0)}</b><span>Lagerwert (FIFO, EK netto)</span></div>` : ""}
     ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<div class="tile"><b>${pct(agg.tot.ch[c] || 0, agg.tot.qty) || "0 %"}</b><span>${esc(c)} (${n0(agg.tot.ch[c] || 0)} Stk., ${money(agg.tot.cha[c] || 0)})</span></div>`).join("")}</div>
+  ${V.margin ? `<p class="muted" style="margin:0">Marge: Umsatz netto (ohne USt) minus Wareneinsatz. Wareneinsatz und Lagerwert nach FIFO: verkauft wird zuerst die älteste Zubuchung (Einkaufspreis netto inkl. Rabatt), auf Lager liegen die neuesten. Ware ohne Zubuchung in etron (Anfangsbestand, geöffnete Displays) zählt mit dem Einstandspreis im Artikel. <span class="bad">*</span> = Stück ohne Einkaufspreis, nicht im Gewinn enthalten.</p>` : ""}
   <div class="row"><span class="seg"><button class="sm ${V.view !== "type" ? "pri" : ""}" data-vkview="set">nach Set</button> <button class="sm ${V.view === "type" ? "pri" : ""}" data-vkview="type">nach Produkttyp</button></span>
+    <label class="row" style="gap:6px"><input type="checkbox" id="vk-mg" ${V.margin ? "checked" : ""}> Marge und Gewinn</label>
     <input id="vk-q" placeholder="Set oder Produkt suchen" value="${esc(V.q)}" style="min-width:240px">
     ${V.view === "type" ? "" : `<label>Sortieren <select id="vk-sort">${[["amt", "Umsatz"], ["qty", "Stück"], ["first", "Neueste zuerst"], ["name", "Name"]].map(([k, t]) => `<option value="${k}" ${V.sort === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}
     ${V.view === "type" ? "" : `<button id="vk-all" class="sm">${V.open.size ? "Alle zuklappen" : "Alle aufklappen"}</button>`}
     <button id="vk-xlsx">Excel herunterladen</button><button id="vk-csv">CSV herunterladen</button></div>
-  ${V.view === "type" ? typeTable() : `<style>#vk-t td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:70vh"><table id="vk-t"><thead><tr><th>Set / Produkt</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Ø VK</th><th class="n">Gesamt</th>
-    ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<th class="n">${esc(c)}</th>`).join("")}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n">Abverkauf</th>` : ""}</tr></thead><tbody>
+  ${V.view === "type" ? typeTable() : `<style>#vk-t td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:70vh"><table id="vk-t"><thead><tr><th>Set / Produkt</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Ø VK</th><th class="n">Gesamt</th>${mHead()}
+    ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<th class="n">${esc(c)}</th>`).join("")}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n">Abverkauf</th>${V.margin ? `<th class="n">Lagerwert (FIFO)</th>` : ""}` : ""}</tr></thead><tbody>
     ${sets.map(s => { const op = V.open.has(s.set) || !!q; const ps = [...s.prods.values()].filter(p => !q || s.set.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)).sort((a, b) => b.amt - a.amt);
-      return `<tr data-vkset="${esc(s.set)}" style="cursor:pointer;background:var(--surface2)"><td><b>${op ? "▾" : "▸"} ${esc(s.set)}</b> <span class="muted">${s.prods.size} Produkte</span></td><td>${esc(fmtD(s.first))}</td><td class="n"><b>${n0(s.qty)}</b></td><td class="n"></td><td class="n"><b>${money(s.amt)}</b></td>${chCells(s)}${stockCells(s)}</tr>`
-        + (op ? ps.map(p => `<tr><td style="padding-left:28px">${esc(p.name)}${p.archived ? ` <span class="muted">(archiviert)</span>` : ""} <button class="sm" data-vkfix="${p.pid}" title="Set-Zuordnung ändern">Set ✎</button> <button class="sm" data-vktfix="${p.pid}" title="Produkttyp ändern">${esc(V.data.prods.get(p.pid)?.ptype || "Typ")} ✎</button></td><td>${esc(fmtD(p.first))}</td><td class="n">${n0(p.qty)}</td><td class="n">${p.qty ? money(p.amt / p.qty) : ""}</td><td class="n">${money(p.amt)}</td>${chCells(p)}${stockCells(p)}</tr>`).join("") : ""); }).join("")}
+      return `<tr data-vkset="${esc(s.set)}" style="cursor:pointer;background:var(--surface2)"><td><b>${op ? "▾" : "▸"} ${esc(s.set)}</b> <span class="muted">${s.prods.size} Produkte</span></td><td>${esc(fmtD(s.first))}</td><td class="n"><b>${n0(s.qty)}</b></td><td class="n"></td><td class="n"><b>${money(s.amt)}</b></td>${mCells(s)}${chCells(s)}${stockCells(s)}</tr>`
+        + (op ? ps.map(p => `<tr><td style="padding-left:28px">${esc(p.name)}${p.archived ? ` <span class="muted">(archiviert)</span>` : ""} ${mg ? (() => { const x = V.data.prods.get(p.pid); return x?.ek != null ? `<span class="muted" title="Einkaufspreis netto je Stück (${x.ekSrc === "Zubuchung" ? "Ø aus den Zubuchungen" : "Einstandspreis im Artikel"})">EK ${money(x.ek)}</span> ` : `<span class="bad">kein EK</span> `; })() : ""}<button class="sm" data-vkfix="${p.pid}" title="Set-Zuordnung ändern">Set ✎</button> <button class="sm" data-vktfix="${p.pid}" title="Produkttyp ändern">${esc(V.data.prods.get(p.pid)?.ptype || "Typ")} ✎</button></td><td>${esc(fmtD(p.first))}</td><td class="n">${n0(p.qty)}</td><td class="n">${p.qty ? money(p.amt / p.qty) : ""}</td><td class="n">${money(p.amt)}</td>${mCells(p)}${chCells(p)}${stockCells(p)}</tr>`).join("") : ""); }).join("")}
   </tbody></table></div>`}
   <details class="panel" ${agg.unmapped ? "open" : ""}><summary><b>Kanal-Zuordnung</b> <span class="muted">(${agg.keys.length} Quellen${agg.unmapped ? `, ${agg.unmapped} automatisch geraten` : ""})</span></summary>
     <p class="muted">So unterscheidet die App die Kanäle: Kassenverkäufe nach Kasse, Aufträge nach Webshop, Verkaufsteam, Quelle und Hinweisen auf Cardmarket (Herkunft/Stichwort). Wenn etwas falsch zugeordnet ist, hier umstellen. Das wird auf diesem PC gemerkt.</p>
@@ -122,6 +132,9 @@ export function renderVerkauf(app, X) {
   $("#vk-go").onclick = () => run(X);
   if (!agg) return;
   $("#vk-q").oninput = e => { V.q = e.target.value; X.rerender(); };
+  $("#vk-mg").onchange = e => { V.margin = e.target.checked; store("vb.vk.mg", V.margin ? "1" : "0"); X.rerender(); };
+  const deq = $("#vk-deq"); if (deq) deq.onchange = () => { V.dispEq = deq.checked; store("vb.vk.deq", V.dispEq ? "1" : "0"); X.rerender(); };
+  app.querySelectorAll("[data-vkdsz]").forEach(i => i.onchange = () => { let o = {}; try { o = JSON.parse(store("vb.vk.dsize") || "{}") || {}; } catch (e) {} const v = parseInt(i.value, 10); if (v > 0) o[i.dataset.vkdsz] = v; else delete o[i.dataset.vkdsz]; store("vb.vk.dsize", JSON.stringify(o)); X.rerender(); });
   app.querySelectorAll("[data-vkview]").forEach(b => b.onclick = () => { V.view = b.dataset.vkview; store("vb.vk.view", V.view); X.rerender(); });
   app.querySelectorAll("[data-vktype]").forEach(r => r.onclick = () => { const k = r.dataset.vktype; V.closedT.has(k) ? V.closedT.delete(k) : V.closedT.add(k); X.rerender(); });
   app.querySelectorAll("[data-vktfix]").forEach(b => b.onclick = e => { e.stopPropagation(); const p = V.data.prods.get(+b.dataset.vktfix); if (!p) return;
@@ -163,9 +176,9 @@ async function run(X) {
 
     // 1) Artikel
     const pf = await fieldsOf("product.product");
-    const pfields = ["id", "name", "default_code", "active", ...(pf?.has("qty_available") ? ["qty_available"] : [])];
+    const pfields = ["id", "name", "default_code", "active", ...(pf?.has("qty_available") ? ["qty_available"] : []), ...(pf?.has("standard_price") ? ["standard_price"] : [])];
     const prodsRaw = await all("product.product", g.productDomain, pfields, "Artikel");
-    const prods = new Map(prodsRaw.map(p => [+p.id, { pid: +p.id, name: cleanName(p.name), archived: p.active === false, stock: typeof p.qty_available === "number" ? p.qty_available : null, recv: null }]));
+    const prods = new Map(prodsRaw.map(p => [+p.id, { pid: +p.id, name: cleanName(p.name), archived: p.active === false, std: +p.standard_price > 0 ? +p.standard_price : null, ek: null, stock: typeof p.qty_available === "number" ? p.qty_available : null, recv: null }]));
     diag.push(`Artikel: ${prods.size}, Lagerstand-Feld: ${pf?.has("qty_available") ? "ja" : "nein"}`);
     if (!prods.size) throw new Error("Keine passenden Artikel in etron gefunden.");
     const pids = [...prods.keys()];
@@ -174,7 +187,7 @@ async function run(X) {
     // 2) Aufträge (sale.order.line)
     try {
       const sl = [];
-      for (const ch of chunks(pids, 150)) sl.push(...await all("sale.order.line", [["product_id", "in", ch], ["state", "in", ["sale", "done"]]], ["id", "order_id", "product_id", "product_uom_qty", "price_total"], "Auftragszeilen"));
+      for (const ch of chunks(pids, 150)) sl.push(...await all("sale.order.line", [["product_id", "in", ch], ["state", "in", ["sale", "done"]]], ["id", "order_id", "product_id", "product_uom_qty", "price_total", "price_subtotal"], "Auftragszeilen"));
       const sof = await fieldsOf("sale.order"); const want = ["website_id", "team_id", "source_id", "medium_id", "origin", "tag_ids", "client_order_ref"].filter(f => !sof || sof.has(f));
       diag.push(`Auftragszeilen: ${sl.length}, Auftragsfelder: ${want.join(", ")}`);
       const oids = [...new Set(sl.map(l => idOf(l.order_id)))]; const orders = new Map();
@@ -185,7 +198,7 @@ async function run(X) {
       if (tagIds.length) try { for (const t of await call("crm.tag", { domain: [["id", "in", tagIds]], fields: ["id", "name"], limit: 500 })) tags.set(+t.id, String(t.name)); } catch (e) {}
       const cmRe = /cardmarket|mkm/i;
       for (const l of sl) {
-        const o = orders.get(idOf(l.order_id)); if (!o) continue; const date = String(o.date_order || ""); if (date < dFrom || date > dTo) continue;
+        const o = orders.get(idOf(l.order_id)); if (!o) continue; const date = String(o.date_order || ""), out = date < dFrom || date > dTo;
         const parts = [];
         if (o.website_id) parts.push("Webshop " + nameOf(o.website_id));
         if (o.team_id) parts.push("Team " + nameOf(o.team_id));
@@ -193,7 +206,7 @@ async function run(X) {
         if (o.medium_id) parts.push("Medium " + nameOf(o.medium_id));
         const tn = (o.tag_ids || []).map(t => tags.get(idOf(t)) || "").filter(Boolean);
         if (cmRe.test([o.origin, o.client_order_ref, ...tn].join(" "))) parts.push("Hinweis Cardmarket");
-        lines.push({ pid: idOf(l.product_id), qty: +l.product_uom_qty || 0, amt: +l.price_total || 0, date, key: "Auftrag · " + (parts.join(" · ") || "ohne Team"), doc: "s" + o.id });
+        lines.push({ pid: idOf(l.product_id), qty: +l.product_uom_qty || 0, amt: +l.price_total || 0, net: +l.price_subtotal || 0, date, key: "Auftrag · " + (parts.join(" · ") || "ohne Team"), doc: "s" + o.id, out });
       }
     } catch (e) { V.notes.push("Aufträge konnten nicht gelesen werden: " + (e.message || e)); }
 
@@ -201,14 +214,14 @@ async function run(X) {
     try {
       const plf = await fieldsOf("pos.order.line"); const settle = ["sale_order_origin_id", "sale_order_line_id"].filter(f => plf?.has(f));
       const pl = [];
-      for (const ch of chunks(pids, 150)) pl.push(...await all("pos.order.line", [["product_id", "in", ch]], ["id", "order_id", "product_id", "qty", "price_subtotal_incl", ...settle], "Kassenzeilen"));
+      for (const ch of chunks(pids, 150)) pl.push(...await all("pos.order.line", [["product_id", "in", ch]], ["id", "order_id", "product_id", "qty", "price_subtotal_incl", "price_subtotal", ...settle], "Kassenzeilen"));
       const oids = [...new Set(pl.map(l => idOf(l.order_id)))]; const orders = new Map();
       for (const ch of chunks(oids, 200)) for (const o of await call("pos.order", { domain: [["id", "in", ch]], fields: ["id", "date_order", "config_id", "state"], limit: 200 })) orders.set(+o.id, o);
       let skipped = 0;
       for (const l of pl) {
-        const o = orders.get(idOf(l.order_id)); if (!o || o.state === "cancel" || o.state === "draft") continue; const date = String(o.date_order || ""); if (date < dFrom || date > dTo) continue;
-        if (settle.some(f => l[f])) { skipped++; continue; } // Abholung eines Auftrags an der Kasse: schon beim Auftrag gezählt
-        lines.push({ pid: idOf(l.product_id), qty: +l.qty || 0, amt: +l.price_subtotal_incl || 0, date, key: "Kasse " + (nameOf(o.config_id) || "?"), doc: "p" + o.id });
+        const o = orders.get(idOf(l.order_id)); if (!o || o.state === "cancel" || o.state === "draft") continue; const date = String(o.date_order || ""), out = date < dFrom || date > dTo;
+        if (settle.some(f => l[f])) { if (!out) skipped++; continue; } // Abholung eines Auftrags an der Kasse: schon beim Auftrag gezählt
+        lines.push({ pid: idOf(l.product_id), qty: +l.qty || 0, amt: +l.price_subtotal_incl || 0, net: +l.price_subtotal || 0, date, key: "Kasse " + (nameOf(o.config_id) || "?"), doc: "p" + o.id, out });
       }
       diag.push(`Kassenzeilen: ${pl.length}, davon Auftrags-Abholungen: ${skipped}`);
       if (skipped) V.notes.push(`${skipped} Kassenzeilen waren Abholungen von Aufträgen und sind nur beim Auftrag gezählt (nicht doppelt).`);
@@ -218,11 +231,18 @@ async function run(X) {
     let hasRecv = false;
     try {
       const rl = [];
-      for (const ch of chunks(pids, 150)) rl.push(...await all("purchase.order.line", [["product_id", "in", ch], ["state", "in", ["purchase", "done"]], ["date_order", ">=", dFrom], ["date_order", "<=", dTo]], ["id", "product_id", "qty_received"], "Einkaufszeilen"));
-      for (const l of rl) { const p = prods.get(idOf(l.product_id)); if (p) p.recv = (p.recv || 0) + (+l.qty_received || 0); }
+      for (const ch of chunks(pids, 150)) rl.push(...await all("purchase.order.line", [["product_id", "in", ch], ["state", "in", ["purchase", "done"]]], ["id", "product_id", "qty_received", "product_qty", "price_subtotal", "date_order"], "Einkaufszeilen"));
+      // Einkaufspreis (Tommy, 02.12.): Ø netto je Stück aus den Zubuchungen (gewichtet nach gelieferter Menge, Rabatt eingerechnet), sonst Einstandspreis aus dem Artikel
+      const ekq = new Map();
+      for (const l of rl) { const p = prods.get(idOf(l.product_id)); if (!p) continue; const rq = +l.qty_received || 0, dt = String(l.date_order || "");
+        if (dt >= dFrom && dt <= dTo) p.recv = (p.recv || 0) + rq;
+        const pq = +l.product_qty || 0; if (rq > 0 && pq > 0) { (p.layers = p.layers || []).push({ date: dt, qty: rq, cost: (+l.price_subtotal || 0) / pq }); const e = ekq.get(p.pid) || [0, 0]; e[0] += rq; e[1] += rq * (+l.price_subtotal || 0) / pq; ekq.set(p.pid, e); } }
+      for (const [pid, e] of ekq) if (e[0] > 0) prods.get(pid).ek = e[1] / e[0];
       hasRecv = true; diag.push(`Einkaufszeilen: ${rl.length}`);
     } catch (e) { V.notes.push("Lieferungen (Einkauf) konnten nicht gelesen werden: " + (e.message || e)); }
 
+    for (const p of prods.values()) { p.ekSrc = p.ek != null ? "Zubuchung" : p.std != null ? "Artikel" : ""; if (p.ek == null) p.ek = p.std; }
+    fifo(prods, lines);
     V.data = { prods, lines, diag, hasRecv, hasStock: pf?.has("qty_available") || hasRecv };
     applySets(X);
     V.prog = `Fertig: ${lines.length} Verkaufszeilen, ${prods.size} Artikel (${new Date().toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })})`;
@@ -231,43 +251,77 @@ async function run(X) {
   V.busy = false; X.rerender();
 }
 
+// ---------- FIFO (Tommy, 02.12.): Wareneinsatz und Lagerwert nach Einkaufspreisen der Zubuchungen, älteste zuerst verkauft
+// Anfangsbestand (Ware von vor etron onRetail oder aus geöffneten Displays) = Lager + verkauft − zugebucht, bewertet mit dem Einstandspreis des Artikels.
+function fifo(prods, lines) {
+  const byP = new Map(); for (const l of lines) { const a = byP.get(l.pid) || []; a.push(l); byP.set(l.pid, a); }
+  for (const p of prods.values()) {
+    const ls = (byP.get(p.pid) || []).sort((a, b) => a.date.localeCompare(b.date)), layers = (p.layers || []).sort((a, b) => a.date.localeCompare(b.date)).map(x => ({ ...x }));
+    const sold = ls.reduce((t, l) => t + l.qty, 0), recv = layers.reduce((t, x) => t + x.qty, 0), fb = p.std ?? p.ek;
+    const open = Math.max(0, (p.stock > 0 ? p.stock : 0) + sold - recv);
+    const q = open > 0 ? [{ qty: open, cost: fb, open: true }, ...layers] : layers; let last = fb;
+    for (const l of ls) {
+      if (l.qty >= 0) { let rem = l.qty, c = 0, ok = true;
+        while (rem > 1e-9 && q.length) { const x = q[0], u = Math.min(rem, x.qty); if (x.cost == null) ok = false; else c += u * x.cost; last = x.cost ?? last; x.qty -= u; rem -= u; if (x.qty <= 1e-9) q.shift(); }
+        if (rem > 1e-9) { if (fb == null) ok = false; else c += rem * fb; }
+        l.fifo = ok ? c : null; }
+      else { l.fifo = last != null ? l.qty * last : null; q.unshift({ qty: -l.qty, cost: last }); } // Rückgabe: zurück ins Lager
+    }
+    // Lagerwert: der aktuelle Bestand besteht aus den neuesten Zubuchungen
+    if (p.stock == null) { p.sval = null; continue; } let rem = Math.max(0, p.stock), v = 0, ok = true;
+    for (let i = q.length - 1; i >= 0 && rem > 1e-9; i--) { const u = Math.min(rem, q[i].qty); if (q[i].cost == null) ok = false; else v += u * q[i].cost; rem -= u; }
+    if (rem > 1e-9) { if (fb == null) ok = false; else v += rem * fb; }
+    p.sval = ok ? v : null;
+  }
+}
+
 // ---------- zusammenfassen
-function aggregate(d, map) {
-  const blank = () => ({ qty: 0, amt: 0, ch: {}, cha: {}, first: "" });
-  const add = (o, l, c) => { o.qty += l.qty; o.amt += l.amt; o.ch[c] = (o.ch[c] || 0) + l.qty; o.cha[c] = (o.cha[c] || 0) + l.amt; if (l.date && (!o.first || l.date < o.first)) o.first = l.date; };
+// Einzelbooster in Displays umrechnen (Tommy, 02.12.): Booster je Display, auf diesem PC änderbar
+const SINGLE_TO_DISPLAY = { "Play Booster": "Play Booster Display", "Collector Booster": "Collector Booster Display", "Set Booster": "Set Booster Display", "Draft Booster": "Draft Booster Display", "Jumpstart Booster": "Jumpstart Display", "Booster (sonstige)": "Booster Display (sonstige)" };
+const DSIZE_DEF = { "Play Booster Display": 36, "Collector Booster Display": 12, "Set Booster Display": 30, "Draft Booster Display": 36, "Jumpstart Display": 24, "Booster Display (sonstige)": 36 };
+function dSizes(X) { let o = {}; try { o = JSON.parse(X.store("vb.vk.dsize") || "{}") || {}; } catch (e) {} const r = { ...DSIZE_DEF }; for (const k in o) if (+o[k] > 0) r[k] = +o[k]; return r; }
+function aggregate(d, map, dsz) {
+  const blank = () => ({ qty: 0, amt: 0, ch: {}, cha: {}, first: "", net: 0, netC: 0, cost: 0, miss: 0 });
+  const add = (o, l, c) => { o.qty += l.qty; o.amt += l.amt; o.net += l.net || 0; if (l.cost != null) { o.cost += l.cost; o.netC += l.net || 0; } else if (l.qty) o.miss += l.qty; o.ch[c] = (o.ch[c] || 0) + l.qty; o.cha[c] = (o.cha[c] || 0) + l.amt; if (l.date && (!o.first || l.date < o.first)) o.first = l.date; };
   const sets = new Map(), tot = blank(), used = new Set(), keys = new Map();
-  for (const l of d.lines) {
+  const L = d.lines.filter(l => !l.out).map(l => ({ ...l, cost: l.fifo !== undefined ? l.fifo : null }));
+  for (const l of L) {
     const k = keys.get(l.key) || { key: l.key, docs: new Set(), qty: 0 }; k.docs.add(l.doc); k.qty += l.qty; keys.set(l.key, k);
     const c = map[l.key] || chGuess(l.key); if (c === "Nicht zählen") continue;
     const p = d.prods.get(l.pid); if (!p) continue; used.add(c);
     const s = sets.get(p.set) || { set: p.set, ...blank(), prods: new Map() }; sets.set(p.set, s);
-    const pp = s.prods.get(p.pid) || { pid: p.pid, name: p.name, type: p.type, archived: p.archived, stock: p.stock, recv: p.recv, ...blank() }; s.prods.set(p.pid, pp);
+    const pp = s.prods.get(p.pid) || { pid: p.pid, name: p.name, type: p.type, archived: p.archived, stock: p.stock, recv: p.recv, sval: p.sval, ...blank() }; s.prods.set(p.pid, pp);
     add(pp, l, c); add(s, l, c); add(tot, l, c);
   }
   // Geliefert / Lager auch für Sets summieren (Artikel ohne Verkauf, aber mit Lieferung, im Set mitzählen)
   for (const p of d.prods.values()) { const s = sets.get(p.set); if (!s) continue;
-    if (!s.prods.has(p.pid) && (p.recv || p.stock)) s.prods.set(p.pid, { pid: p.pid, name: p.name, type: p.type, archived: p.archived, stock: p.stock, recv: p.recv, ...blank() });
-    if (p.recv != null) s.recv = (s.recv || 0) + p.recv; if (p.stock != null) s.stock = (s.stock || 0) + p.stock; }
+    if (!s.prods.has(p.pid) && (p.recv || p.stock)) s.prods.set(p.pid, { pid: p.pid, name: p.name, type: p.type, archived: p.archived, stock: p.stock, recv: p.recv, sval: p.sval, ...blank() });
+    if (p.recv != null) s.recv = (s.recv || 0) + p.recv; if (p.stock != null) s.stock = (s.stock || 0) + p.stock; if (p.sval != null) s.sval = (s.sval || 0) + p.sval; }
+  for (const p of d.prods.values()) if (p.sval != null) tot.sval = (tot.sval || 0) + p.sval;
   // nach Produkttyp: je Typ eine Zeile pro Set; Verkauf in den ersten 30/90 Tagen ab erstem Verkauf (Sets fair vergleichen)
   const types = new Map();
-  for (const l of d.lines) { const c = map[l.key] || chGuess(l.key); if (c === "Nicht zählen") continue; const p = d.prods.get(l.pid); if (!p) continue;
-    const t = types.get(p.ptype) || { type: p.ptype, ...blank(), rows: new Map() }; types.set(p.ptype, t);
-    const r = t.rows.get(p.set) || { set: p.set, ...blank(), prods: new Set(), d30: 0, d90: 0, lines: [] }; t.rows.set(p.set, r);
-    r.prods.add(p.pid); r.lines.push(l); add(r, l, c); add(t, l, c); }
+  for (const l of L) { const c = map[l.key] || chGuess(l.key); if (c === "Nicht zählen") continue; const p = d.prods.get(l.pid); if (!p) continue;
+    const dt = dsz && SINGLE_TO_DISPLAY[p.ptype], sz = dt && dsz[dt];
+    const tk = sz ? dt : p.ptype, ll = sz ? { ...l, qty: l.qty / sz } : l;
+    const t = types.get(tk) || { type: tk, ...blank(), rows: new Map(), singles: 0, singleEq: 0 }; types.set(tk, t);
+    const r = t.rows.get(p.set) || { set: p.set, ...blank(), prods: new Set(), d30: 0, d90: 0, lines: [], singles: 0, singleEq: 0 }; t.rows.set(p.set, r);
+    if (sz) { r.singles += l.qty; r.singleEq += ll.qty; t.singles += l.qty; t.singleEq += ll.qty; } else r.prods.add(p.pid);
+    r.lines.push(ll); add(r, ll, c); add(t, ll, c); }
   const plus = (dt, n) => { const x = new Date(dt.slice(0, 10) + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   for (const t of types.values()) for (const r of t.rows.values()) { const a = plus(r.first, 30), b = plus(r.first, 90);
     for (const l of r.lines) { const dd = l.date.slice(0, 10); if (dd < a) r.d30 += l.qty; if (dd < b) r.d90 += l.qty; } delete r.lines;
-    for (const pid of r.prods) { const p = d.prods.get(pid); if (p.recv != null) { r.recv = (r.recv || 0) + p.recv; t.recv = (t.recv || 0) + p.recv; } if (p.stock != null) { r.stock = (r.stock || 0) + p.stock; t.stock = (t.stock || 0) + p.stock; } } }
+    for (const pid of r.prods) { const p = d.prods.get(pid); if (p.recv != null) { r.recv = (r.recv || 0) + p.recv; t.recv = (t.recv || 0) + p.recv; } if (p.sval != null) { r.sval = (r.sval || 0) + p.sval; t.sval = (t.sval || 0) + p.sval; } if (p.stock != null) { r.stock = (r.stock || 0) + p.stock; t.stock = (t.stock || 0) + p.stock; } } }
   const kl = [...keys.values()].map(k => ({ key: k.key, docs: k.docs.size, qty: k.qty })).sort((a, b) => b.qty - a.qty);
-  return { sets, types, tot, used, keys: kl, unmapped: kl.filter(k => !map[k.key]).length, hasStock: d.hasStock };
+  return { sets, types, tot, used, dsz, keys: kl, unmapped: kl.filter(k => !map[k.key]).length, hasStock: d.hasStock };
 }
 
 // ---------- Export
 function tableRows(agg, sets) {
   const chs = CH_SHOW.filter(c => agg.used.has(c));
-  const head = ["Set", "Produkt", "Produkttyp", "Erster Verkauf", "Stück", "Ø VK brutto", "Gesamt brutto", ...chs.flatMap(c => [c + " Stück", c + " Umsatz"]), ...(agg.hasStock ? ["Geliefert", "Lagernd"] : [])];
+  const head = ["Set", "Produkt", "Produkttyp", "Erster Verkauf", "Stück", "Ø VK brutto", "Gesamt brutto", "Umsatz netto", "Wareneinsatz", "Gewinn", "Marge", "Stück ohne EK", ...chs.flatMap(c => [c + " Stück", c + " Umsatz"]), ...(agg.hasStock ? ["Geliefert", "Lagernd", "Lagerwert FIFO"] : [])];
   const r2 = x => Math.round(x * 100) / 100;
-  const row = (s, p) => [s.set, p ? p.name : "(Summe Set)", p ? p.type : "", fmtD(p ? p.first : s.first), r2((p || s).qty), (p || s).qty ? r2((p || s).amt / (p || s).qty) : "", r2((p || s).amt), ...chs.flatMap(c => [r2((p || s).ch[c] || 0), r2((p || s).cha[c] || 0)]), ...(agg.hasStock ? [(p || s).recv ?? "", (p || s).stock ?? ""] : [])];
+  const mx = o => [r2(o.net), r2(o.cost), r2(o.netC - o.cost), o.netC ? Math.round((o.netC - o.cost) / o.netC * 1000) / 10 + " %" : "", r2(o.miss)];
+  const row = (s, p) => [s.set, p ? p.name : "(Summe Set)", p ? p.type : "", fmtD(p ? p.first : s.first), r2((p || s).qty), (p || s).qty ? r2((p || s).amt / (p || s).qty) : "", r2((p || s).amt), ...mx(p || s), ...chs.flatMap(c => [r2((p || s).ch[c] || 0), r2((p || s).cha[c] || 0)]), ...(agg.hasStock ? [(p || s).recv ?? "", (p || s).stock ?? "", (p || s).sval != null ? Math.round((p || s).sval * 100) / 100 : ""] : [])];
   const setRows = sets.map(s => row(s));
   const prodRows = sets.flatMap(s => [...s.prods.values()].sort((a, b) => b.amt - a.amt).map(p => row(s, p)));
   return { head, setRows, prodRows };
@@ -284,8 +338,8 @@ async function exportXlsx(X, agg, sets) {
   for (const r of [2, 3, 4, 5, 6].slice(0, chs.length)) for (const col of ["C", "E"]) { const cell = sh3[col + r]; if (cell) cell.z = "0%"; }
   sh1["!cols"] = [{ wch: 36 }]; sh2["!cols"] = [{ wch: 30 }, { wch: 60 }, { wch: 24 }];
   const r2 = x => Math.round(x * 100) / 100;
-  const tRows = [...agg.types.values()].sort((a, b) => b.amt - a.amt).flatMap(t => [...t.rows.values()].sort((a, b) => (b.first || "").localeCompare(a.first || "")).map(r => [t.type, r.set, fmtD(r.first), r2(r.qty), r2(r.d30), r2(r.d90), r.qty ? r2(r.amt / r.qty) : "", r2(r.amt), ...chs.map(c => r2(r.ch[c] || 0)), ...(agg.hasStock ? [r.recv ?? "", r.stock ?? ""] : [])]));
-  const sh4 = XL.utils.aoa_to_sheet([["Produkttyp", "Set", "Erster Verkauf", "Stück", "Erste 30 Tage", "Erste 90 Tage", "Ø VK brutto", "Gesamt brutto", ...chs.map(c => c + " Stück"), ...(agg.hasStock ? ["Geliefert", "Lagernd"] : [])], ...tRows]);
+  const tRows = [...agg.types.values()].sort((a, b) => b.amt - a.amt).flatMap(t => [...t.rows.values()].sort((a, b) => (b.first || "").localeCompare(a.first || "")).map(r => [t.type, r.set, fmtD(r.first), r2(r.qty), r2(r.d30), r2(r.d90), r.qty ? r2(r.amt / r.qty) : "", r2(r.amt), r2(r.net), r2(r.cost), r2(r.netC - r.cost), r.netC ? Math.round((r.netC - r.cost) / r.netC * 1000) / 10 + " %" : "", ...(agg.dsz ? [r.singles, r2(r.singleEq)] : []), ...chs.map(c => r2(r.ch[c] || 0)), ...(agg.hasStock ? [r.recv ?? "", r.stock ?? "", r.sval != null ? r2(r.sval) : ""] : [])]));
+  const sh4 = XL.utils.aoa_to_sheet([["Produkttyp", "Set", "Erster Verkauf", "Stück", "Erste 30 Tage", "Erste 90 Tage", "Ø VK brutto", "Gesamt brutto", "Umsatz netto", "Wareneinsatz", "Gewinn", "Marge", ...(agg.dsz ? ["davon Einzelbooster (Stück)", "davon Einzelbooster (Displays)"] : []), ...chs.map(c => c + " Stück"), ...(agg.hasStock ? ["Geliefert", "Lagernd", "Lagerwert FIFO"] : [])], ...tRows]);
   sh4["!cols"] = [{ wch: 28 }, { wch: 34 }];
   XL.utils.book_append_sheet(wb, sh1, "Sets"); XL.utils.book_append_sheet(wb, sh2, "Produkte"); XL.utils.book_append_sheet(wb, sh3, "Kanäle"); XL.utils.book_append_sheet(wb, sh4, "Produkttypen");
   XL.writeFile(wb, fname("xlsx"));
