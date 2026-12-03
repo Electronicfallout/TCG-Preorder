@@ -277,11 +277,16 @@ document.addEventListener("click",e=>{ const b=e.target.closest&&e.target.closes
 // Höchstens 700 ms warten (z. B. öffnet eine Auswahlliste und Chrome meldet das Loslassen nicht), danach wird auf jeden Fall gezeichnet.
 S.ptr = 0; S.renderLater = false;
 const ptrFlush = () => { if (S.renderLater) { S.renderLater = false; render(); } };
+// vb-v282 (Tommy, 03.12.): offenes Formular „Neuer Kunde“ nicht durch Neuzeichnen im Hintergrund (Sync, etron-Prüfung, Zähler) verlieren.
+// Solange es offen ist, wird das Neuzeichnen derselben Seite aufgeschoben und danach nachgeholt.
+const formOpen = () => !!document.querySelector('#app form[id$="-nform"]');
+setInterval(() => { if (S.renderLater && !formOpen() && !(S.ptr && Date.now() - S.ptr < 700)) ptrFlush(); }, 500);
 addEventListener("pointerdown", e => { if (e.target?.closest?.("select")) return; S.ptr = Date.now(); clearTimeout(S.ptrT); S.ptrT = setTimeout(() => { S.ptr = 0; ptrFlush(); }, 700); }, true);
 const ptrUp = () => { if (!S.ptr) return; S.ptr = 0; clearTimeout(S.ptrT); setTimeout(ptrFlush, 120); };
 addEventListener("pointerup", ptrUp, true); addEventListener("pointercancel", ptrUp, true); addEventListener("blur", ptrUp);
 function render(){
   if (S.ptr && Date.now() - S.ptr < 700 && S.loaded?.o && S.rh === h0()) { S.renderLater = true; return; }
+  if (S.rh === h0() && S.loaded?.o && formOpen()) { S.renderLater = true; return; }
   S.renderLater = false;
   const same = S.rh === h0(); S.rh = h0(); if (!same) return renderNow();
   const ae = document.activeElement, typing = ae && ae.id && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && !/^(checkbox|radio|file|button|submit)$/.test(ae.type||"") && ae.value !== ae.defaultValue ? ae.value : null;
