@@ -231,7 +231,8 @@ async function write(col,id,data,mode="update"){
   try { const ref=S.db.collection(col).doc(id); await (mode==="set"?ref.set(data):mode==="delete"?ref.delete():ref.update(data)); return true; }
   catch(e){ if(e.code==="invalid_argument"&&mode!=="set"){ S.canWrite=false; } toast(e.code==="quota_exceeded"?"Datenbank voll: bitte alte Einträge löschen.":"Nicht gespeichert: "+(e.message||e.code)); return false; }
 }
-async function pool(items, fn, n=4){ let i=0, done=0; const run=async()=>{ while(i<items.length){ const it=items[i++]; for(let t=0;t<4;t++){ try{ await fn(it); break; } catch(e){ if(e.code!=="resource_exhausted"&&e.code!=="unavailable") throw e; await new Promise(r=>setTimeout(r,800*(t+1)+Math.random()*400)); } } done++; } }; await Promise.all(Array.from({length:n},run)); return done; }
+async function pool(items, fn, n=4){ const d=S.doc; if(!d?.holdEmit||items.length<3) return pool1(items,fn,n); d.holdEmit(); try{ return await pool1(items,fn,n); } finally{ d.releaseEmit(); } }
+async function pool1(items, fn, n=4){ let i=0, done=0; const run=async()=>{ while(i<items.length){ const it=items[i++]; for(let t=0;t<4;t++){ try{ await fn(it); break; } catch(e){ if(e.code!=="resource_exhausted"&&e.code!=="unavailable") throw e; await new Promise(r=>setTimeout(r,800*(t+1)+Math.random()*400)); } } done++; } }; await Promise.all(Array.from({length:n},run)); return done; }
 const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
 
 // ---------- views
@@ -1335,10 +1336,12 @@ function bindEtRec(pid){ const sel=()=>[...app.querySelectorAll("[data-etrec]")]
   const g=$("#etrec-go"); if(g) g.onclick=()=>go(true); const k=$("#etrec-skip"); if(k) k.onclick=()=>go(false); }
 // vb-v268: Doppelte Vorbestellungen eines Produkts finden (gleicher Kunde mehrfach oder ähnlicher Kunde, z. B. Excel + aus etron aufgenommen) und zusammenführen
 const ST_RANK = {Abgeholt:6,"Auftrag angelegt":5,Zugeteilt:4,Offen:3,Warteliste:2};
-function prodDupes(pid){ const os=ordersOf(pid).filter(o=>o.status!=="Storniert"&&o.productId===pid), out=[], seen=new Set();
-  for(const a of os) for(const b of os){ if(a.id>=b.id) continue; const ca=S.customers[a.customerId], cb=S.customers[b.customerId]; if(!ca||!cb) continue;
-    if([a,b].some(o=>/kein Duplikat|Teillieferung/.test(o.comment||""))) continue;
-    if(a.customerId===b.customerId||dupesOf(ca).some(x=>x.id===cb.id)){ const k=[a.customerId,b.customerId].sort().join("|")+"|"+[a.id,b.id].sort().join("|"); if(!seen.has(k)){ seen.add(k); out.push([a,b]); } } }
+// vb-v276: Ergebnis pro Datenstand merken und nur Kunden dieses Produkts vergleichen (vorher sehr langsam bei vielen Vorbestellungen)
+function prodDupes(pid){ const ck=pid+"|"+S.doc?.ver+"|"+(S.doc?.rev||""); if(S.pdC?.k===ck) return S.pdC.v; const v=prodDupes1(pid); S.pdC={k:ck,v}; return v; }
+function prodDupes1(pid){ const os=ordersOf(pid).filter(o=>o.status!=="Storniert"&&o.productId===pid&&!/kein Duplikat|Teillieferung/.test(o.comment||"")), out=[], seen=new Set(), pair=new Map();
+  const dup=(x,y)=>{ const k=x<y?x+"|"+y:y+"|"+x; if(!pair.has(k)){ const ca=S.customers[x], cb=S.customers[y]; pair.set(k,!!ca&&!!cb&&!notDupe(ca,cb)&&(similar(ca.name,cb.name)||sameEtron(ca,cb)||sameTel(ca,cb)||sameMail(ca,cb))); } return pair.get(k); };
+  for(const a of os) for(const b of os){ if(a.id>=b.id) continue; if(!S.customers[a.customerId]||!S.customers[b.customerId]) continue;
+    if(a.customerId===b.customerId||dup(a.customerId,b.customerId)){ const k=[a.customerId,b.customerId].sort().join("|")+"|"+[a.id,b.id].sort().join("|"); if(!seen.has(k)){ seen.add(k); out.push([a,b]); } } }
   return out; }
 function prodDupesHtml(pid){ const D=prodDupes(pid); if(!D.length) return ""; const st=o=>`${esc(o.status)}${o.alloc?`, ${o.alloc} zugeteilt`:""}${o.etronOrder?`, etron ${esc(o.etronOrder)}`:""}${o.comment?` <span class="muted">(${esc(o.comment.slice(0,60))})</span>`:""}`;
   return `<div class="note bad" style="margin-top:8px"><b>${D.length} mögliche doppelte Vorbestellung(en)</b> (gleicher oder ähnlicher Kunde, z. B. aus der Excel und aus etron aufgenommen). „Zusammenführen“ legt die Kunden zusammen (nichts geht verloren, Kontakt/etron-Nr. werden übernommen) und behält die Vorbestellung mit dem weitesten Stand; die andere wird „Storniert“ mit Vermerk.
@@ -3932,16 +3935,17 @@ async function boot(){
   S.doc = new SyncDoc(S.provider, DATA_PATH, null, "vb.cache");
   const cached = await S.doc.loadCache();
   S.db = makeDb(S.doc);
-  let seen = "";
+  let seen = "", seenObj = null;
   let lastSt = "";
   S.doc.on(() => {
     drawSync();
     if (S.doc.status !== lastSt && S.doc.status !== "syncing") { if (S.doc.status === "error" || S.doc.status === "offline" || lastSt === "error" || lastSt === "offline") dlog(S.doc.status === "ok" ? "INFO" : "WARN", `Abgleich: ${S.doc.status}${S.doc.error ? " (" + S.doc.error + ")" : ""}`); lastSt = S.doc.status; }
     if (!S.doc.obj) return;
     // Nur neu zeichnen, wenn sich die Daten wirklich geändert haben (nicht nach jedem erfolgreichen Speichern in die Dropbox).
-    const key = JSON.stringify(S.doc.obj);
+    // vb-v276: statt die ganze Datei zu vergleichen (JSON.stringify bei jeder Änderung, sehr langsam bei vielen Einträgen) Objekt + Änderungszähler prüfen
+    const key = S.doc.ver + "|" + (S.doc.rev || "");
     // Erst nach dem aktuellen Ereignis zeichnen: sonst verschwindet z. B. bei Tab das nächste Feld, bevor es den Fokus bekommt.
-    if (key === seen) return; seen = key; pull(); clearTimeout(S.rt); S.rt = setTimeout(route, 0);
+    if (key === seen && S.doc.obj === seenObj) return; seen = key; seenObj = S.doc.obj; pull(); clearTimeout(S.rt); S.rt = setTimeout(route, 0);
   });
   if (cached) { pull(); route(); }
   await openLog();

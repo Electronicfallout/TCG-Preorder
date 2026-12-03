@@ -108,7 +108,10 @@ export class SyncDoc {
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
-  emit() { for (const fn of this.listeners) { try { fn(this); } catch (e) { console.error(e); } } }
+  // vb-v276: während vieler Änderungen am Stück (pool) nur einmal am Ende melden/neu zeichnen
+  holdEmit() { this.hold = (this.hold || 0) + 1; }
+  releaseEmit() { this.hold = Math.max(0, (this.hold || 0) - 1); if (!this.hold && this._pend) { this._pend = false; this.emit(); } }
+  emit() { if (this.hold) { this._pend = true; return; } for (const fn of this.listeners) { try { fn(this); } catch (e) { console.error(e); } } }
 
   async loadCache() {
     if (!this.cacheKey) return false;
@@ -146,7 +149,8 @@ export class SyncDoc {
     if (this.obj.meta) this.obj.meta.updatedAt = now();
     this.ver++;
     this.dirty = true;
-    this.saveCache();
+    // vb-v276: Cache nicht bei jeder Änderung komplett neu schreiben (bei vielen Einträgen sehr langsam), sondern gesammelt
+    clearTimeout(this._cacheT); this._cacheT = setTimeout(() => this.saveCache(), 300);
     this.emit();
     this.scheduleSync(400);
   }
