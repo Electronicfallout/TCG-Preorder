@@ -4,6 +4,7 @@ import { LS, LocalProvider, DropboxProvider, DiskProvider, desktopInfo, desk, st
 import { SyncDoc, DATA_PATH, emptyData, now, stable, clone, merge } from './store.js';
 import { APP_VERSION } from './version.js';
 import { renderVerkauf } from './verkauf.js';
+import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
 
 const STATUSES = ["Offen","Zugeteilt","Auftrag angelegt","Abgeholt","Warteliste","Storniert"];
 const LOCKED = new Set(["Auftrag angelegt","Abgeholt"]);
@@ -307,6 +308,7 @@ function renderNow(){
   else if (h==="einstellungen") renderSettings();
   else if (h==="protokoll") renderLog();
   else if (h==="verkauf") renderVerkauf(app, VK_CTX);
+  else if (h==="abholungen") renderAbholungen(app, AB_CTX);
   else if (h==="gw") { ART.tab="gw"; renderArtikel(""); }
   else if (h==="etartikel"||h.startsWith("etartikel-")) { ART.tab=""; renderArtikel(h.slice(10)); }
   else renderProducts();
@@ -574,6 +576,7 @@ const DEFAULT_TEMPLATES = [
   { id: "t-abholbereit", name: "Abholbereit", text: "Hallo {Vorname},\nDeine Vorbestellung von {Stück}x {Spiel} {Produkt} ist angekommen.\nDu kannst sie ab {Tag} im Shop abholen.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
   { id: "t-release", name: "Releaseinfo", text: "Hallo {Vorname},\ndeine Vorbestellung von {Stück}x {Spiel} {Produkt} ist ab {Releasetag} im Shop zur Abholung bereit. Wir melden uns, sobald die Ware da ist.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
   { id: "t-erinnerung", name: "Abholerinnerung", text: "Hallo {Vorname},\nkleine Erinnerung: deine Vorbestellung von {Stück}x {Spiel} {Produkt} liegt im Shop für dich bereit. Bitte hol sie bei deinem nächsten Besuch ab.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
+  { id: "t-erinnerung-auftrag", name: "Abholerinnerung Auftrag", text: "Hallo {Vorname},\nkleine Erinnerung: deine Bestellung {Auftrag} ({Produkt}) liegt seit {Tage} Tagen im Shop für dich bereit. Bitte hol sie bei deinem nächsten Besuch ab.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
   { id: "t-storno", name: "Storno", text: "Hallo {Vorname},\nleider müssen wir deine Vorbestellung von {Produkt} stornieren, da wir nicht genug Ware bekommen haben. Das tut uns sehr leid.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
   { id: "t-warteliste", name: "Warteliste", text: "Hallo {Vorname},\nvon {Produkt} haben wir leider nicht genug für alle Vorbestellungen bekommen. Du stehst auf der Warteliste und wir melden uns, sobald eine Nachlieferung kommt.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
 ];
@@ -837,6 +840,13 @@ async function etronCall(action, data){
 const etronOn = () => !!(S.desktop || S.extOk);
 // Verkäufe je Set (js/verkauf.js) bekommt nur diese Helfer
 const VK_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:v=>ewList(v), esc:v=>esc(v), store:(k,v)=>store(k,v), toast:(...a)=>toast(...a), dlog:(...a)=>dlog(...a), loadXlsx:()=>loadXlsx(), etronOn:()=>etronOn(), extCheck:()=>extCheck(), rerender:()=>{ if(h0()==="verkauf") render(); }, get version(){ return APP_VERSION; } };
+
+// Abholungen (js/abholung.js): etron-Aufträge mit bereiter Ware, Erinnerung per WhatsApp / E-Mail über etron (Tommy, 03.12.)
+const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:v=>ewList(v), esc:v=>esc(v), toast:(...a)=>toast(...a), dlog:(...a)=>dlog(...a), etronOn:()=>etronOn(), extCheck:()=>extCheck(),
+  rerender:()=>{ if(h0()==="abholungen") render(); }, isPage:()=>h0()==="abholungen", today:()=>today(), fmtDate:d=>fmtDate(d), staffName:()=>staffName(), needStaff:()=>needStaff(), templates:()=>templates(),
+  config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), waLink:(n,t)=>waLink(n,t), waTarget:()=>waTarget(), waTab:(e,u)=>waTab(e,u) };
+// Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
+setTimeout(function abTick(){ try{ if(etronOn()&&!S.desktop&&h0()!=="abholungen") loadPickups(AB_CTX,true); else abBadge(AB_CTX); }catch(e){} setTimeout(abTick,30*60*1000); },8000);
 
 // ---------- etron in der Web-Version: über die Chrome-Erweiterung „TCG Vorbestellungen – etron-Verbindung“ (Ordner erweiterung/)
 // Die Erweiterung reicht nur Anfragen an https://<instanz>.wawi.onretail.eu/api/… weiter. Zugang (Adresse, Key, Secret) liegt in der Dropbox.
@@ -2487,6 +2497,11 @@ const WIKI = [
     <li><b>Nachricht</b>: öffnet das Fenster zum Anpassen (anderes Abholdatum, andere Vorlage, eigener Text) und kann WhatsApp oder E-Mail direkt öffnen.</li></ul>
     <p>Im Filter „aktiv“ stehen neben offenen Bestellungen und der Warteliste auch alle, bei denen die Nachricht (Abholung, Storno, Warteliste) noch nicht gesendet ist. Mit 📱 startest du WhatsApp für einen einzelnen Kunden, im Nachrichtenfenster kannst du eine Nachricht wieder „als ungesendet markieren“.</p>
     <p>Farbe des Nachricht-Knopfs: <span class="pill" style="background:#1d4ed8;color:#fff">blau</span> noch nichts gesendet, <span class="pill" style="background:#17803d;color:#fff">grün</span> Abholnachricht gesendet, <span class="pill" style="background:#f5c518;color:#1f1a00">gelb</span> Warteliste, <span class="pill" style="background:#b42318;color:#fff">rot</span> Storno. Ändert sich der Status (z. B. von Warteliste auf Zugeteilt), wird der Knopf wieder blau. Im Filter über der Bestellliste zeigt „Nachricht noch nicht gesendet“ alle, die noch eine Nachricht brauchen. Die Texte lassen sich unten unter „Nachrichtenvorlagen“ ändern.</p>`],
+  ["Abholungen: Erinnerung an etron-Aufträge", `<ol><li>Oben auf <b>„Abholungen“</b>. Die Zahl im Menü zeigt, wie viele Erinnerungen fällig sind (wird alle 30 Minuten aus etron gelesen).</li>
+    <li>Die Liste zeigt alle bestätigten etron-Aufträge, deren Ware reserviert ist („Bereit“), aber noch nicht abgeholt wurde, mit Tagen seit der Reservierung.</li>
+    <li><b>„🔔 Alle fälligen nacheinander“</b> oder bei einem Auftrag <b>„Erinnern“</b>. Lokale Kunden: WhatsApp öffnet sich mit fertigem Text, senden, dann „Gesendet“. Onlineshop-Kunden: „E-Mail über etron senden“ (geht an die E-Mail im etron-Kunden und steht im Auftrag).</li>
+    <li>Jede Erinnerung steht als interne Notiz „Abholerinnerung 1 per WhatsApp am …“ im etron-Auftrag. Nach der letzten Erinnerung steht der Auftrag unter „Nicht abgeholt“.</li></ol>
+    <p>Zeitplan (Standard: nach 7 Tagen, dann nach weiteren 7, höchstens 2) unten auf der Seite. Text: Vorlage „Abholerinnerung Auftrag“ unter Nachrichtenvorlagen. Onlineshop-Aufträge mit Versand werden nicht erinnert (Reiter „Versand offen“).</p>`],
   ["Abholung, Storno, Doppelte", `<ul><li>Holt der Kunde ab: Status auf <b>Abgeholt</b> setzen.</li>
     <li>Storniert ein Kunde: Status auf <b>Storniert</b>. Die App fragt dann, ob die frei gewordene Ware an jemand anderen gehen soll.</li>
     <li>Reiter <b>Dubletten</b> zeigt Kunden, die vermutlich doppelt angelegt sind. Dort zusammenführen oder als „Kein Duplikat“ markieren.</li>
