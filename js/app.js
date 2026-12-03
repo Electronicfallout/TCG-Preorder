@@ -12,7 +12,7 @@ const LOCKED = new Set(["Auftrag angelegt","Abgeholt"]);
 const isEt = o => !!o && (o.status==="Auftrag angelegt" || !!o.etron);         // Zuteilung steht fest
 const COUNTS = s => s !== "Storniert" && s !== "Warteliste";       // zählt zur Vorbestellung
 const S = { products:{}, customers:{}, orders:{}, loaded:{p:false,c:false,o:false}, db:null, canWrite:true, downloads:null, err:null, sugg:{} };
-try{ S.min1 = localStorage.getItem("vb.min1")==="1"; }catch(e){}
+try{ S.min1 = localStorage.getItem("vb.min1")==="1"; S.one1 = localStorage.getItem("vb.one1")==="1"; }catch(e){}
 const $ = s => document.querySelector(s);
 const app = $("#app");
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -170,10 +170,41 @@ const relKey = r => { r=String(r||"").trim(); if(!r) return "9999"; const P=n=>S
 const relTxt = r => /^\d{4}-\d{2}-\d{2}$/.test(r||"") ? fmtDate(r) : (r || "offen");
 const sortOrders = (a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (a.createdAt||"").localeCompare(b.createdAt||"") || a.id.localeCompare(b.id);
 
+// ---------- „Schon versorgt“ (Tommy, 03.12.): wer in einer Serie schon ein Produkt hat (zugeteilt, etron-Auftrag, abgeholt),
+// bekommt bei Option „nur 1 pro Kunde“ nichts weiter. Dubletten (ähnlicher Name, gleiche Tel./E-Mail/etron-Nr.) zählen als dieselbe Person.
+const gotOrder = o => !!o && !!o.productId && o.status!=="Storniert" && o.status!=="Warteliste" && ((o.alloc||0)>0 || o.status==="Abgeholt" || isEt(o));
+const gotTxt = o => `${S.products[o.productId]?.name||"?"} (${o.status==="Abgeholt"?"abgeholt":isEt(o)?"etron-Auftrag":"zugeteilt"})`;
+function servedInfo(sib){ const ids=new Set(sib.map(p=>p.id)); const ck=[...ids].join(",")+"|"+S.doc?.ver+"|"+(S.doc?.rev||""); if(S.svC?.k===ck) return S.svC.v;
+  const os=Object.values(S.orders).filter(o=>o&&(ids.has(o.productId)||(!o.productId&&(o.choices||[]).some(c=>ids.has(c)))));
+  const cids=[...new Set(os.map(o=>o.customerId).filter(Boolean))]; const par=new Map(cids.map(c=>[c,c]));
+  const fd=x=>{ while(par.get(x)!==x){ par.set(x,par.get(par.get(x))); x=par.get(x); } return x; };
+  for(let i=0;i<cids.length;i++){ const a=S.customers[cids[i]]; if(!a) continue;
+    for(let j=i+1;j<cids.length;j++){ const b=S.customers[cids[j]]; if(!b||notDupe(a,b)) continue; if(sameTel(a,b)||sameMail(a,b)||sameEtron(a,b)||similar(a.name,b.name)) par.set(fd(cids[i]),fd(cids[j])); } }
+  const got=new Map(); for(const o of os) if(gotOrder(o)){ const k=fd(o.customerId); if(!got.has(k)) got.set(k,[]); got.get(k).push(o); }
+  const v={key:c=>par.has(c)?fd(c):c, got, os}; S.svC={k:ck,v}; return v; }
+// skip(o): true, wenn die Person schon etwas aus der Serie hat (strict: auch die eigene Teilzuteilung zählt) oder in diesem Lauf schon etwas bekommt (extra)
+function oneSkip(p, extra, strict){ if(!S.one1||!p) return null; const sv=servedInfo(siblings(p));
+  return o=>{ const k=sv.key(o.customerId); if(extra?.has(k)) return true; const g=sv.got.get(k); return !!g && (strict || g.some(x=>x.id!==o.id)); }; }
+// Offene Bestellungen (Offen/Warteliste ohne Zuteilung) von Kunden, die schon ein Produkt der Serie haben → „als erledigt markieren“
+function servedCands(sib){ const sv=servedInfo(sib); return sv.os.filter(o=>(o.status==="Offen"||o.status==="Warteliste")&&!((o.alloc||0)>0)&&sv.got.has(sv.key(o.customerId))&&!sv.got.get(sv.key(o.customerId)).some(x=>x.id===o.id))
+  .map(o=>({o, by:sv.got.get(sv.key(o.customerId))})); }
+function servedHtml(sib){ const c=servedCands(sib); if(!c.length) return "";
+  const n=new Set(c.map(x=>x.o.customerId)).size;
+  return `<div class="note" id="srv-box"><b>${n} Kunden haben schon ein Produkt dieser Serie</b> (zugeteilt, etron-Auftrag oder abgeholt), aber noch ${c.length} offene Bestellungen für ein anderes. <button class="sm" id="srv-show">${S.srvShow?"Liste ausblenden":"Liste zeigen"}</button> <button class="sm pri" id="srv-go" ${S.canWrite?"":"disabled"}>Als erledigt markieren</button>
+    <br><span class="muted">Erledigt heißt: Status „Storniert“ mit Vermerk „Erledigt: hat schon …“, ohne Storno-Nachricht. Rückgängig: Status wieder auf „Offen“ setzen.</span>
+    ${S.srvShow?`<ul style="margin:6px 0 0">${c.map(x=>`<li><a href="#kunde-${x.o.customerId}">${esc(S.customers[x.o.customerId]?.name||"?")}</a>: offen ${esc(orderLabel(x.o))} · hat ${esc(x.by.map(gotTxt).join(", "))}</li>`).join("")}</ul>`:""}</div>`; }
+function bindServed(sib){ const sh=$("#srv-show"); if(sh) sh.onclick=()=>{ S.srvShow=!S.srvShow; render(); };
+  const b=$("#srv-go"); if(!b) return; b.onclick=async()=>{ if(needStaff()) return; const c=servedCands(sib); b.disabled=true;
+    await pool(c, ({o,by})=>{ const t=`Erledigt: hat schon ${by.map(gotTxt).join(", ")}`; return S.db.collection("orders").doc(o.id).update({status:"Storniert",served:{date:today(),staff:staff(),by:t},comment:[o.comment,t].filter(Boolean).join(" · ")}); });
+    dlog("INFO",`Schon versorgt: ${c.length} Bestellungen als erledigt markiert`); toast(`${c.length} Bestellungen als erledigt markiert`); render(); }; }
+const one1Box = () => `<label class="row muted" style="gap:4px" title="Wer schon ein Produkt dieser Serie hat (zugeteilt, etron-Auftrag oder abgeholt, auch als Dublette), bekommt nichts weiter. Neue Ware geht nur an Kunden, die bisher leer ausgegangen sind."><input type="checkbox" id="one1" ${S.one1?"checked":""}> Nur wer noch nichts hat</label>`;
+const bindOne1 = after => { const el=$("#one1"); if(el) el.onchange=e=>{ S.one1=e.target.checked; try{localStorage.setItem("vb.one1",S.one1?"1":"");}catch(x){} after(); render(); }; };
+
 // ---------- Zuteilung: proportional mit Restverteilung (größter Rest, bei Gleichstand frühere Bestellung) oder nach Eingang
-function suggest(p, mode, noFlex){
+function suggest(p, mode, noFlex, skip){
+  if (skip===undefined) skip = oneSkip(p);
   const os = ordersOf(p.id).filter(o=>o.status!=="Storniert" && o.status!=="Warteliste" && (o.qty||0)>0).sort(sortOrders);
-  const fixed = os.filter(o=>LOCKED.has(o.status)); const flex = os.filter(o=>!LOCKED.has(o.status));
+  const fixed = os.filter(o=>LOCKED.has(o.status)||skip?.(o)); const flex = os.filter(o=>!LOCKED.has(o.status)&&!skip?.(o));
   let avail = (num(p.received)||0) - fixed.reduce((s,o)=>s+(o.alloc||0),0);
   const res = {}; avail = Math.max(0, avail);
   const want = flex.reduce((s,o)=>s+o.qty,0);
@@ -197,7 +228,7 @@ function suggest(p, mode, noFlex){
   if (noFlex) return res;
   // Was übrig bleibt, geht an „egal welches“-Bestellungen der Serie (nach Bestelldatum)
   let left = avail - Object.values(res).reduce((a,b)=>a+b,0);
-  for (const o of flexOf(p.id).filter(o=>o.status==="Offen" && (o.qty||0)>0).sort(sortOrders)){ if(left<=0) break; const g=Math.min(o.qty,left); res[o.id]=g; left-=g; }
+  for (const o of flexOf(p.id).filter(o=>o.status==="Offen" && (o.qty||0)>0 && !skip?.(o)).sort(sortOrders)){ if(left<=0) break; const g=Math.min(o.qty,left); res[o.id]=g; left-=g; }
   return res;
 }
 
@@ -209,7 +240,7 @@ const NACH = new Set(["Offen","Warteliste","Zugeteilt","Auftrag angelegt","Abgeh
 function nachCands(p){ return ordersOf(p.id).filter(o=>NACH.has(o.status)&&(o.qty||0)>(o.alloc||0)).sort(sortOrders); }
 function nachFree(p){ const r=num(p.received); if(r==null) return 0; return Math.max(0, r-ordersOf(p.id).filter(o=>o.status!=="Storniert").reduce((t,o)=>t+(o.alloc||0),0)); }
 function suggestRest(p, mode){
-  const cand = nachCands(p); let a = nachFree(p); const res = {};
+  const sk = oneSkip(p, null, true); const cand = nachCands(p).filter(o=>!sk?.(o)); let a = nachFree(p); const res = {};
   cand.forEach(o=>res[o.id]=o.alloc||0);
   const need = o => o.qty-res[o.id];
   if (S.min1) { const had = new Set(ordersOf(p.id).filter(o=>o.status!=="Storniert"&&(o.alloc||0)>0).map(o=>o.customerId));
@@ -221,7 +252,7 @@ function suggestRest(p, mode){
     cand.forEach((o,i)=>{ const exact=need(o)*base/wantR; const b=Math.floor(exact+1e-9); res[o.id]+=b; used+=b; rest.push({o,r:exact-b,i}); });
     rest.sort((x,y)=> y.r-x.r || x.i-y.i);
     for (const {o} of rest){ if(used>=base) break; if(res[o.id]<o.qty){ res[o.id]++; used++; } } a-=used; }
-  for (const o of flexOf(p.id).filter(o=>o.status==="Offen" && (o.qty||0)>0).sort(sortOrders)){ if(a<=0) break; const g=Math.min(o.qty,a); res[o.id]=g; a-=g; }
+  for (const o of flexOf(p.id).filter(o=>o.status==="Offen" && (o.qty||0)>0 && !sk?.(o)).sort(sortOrders)){ if(a<=0) break; const g=Math.min(o.qty,a); res[o.id]=g; a-=g; }
   return res;
 }
 
@@ -397,7 +428,7 @@ function renderProduct(pid){
   const s = stats(p); const sug = S.sugg[pid];
   const os = [...ordersOf(pid), ...flexOf(pid)].sort(sortOrders);
   const fstat = S.fstat||"aktiv";
-  const shown = sortView(os.filter(o => nameMatch(S.oq, S.customers[o.customerId])).filter(o => fstat==="alle" || (fstat===MSG_OPEN ? msgOpenType([o]) : fstat==="aktiv" ? isActive(o, sug) : o.status===fstat)), o=>o.customerId);
+  const shown = sortView(os.filter(o => nameMatch(S.oq, S.customers[o.customerId])).filter(o => fstat==="alle" || (fstat===PICK_OPEN ? pickOpen(o) : fstat===MSG_OPEN ? msgOpenType([o]) : fstat==="aktiv" ? isActive(o, sug) : o.status===fstat)), o=>o.customerId);
   const sugSum = sug ? Object.entries(sug.map).reduce((a,[id,v])=>a+v-(sug.nach?(S.orders[id]?.productId?(S.orders[id].alloc||0):0):0),0) : 0;
   const nFree = nachFree(p), nCand = nFree>0 ? nachCands(p).length + flexOf(pid).filter(o=>o.status==="Offen"&&(o.qty||0)>0).length : 0;
   const closed = ordersOf(pid).some(o=>o.status==="Zugeteilt"||LOCKED.has(o.status));
@@ -440,14 +471,14 @@ function renderProduct(pid){
     </div>`)}
   <div class="panel"><div class="row spread"><h2>Zuteilung</h2>
     <div class="row">
-      <select id="mode"><option value="prop">Proportional (fair verteilt)</option><option value="fifo" ${S.mode==="fifo"?"selected":""}>Nach Bestelldatum (wer zuerst kommt)</option></select><label class="row muted" style="gap:4px" title="Zuerst bekommt jeder Kunde 1 Stück (nach Bestelldatum, falls nicht genug für alle da ist), der Rest wird wie gewählt verteilt."><input type="checkbox" id="min1" ${S.min1?"checked":""}> Jeder mind. 1 Stück</label>
+      <select id="mode"><option value="prop">Proportional (fair verteilt)</option><option value="fifo" ${S.mode==="fifo"?"selected":""}>Nach Bestelldatum (wer zuerst kommt)</option></select><label class="row muted" style="gap:4px" title="Zuerst bekommt jeder Kunde 1 Stück (nach Bestelldatum, falls nicht genug für alle da ist), der Rest wird wie gewählt verteilt."><input type="checkbox" id="min1" ${S.min1?"checked":""}> Jeder mind. 1 Stück</label>${one1Box()}
       <button id="sug" ${s.rec==null?"disabled":""}>Vorschlag berechnen</button>
       ${sug?`<button class="pri" id="apply" ${S.canWrite?"":"disabled"}>${sug.nach?`Nachzuteilung übernehmen (+${sugSum} Stück)`:`Vorschlag übernehmen (${sugSum} Stück)`}</button><button id="dis">Verwerfen</button>`:""}
       <button id="close" ${s.alloc?"":"disabled"} title="Alle offenen Bestellungen mit Zuteilung auf Zugeteilt setzen">Zuteilung abschließen</button>
       <button id="rest" title="Alle offenen Bestellungen ohne Zuteilung auf Warteliste setzen">Rest auf Warteliste</button>
       ${etronOn()&&(p.etronArtId||p.articleNo||p.supCode)?`<button id="etchk" title="In etron nachsehen, ob Vorbesteller dieses Artikels schon einen Auftrag oder ein Angebot haben">etron-Aufträge prüfen</button>`:""}
     </div></div>
-    ${prodDupesHtml(pid)}<div id="etchk-box">${etChkHtml(pid)}</div>
+    ${prodDupesHtml(pid)}${seriesOf(p)?servedHtml(siblings(p)):""}<div id="etchk-box">${etChkHtml(pid)}</div>
     ${!sug&&closed&&nFree>0&&!nCand?`<div class="note">Es sind ${nFree} Stück frei, aber keine Bestellung wartet noch auf Ware (alle haben ihre bestellte Menge oder sind storniert). Wer wieder Interesse hat: Status auf „Warteliste“ oder „Offen“ setzen, dann erscheint hier „Freie Menge nachzuteilen“.</div>`:""}
     ${sug?.nach&&Object.keys(sug.map).some(id=>LOCKED.has(S.orders[id]?.status)&&sug.map[id]>(S.orders[id].alloc||0))?`<div class="note">Einige Bestellungen mit mehr Stück haben schon einen etron-Auftrag. Ihr Status bleibt, im Kommentar steht dann „Menge im etron-Auftrag anpassen“. Das bitte in etron von Hand ändern.</div>`:""}
     ${!sug&&closed&&nFree>0&&nCand?`<div class="note">Es sind wieder <b>${nFree} Stück frei</b> (z. B. durch Storno oder Nachlieferung) und ${nCand} Bestellungen haben noch nicht alles bekommen. <button class="pri sm" id="nach">Freie Menge nachzuteilen</button><br><span class="muted">Bestehende Zuteilungen bleiben. Verteilt wird wie oben gewählt (proportional oder nach Bestelldatum, „mind. 1 Stück“ zählt mit). „Auftrag angelegt“ und „Abgeholt“ bleiben unverändert.</span></div>`:""}
@@ -455,7 +486,7 @@ function renderProduct(pid){
   </div>
   ${orderForm("pr", pid)}
   <div class="row spread"><h2>Bestellungen (${shown.length})</h2>
-    <span class="row" style="gap:6px">${waBtn(waGroups(os.filter(o=>nameMatch(S.oq, S.customers[o.customerId])).map(o=>[o])))}${relBtn(os.map(o=>[o]),[pid])}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
+    <span class="row" style="gap:6px">${waBtn(waGroups(os.filter(o=>nameMatch(S.oq, S.customers[o.customerId])).map(o=>[o])))}${relBtn(os.map(o=>[o]),[pid])}${remBtn(os.map(o=>[o]))}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,PICK_OPEN,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
   <div id="waq-box">${waqHtml()}</div>
   <div class="tablebox"><table><thead><tr><th>Kunde</th><th class="n">Menge</th><th>Bestellt am</th><th>MA</th><th>Status</th><th class="n">Zuteilung</th>${sug?'<th class="n">Vorschlag</th>':""}<th>Auftrag</th><th>Nachricht</th><th>Kommentar</th></tr></thead><tbody>
   ${shown.map(o=>{const c=S.customers[o.customerId];const d=c?dupesOf(c):[];return `<tr data-o="${o.id}" class="${o.status==="Storniert"?"dim":""}">
@@ -490,6 +521,7 @@ function renderProduct(pid){
   const reSug=()=>{ const m=$("#mode").value; S.sugg[pid]=S.sugg[pid].nach?{map:suggestRest(p,m),nach:true}:{map:suggest(p,m)}; };
   $("#mode").onchange=e=>{S.mode=e.target.value; if(S.sugg[pid]){reSug();render();}};
   $("#min1").onchange=e=>{S.min1=e.target.checked; try{localStorage.setItem("vb.min1",S.min1?"1":"");}catch(x){} if(S.sugg[pid]) reSug(); render();};
+  bindOne1(()=>{ if(S.sugg[pid]) reSug(); }); if(seriesOf(p)) bindServed(siblings(p));
   const nb=$("#nach"); if(nb) nb.onclick=()=>{ S.sugg[pid]={map:suggestRest(p,$("#mode").value),nach:true}; dlog("INFO",`Nachzuteilung berechnet: ${nFree} frei`); render(); };
   $("#sug").onclick=()=>{ S.sugg[pid]={map:suggest(p,$("#mode").value)}; render(); };
   if (sug){ $("#dis").onclick=()=>{delete S.sugg[pid];render();};
@@ -532,6 +564,7 @@ function bindRows(){
     // Auftrag-Haken bleibt beim Statuswechsel (z. B. Auftrag angelegt → Warteliste), vb-v249
     if (f==="status" && o && o.status==="Auftrag angelegt" && v!=="Auftrag angelegt" && v!=="Zugeteilt" && v!=="Offen") patch.etron=true;
     if (f==="status" && v==="Auftrag angelegt") patch.etron=true;
+    if (f==="status" && o?.served) patch.served=null;
     if (f==="status" && v==="Offen" && o && isResolvedFlex(o) && !(o.alloc>0)) Object.assign(patch, unflex(o), {status:"Offen"});
     write("orders",id,patch).then(ok=>ok&&toast(patch.productId===null?"Wieder offen: „egal welches“":"Gespeichert")); });
 }
@@ -540,13 +573,14 @@ function bindRows(){
 const DEFAULT_TEMPLATES = [
   { id: "t-abholbereit", name: "Abholbereit", text: "Hallo {Vorname},\nDeine Vorbestellung von {Stück}x {Spiel} {Produkt} ist angekommen.\nDu kannst sie ab {Tag} im Shop abholen.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
   { id: "t-release", name: "Releaseinfo", text: "Hallo {Vorname},\ndeine Vorbestellung von {Stück}x {Spiel} {Produkt} ist ab {Releasetag} im Shop zur Abholung bereit. Wir melden uns, sobald die Ware da ist.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
+  { id: "t-erinnerung", name: "Abholerinnerung", text: "Hallo {Vorname},\nkleine Erinnerung: deine Vorbestellung von {Stück}x {Spiel} {Produkt} liegt im Shop für dich bereit. Bitte hol sie bei deinem nächsten Besuch ab.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
   { id: "t-storno", name: "Storno", text: "Hallo {Vorname},\nleider müssen wir deine Vorbestellung von {Produkt} stornieren, da wir nicht genug Ware bekommen haben. Das tut uns sehr leid.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
   { id: "t-warteliste", name: "Warteliste", text: "Hallo {Vorname},\nvon {Produkt} haben wir leider nicht genug für alle Vorbestellungen bekommen. Du stehst auf der Warteliste und wir melden uns, sobald eine Nachlieferung kommt.\n\nLiebe Grüße\nHive Games\n{Mitarbeiter}" },
 ];
 function templates(){ const all = Object.values(S.templates||{}); const ids = new Set(all.map(t=>t.id)); const own = all.filter(t=>!t.hidden); return [...own, ...DEFAULT_TEMPLATES.filter(t=>!ids.has(t.id))].sort((a,b)=>(a.order??99)-(b.order??99)||a.name.localeCompare(b.name)); }
-const autoTplId = os => os.find(o=>o.status==="Storniert")?"t-storno":os.find(o=>o.status==="Warteliste")?"t-warteliste":"t-abholbereit";
+const autoTplId = os => os.find(o=>o.status==="Storniert"&&!o.served)?"t-storno":os.find(o=>o.status==="Warteliste")?"t-warteliste":"t-abholbereit";
 const QUICK = {"t-abholbereit":"Abholung","t-storno":"Storno","t-warteliste":"Warteliste"};
-function quickTpl(os){ if(!os.some(o=>["Zugeteilt","Auftrag angelegt","Abgeholt","Storniert","Warteliste"].includes(o.status))) return null; return templates().find(t=>t.id===autoTplId(os))||null; }
+function quickTpl(os){ if(!os.some(o=>["Zugeteilt","Auftrag angelegt","Abgeholt","Storniert","Warteliste"].includes(o.status)&&!o.served)) return null; return templates().find(t=>t.id===autoTplId(os))||null; }
 async function copyText(txt){ try{ await navigator.clipboard.writeText(txt); return true; }
   catch(e){ const ta=document.createElement("textarea"); ta.value=txt; document.body.appendChild(ta); ta.select(); let ok=false; try{ ok=document.execCommand("copy"); }catch(_){} ta.remove(); return ok; } }
 const markSent = (os, t) => pool(os, o=>S.db.collection("orders").doc(o.id).update({notified:{date:today(),template:t?.name||"Eigene Nachricht",tid:t?.id||"",staff:staff()}}));
@@ -559,12 +593,12 @@ const MSG_OPEN = "Nachricht noch nicht gesendet";
 // Eine noch nicht gesendete Nachricht (Abholung/Storno/Warteliste) ist eine offene Aufgabe und zählt deshalb auch als aktiv (Tommy, 25.11.).
 const isActive = (o, sug) => o.status==="Offen" || o.status==="Warteliste" || (!!sug && o.status==="Zugeteilt") || msgOpen([o]);
 const MSG_TYPES = [["","alle Nachrichtentypen"],["t-abholbereit","nur Abholung"],["t-storno","nur Storno"],["t-warteliste","nur Warteliste"]];
-const msgOpenType = list => msgOpen(list) && (!S.mtype || autoTplId(list.filter(o=>o&&["Zugeteilt","Auftrag angelegt","Storniert","Warteliste"].includes(o.status)))===S.mtype);
+const msgOpenType = list => msgOpen(list) && (!S.mtype || autoTplId(list.filter(o=>o&&!o.served&&["Zugeteilt","Auftrag angelegt","Storniert","Warteliste"].includes(o.status)))===S.mtype);
 const typeSel = f => f===MSG_OPEN ? `<select id="ftype" aria-label="Nachrichtentyp">${MSG_TYPES.map(([v,t])=>`<option value="${v}" ${v===(S.mtype||"")?"selected":""}>${t}</option>`).join("")}</select>` : "";
 function bindTypeSel(){ const el=$("#ftype"); if(el) el.onchange=e=>{S.mtype=e.target.value;render();}; }
 const notifiedTid = n => n ? (n.tid || TID_BY_NAME[n.template] || "") : null;
 // offen = Status braucht eine Nachricht, und die passende (Abholung/Storno/Warteliste) wurde noch nicht gesendet
-function msgOpen(list){ const os=list.filter(o=>o&&["Zugeteilt","Auftrag angelegt","Storniert","Warteliste"].includes(o.status)); if(!os.length) return false;
+function msgOpen(list){ const os=list.filter(o=>o&&!o.served&&["Zugeteilt","Auftrag angelegt","Storniert","Warteliste"].includes(o.status)); if(!os.length) return false;
   const want=autoTplId(os); const n=os.find(o=>o.notified)?.notified; if(!n) return true;
   const got=notifiedTid(n); return Object.values(TID_BY_NAME).includes(got) ? got!==want : false; } // eigene Nachricht gilt als gesendet
 function msgClass(n, os){ if(!n || (os && msgOpen(os))) return "msg-new"; const id=notifiedTid(n); return id==="t-storno"?"msg-storno":id==="t-warteliste"?"msg-wait":"msg-ok"; }
@@ -612,10 +646,17 @@ const relTpl = () => templates().find(t=>t.id==="t-release")||DEFAULT_TEMPLATES.
 const relCand = (o, wl) => o && !["Storniert","Abgeholt"].includes(o.status) && (wl || o.status!=="Warteliste") && !(o.relInfo?.date) && (o.qty||0)>0;
 const relGroups = (groups, wl) => groups.map(r=>r.filter(o=>relCand(o,wl))).filter(r=>r.length);
 const relBtn = (groups, pids) => { const n=relGroups(groups,false).length, nw=relGroups(groups,true).length; return nw?`<button class="sm" id="rel-go" data-relg="${esc(groups.map(r=>r.map(o=>o.id).join(",")).join(";"))}" data-relp="${esc(pids.join(","))}" title="Allen aktiven Vorbesteller nacheinander per WhatsApp die Release-Info schicken (Vorlage „Releaseinfo“, Abholdatum wählbar)">📢 Release-Info an alle (${n})</button>`:""; };
+// Abhol-Erinnerung (Tommy, 03.12.): alle mit Zuteilung oder etron-Auftrag, die noch nicht abgeholt haben. Markiert o.remind (nicht zweimal am selben Tag).
+const PICK_OPEN = "noch nicht abgeholt";
+const pickOpen = o => !!o && ((o.status==="Zugeteilt"&&(o.alloc||0)>0) || o.status==="Auftrag angelegt");
+const remTpl = () => templates().find(t=>t.id==="t-erinnerung")||DEFAULT_TEMPLATES.find(t=>t.id==="t-erinnerung");
+const remGroups = groups => groups.map(r=>r.filter(o=>pickOpen(o)&&o.remind?.date!==today())).filter(r=>r.length);
+const remBtn = groups => { const n=remGroups(groups).length; return n?`<button class="sm" id="rem-go" data-remg="${esc(remGroups(groups).map(r=>r.map(o=>o.id).join(",")).join(";"))}" title="Allen, die zugeteilt oder einen etron-Auftrag haben und noch nicht abgeholt haben, nacheinander per WhatsApp eine Erinnerung schicken (Vorlage „Abholerinnerung“)">🔔 Abhol-Erinnerung (${n})</button>`:""; };
+const markRem = os => pool(os, o=>S.db.collection("orders").doc(o.id).update({remind:{date:today(),staff:staff()},notified:{date:today(),template:remTpl()?.name||"Abholerinnerung",tid:"t-erinnerung",staff:staff()}}));
 // Abholdatum vorschlagen: Release des Produkts, wenn es ein Datum in der Zukunft ist, sonst heute
 const relDay = pids => { const d=pids.map(id=>String(S.products[id]?.release||"")).find(r=>/^\d{4}-\d{2}-\d{2}$/.test(r)&&r>=today()); return d||today(); };
 const markRel = (os, tag) => pool(os, o=>S.db.collection("orders").doc(o.id).update({relInfo:{date:today(),pickup:tag||"",staff:staff()},notified:{date:today(),template:relTpl()?.name||"Releaseinfo",tid:relTpl()?.id||"t-release",staff:staff()}}));
-const waqTpl = (q, os) => q.rel ? relTpl() : quickTpl(os);
+const waqTpl = (q, os) => q.rel ? relTpl() : q.rem ? remTpl() : quickTpl(os);
 const waqFill = (q, t, os) => t ? (q.rel ? fillTemplate(String(t.text).replace(/\{Releasetag\}/g,"{Tag}"), os, q.tag) : fillTemplate(t.text, os, q.tag)) : "";
 // Womit WhatsApp geöffnet wird: Einstellung pro PC (Einstellungen → WhatsApp). Standard: WhatsApp-App am PC (Tommy, 25.11.).
 const waMode = () => { try{ return localStorage.getItem("vb.wamode3")||"app"; }catch(e){ return "app"; } };
@@ -657,8 +698,8 @@ function waqHtml(){ const q=S.waq; if(!q) return ""; const n=q.list.length;
     <p class="muted">Bitte in WhatsApp kurz prüfen, ob alle wirklich gesendet sind. Eine nicht gesendete Nachricht kannst du beim Kunden über „Nachricht“ erneut schicken.</p></div>`; }
   const os=q.list[q.i].map(id=>S.orders[id]).filter(Boolean); const c=S.customers[os[0]?.customerId]||{}; const cp=contactParts(c); const t=os.length?waqTpl(q,os):null;
   const canWa=!!cp.wa&&!c.noWhatsapp&&!!t; if(q.txtI!==q.i||q.txtTag!==q.tag){ q.txt=waqFill(q,t,os); q.txtI=q.i; q.txtTag=q.tag; } const txt=q.txt;
-  const needTag=q.rel||q.list.some(ids=>{ const l=ids.map(id=>S.orders[id]).filter(Boolean); return l.length&&autoTplId(l)==="t-abholbereit"; });
-  return `<div class="panel" id="waq"><div class="row spread"><h2>${q.rel?"📢 Release-Info · ":""}${n>1?`WhatsApp nacheinander · ${q.i+1} von ${n}`:"WhatsApp an einen Kunden"}</h2><span class="row" style="gap:6px">
+  const needTag=q.rel||!q.rem&&q.list.some(ids=>{ const l=ids.map(id=>S.orders[id]).filter(Boolean); return l.length&&autoTplId(l)==="t-abholbereit"; });
+  return `<div class="panel" id="waq"><div class="row spread"><h2>${q.rel?"📢 Release-Info · ":q.rem?"🔔 Abhol-Erinnerung · ":""}${n>1?`WhatsApp nacheinander · ${q.i+1} von ${n}`:"WhatsApp an einen Kunden"}</h2><span class="row" style="gap:6px">
       ${q.rel&&q.i===0?`<label class="row muted" style="gap:4px" title="Auch Kunden auf der Warteliste die Release-Info schicken"><input type="checkbox" id="rel-wl" ${q.wl?"checked":""}> auch Warteliste</label>`:""}
       ${needTag?`<label class="row muted" style="gap:4px">Abholung ab <input type="date" id="waq-tag" value="${esc(q.tag)}"></label>`:""}
       <select id="waq-mode" title="Womit WhatsApp geöffnet wird"><option value="web" ${waMode()==="web"?"selected":""}>WhatsApp Web (Browser-Tab)</option><option value="app" ${waMode()==="app"?"selected":""}>WhatsApp-App am PC</option></select>
@@ -682,6 +723,8 @@ function bindWaq(){ const go=$("#waq-go"); if(go) go.onclick=()=>{ if(needStaff(
   const rg=$("#rel-go"); if(rg) rg.onclick=()=>{ if(needStaff()) return; const groups=rg.dataset.relg.split(";").map(x=>x.split(",").map(id=>S.orders[id]).filter(Boolean)).filter(r=>r.length), pids=rg.dataset.relp.split(",").filter(Boolean);
     const list=relGroups(groups,false).map(r=>r.map(o=>o.id)); S.waq={rel:true,wl:false,groups:rg.dataset.relg,list,i:0,tag:relDay(pids),sent:0,skipped:[]};
     dlog("INFO",`Release-Info gestartet: ${list.length} Nachrichten`); drawWaq(); $("#waq")?.scrollIntoView({block:"start",behavior:"smooth"}); };
+  const rm=$("#rem-go"); if(rm) rm.onclick=()=>{ if(needStaff()) return; const list=rm.dataset.remg.split(";").map(x=>x.split(",")).filter(r=>r[0]);
+    S.waq={rem:true,list,i:0,tag:today(),sent:0,skipped:[]}; dlog("INFO",`Abhol-Erinnerung gestartet: ${list.length} Nachrichten`); drawWaq(); $("#waq")?.scrollIntoView({block:"start",behavior:"smooth"}); };
   const q=S.waq; if(!q||!$("#waq")) return;
   const wl=$("#rel-wl"); if(wl) wl.onchange=()=>{ q.wl=wl.checked; const groups=q.groups.split(";").map(x=>x.split(",").map(id=>S.orders[id]).filter(Boolean)).filter(r=>r.length); q.list=relGroups(groups,q.wl).map(r=>r.map(o=>o.id)); q.i=0; q.txtI=-1; drawWaq(); };
   const x=$("#waq-x"); if(x) x.onclick=()=>{ dlog("INFO",`WhatsApp nacheinander beendet: ${q.sent} geöffnet, ${q.skipped.length} übersprungen`); S.waq=null; drawWaq(); };
@@ -691,7 +734,7 @@ function bindWaq(){ const go=$("#waq-go"); if(go) go.onclick=()=>{ if(needStaff(
   const os=q.list[q.i].map(id=>S.orders[id]).filter(Boolean), c=S.customers[os[0]?.customerId]||{}, cp=contactParts(c), t=os.length?waqTpl(q,os):null;
   const ta=$("#waq-t"), op=$("#waq-open"); if(ta) ta.oninput=()=>{ q.txt=ta.value; if(op) op.href=waLink(cp.wa,ta.value); };
   const next=()=>{ q.i++; q.fb=null; drawWaq(); if(q.i>=q.list.length) dlog("INFO",`WhatsApp nacheinander fertig: ${q.sent} geöffnet, ${q.skipped.length} übersprungen`); };
-  const done=()=>{ q.sent++; if(q.rel) markRel(os,q.tag); else markSent(os, t); next(); };
+  const done=()=>{ q.sent++; if(q.rel) markRel(os,q.tag); else if(q.rem) markRem(os); else markSent(os, t); next(); };
   // Prüfen, ob sich WhatsApp wirklich geöffnet hat (Fenster verliert den Fokus). Sonst nicht als gesendet markieren, sondern WhatsApp Web anbieten.
   const win=$("#waq-win"); if(win) win.onclick=()=>{ const u=waLink(cp.wa,ta?.value||""); let w=null; try{ w=window.open(u,waMode()==="web"?"vb-wa":"_blank"); }catch(e){ dlog("ERROR","WhatsApp window.open: "+(e.message||e)); }
     dlog(w?"INFO":"WARN",`WhatsApp anders öffnen (${waMode()}): ${w?"Fenster geöffnet":"vom Browser blockiert"}`);
@@ -708,7 +751,7 @@ function bindWaq(){ const go=$("#waq-go"); if(go) go.onclick=()=>{ if(needStaff(
       q.fb="notopen"; q.fbMode=waMode(); drawWaq(); }, 1500); };
   q.done=done;
   if(op) op.onclick=e=>{ dlog("INFO",`WhatsApp-Link geklickt (${waMode()})`); if(waTab(e, op.href)) return done(); q.watch(); };
-  const cpb=$("#waq-copy"); if(cpb) cpb.onclick=async()=>{ if(!await copyText(ta.value)) return toast("Kopieren nicht möglich"); if(q.rel) await markRel(os,q.tag); else await markSent(os,t); q.sent++; toast("Kopiert und als gesendet markiert"); next(); };
+  const cpb=$("#waq-copy"); if(cpb) cpb.onclick=async()=>{ if(!await copyText(ta.value)) return toast("Kopieren nicht möglich"); if(q.rel) await markRel(os,q.tag); else if(q.rem) await markRem(os); else await markSent(os,t); q.sent++; toast("Kopiert und als gesendet markiert"); next(); };
   const sk=$("#waq-skip"); if(sk) sk.onclick=()=>{ q.skipped.push(q.list[q.i]); next(); }; }
 
 function msgDialog(ids){
@@ -1843,14 +1886,15 @@ function bindOrderForm(k){
 
 // ---------- Serie: alle Produkte einer Serie in einer Liste, gemeinsame Zuteilung
 function seriesSuggest(sib, mode){
-  const res = {}; const left = {};
-  for (const p of sib){ const m = suggest(p, mode, true); Object.assign(res, m);
-    const fixedLocked = ordersOf(p.id).filter(o=>LOCKED.has(o.status)).reduce((a,o)=>a+(o.alloc||0),0);
-    left[p.id] = Math.max(0,(num(p.received)||0) - fixedLocked) - Object.values(m).reduce((a,b)=>a+b,0); }
+  const res = {}; const left = {}; const extra = new Set(); const sk = oneSkip(sib[0], extra); const sv = sk ? servedInfo(sib) : null;
+  for (const p of sib){ const m = suggest(p, mode, true, sk); Object.assign(res, m);
+    const fixedLocked = ordersOf(p.id).filter(o=>LOCKED.has(o.status)||(sk&&o.status!=="Storniert"&&o.status!=="Warteliste"&&(o.qty||0)>0&&sk(o))).reduce((a,o)=>a+(o.alloc||0),0);
+    left[p.id] = Math.max(0,(num(p.received)||0) - fixedLocked) - Object.values(m).reduce((a,b)=>a+b,0);
+    if (sv) for (const [id,v] of Object.entries(m)) if (v>0 && S.orders[id]) extra.add(sv.key(S.orders[id].customerId)); }
   const flex = {}; const ids = sib.map(p=>p.id);
   const fl = Object.values(S.orders).filter(o=>!o.productId && o.status==="Offen" && (o.qty||0)>0 && (o.choices||[]).some(c=>ids.includes(c))).sort(sortOrders);
-  for (const o of fl){ const opts=(o.choices||[]).filter(c=>ids.includes(c)&&left[c]>0).sort((a,b)=>left[b]-left[a]); if(!opts.length) continue;
-    const pid=opts[0]; const g=Math.min(o.qty,left[pid]); flex[o.id]={pid,n:g}; left[pid]-=g; }
+  for (const o of fl){ if(sk?.(o)) continue; const opts=(o.choices||[]).filter(c=>ids.includes(c)&&left[c]>0).sort((a,b)=>left[b]-left[a]); if(!opts.length) continue;
+    const pid=opts[0]; const g=Math.min(o.qty,left[pid]); flex[o.id]={pid,n:g}; left[pid]-=g; if(sv) extra.add(sv.key(o.customerId)); }
   return { res, flex, left };
 }
 function renderSeries(anyPid){
@@ -1862,7 +1906,7 @@ function renderSeries(anyPid){
   const rowsMap = new Map();
   for (const o of all.sort(sortOrders)){ const k = o.customerId || o.id; if(!rowsMap.has(k)) rowsMap.set(k, []); rowsMap.get(k).push(o); }
   let rows = [...rowsMap.values()]; const waAll = waGroups(rows.filter(r => nameMatch(S.oq, S.customers[r[0]?.customerId])));
-  rows = rows.filter(r => nameMatch(S.oq, S.customers[r[0]?.customerId])).filter(r => fstat==="alle" || (fstat===MSG_OPEN ? msgOpenType(r) : (fstat==="aktiv" && msgOpen(r)) || r.some(o => fstat==="aktiv" ? isActive(o, sug) : o.status===fstat)));
+  rows = rows.filter(r => nameMatch(S.oq, S.customers[r[0]?.customerId])).filter(r => fstat==="alle" || (fstat===PICK_OPEN ? r.some(pickOpen) : fstat===MSG_OPEN ? msgOpenType(r) : (fstat==="aktiv" && msgOpen(r)) || r.some(o => fstat==="aktiv" ? isActive(o, sug) : o.status===fstat)));
   rows = sortView(rows, r=>r[0]?.customerId);
   const st = sib.map(p=>({p, s:stats(p)}));
   const hasFlex = all.some(o=>!o.productId);
@@ -1892,14 +1936,14 @@ function renderSeries(anyPid){
     <td class="n" style="${s.over?"color:var(--bad);font-weight:700":""}">${s.free??""}</td></tr>`).join("")}
   </tbody></table></div>
   <div class="panel"><div class="row spread"><h2>Zuteilung für die ganze Serie</h2><div class="row">
-    <select id="mode"><option value="prop">Proportional (fair verteilt)</option><option value="fifo" ${S.mode==="fifo"?"selected":""}>Nach Bestelldatum</option></select><label class="row muted" style="gap:4px" title="Zuerst bekommt jeder Kunde 1 Stück (nach Bestelldatum, falls nicht genug für alle da ist), der Rest wird wie gewählt verteilt."><input type="checkbox" id="min1" ${S.min1?"checked":""}> Jeder mind. 1 Stück</label>
+    <select id="mode"><option value="prop">Proportional (fair verteilt)</option><option value="fifo" ${S.mode==="fifo"?"selected":""}>Nach Bestelldatum</option></select><label class="row muted" style="gap:4px" title="Zuerst bekommt jeder Kunde 1 Stück (nach Bestelldatum, falls nicht genug für alle da ist), der Rest wird wie gewählt verteilt."><input type="checkbox" id="min1" ${S.min1?"checked":""}> Jeder mind. 1 Stück</label>${one1Box()}
     <button id="sug" ${st.some(x=>x.s.rec==null)?"disabled":""}>Vorschlag berechnen</button>
     ${sug?`<button class="pri" id="apply">Vorschlag übernehmen (${sugSum} Stück)</button><button id="dis">Verwerfen</button>`:""}
     <button id="close">Zuteilung abschließen</button><button id="rest" title="Alle offenen Bestellungen ohne Zuteilung auf Warteliste setzen">Rest auf Warteliste</button></div></div>
     <p class="muted">${st.some(x=>x.s.rec==null)?"Für den Vorschlag bei allen Produkten den Wareneingang eintragen.":"Zuerst bekommen die festen Wünsche (nur A, nur B, beide) ihre Ware, dann gehen die Reste an „egal“-Kunden, jeweils an das Produkt mit mehr übrig. Zuteilungen kannst du auch direkt in der Tabelle ändern."}</p>
-    ${sug?`<p class="muted">Danach übrig: ${sib.map(p=>`${esc(p.name)} ${sug.left[p.id]}`).join(" · ")}</p>`:""}</div>
+    ${sug?`<p class="muted">Danach übrig: ${sib.map(p=>`${esc(p.name)} ${sug.left[p.id]}`).join(" · ")}</p>`:""}${servedHtml(sib)}</div>
   ${orderForm("se", null, null, ids)}
-  <div class="row spread"><h2>Bestellungen (${rows.length})</h2><span class="row" style="gap:6px">${waBtn(waAll)}${relBtn([...rowsMap.values()],[...new Set([...rowsMap.values()].flat().map(o=>o.productId).filter(Boolean))])}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
+  <div class="row spread"><h2>Bestellungen (${rows.length})</h2><span class="row" style="gap:6px">${waBtn(waAll)}${relBtn([...rowsMap.values()],[...new Set([...rowsMap.values()].flat().map(o=>o.productId).filter(Boolean))])}${remBtn([...rowsMap.values()])}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,PICK_OPEN,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
   <div id="waq-box">${waqHtml()}</div>
   <p class="muted" style="margin:4px 0">Je Produkt: oben bestellt, darunter <span style="color:var(--accent);font-weight:600">zugeteilt</span>${sug?", „→“ ist der Vorschlag":""}. In ein leeres Feld „+“ eine Menge eintragen legt eine neue Vorbestellung an.</p>
   <div class="tablebox"><table class="sertab"><thead><tr><th>Kunde</th>${sib.map((p,i)=>`<th class="pc" title="${esc(p.name)}">${esc(shortN[i])}</th>`).join("")}${hasFlex?'<th class="pc" title="Kunde will eines davon, egal welches">egal</th>':""}<th>Bestellt am</th><th title="Wer die Vorbestellung aufgenommen hat">MA</th><th>Status</th><th>Auftrag</th><th>Nachricht</th><th>Kommentar</th></tr></thead><tbody>
@@ -1921,10 +1965,11 @@ function renderSeries(anyPid){
     // Stornierte bleiben storniert, außer der Kunde hat nur stornierte Bestellungen: dann gilt die Auswahl für alle (z. B. Storno → Warteliste).
     const ids2=v==="Storniert"||!act.length?all2:act;
     if (v==="Storniert") return cancelOrders(ids2);
-    await pool(ids2, id=>{ const o=S.orders[id]||{}; const pt={status:v}; if(v==="Auftrag angelegt"||(o.status==="Auftrag angelegt"&&!["Zugeteilt","Offen"].includes(v))) pt.etron=true; return S.db.collection("orders").doc(id).update(pt); }); toast("Gespeichert"); });
+    await pool(ids2, id=>{ const o=S.orders[id]||{}; const pt={status:v}; if(o.served) pt.served=null; if(v==="Auftrag angelegt"||(o.status==="Auftrag angelegt"&&!["Zugeteilt","Offen"].includes(v))) pt.etron=true; return S.db.collection("orders").doc(id).update(pt); }); toast("Gespeichert"); });
   $("#fstat").onchange=e=>{S.fstat=e.target.value;render();}; bindTypeSel(); bindOq(); bindSort(); bindWaq();
   $("#mode").onchange=e=>{S.mode=e.target.value; if(S.sugg[key]){S.sugg[key]=seriesSuggest(sib,S.mode);render();}};
   $("#min1").onchange=e=>{S.min1=e.target.checked; try{localStorage.setItem("vb.min1",S.min1?"1":"");}catch(x){} if(S.sugg[key]){S.sugg[key]=seriesSuggest(sib,$("#mode").value);} render();};
+  bindOne1(()=>{ if(S.sugg[key]) S.sugg[key]=seriesSuggest(sib,$("#mode").value); }); bindServed(sib);
   $("#sug").onclick=()=>{ S.sugg[key]=seriesSuggest(sib,$("#mode").value); render(); };
   if (sug){ $("#dis").onclick=()=>{delete S.sugg[key];render();};
     $("#apply").onclick=async()=>{ $("#apply").disabled=true;
