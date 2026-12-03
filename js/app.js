@@ -480,7 +480,7 @@ function renderProduct(pid){
       <button id="rest" title="Alle offenen Bestellungen ohne Zuteilung auf Warteliste setzen">Rest auf Warteliste</button>
       ${etronOn()&&(p.etronArtId||p.articleNo||p.supCode)?`<button id="etchk" title="In etron nachsehen, ob Vorbesteller dieses Artikels schon einen Auftrag oder ein Angebot haben">etron-Aufträge prüfen</button>`:""}
     </div></div>
-    ${prodDupesHtml(pid)}${seriesOf(p)?servedHtml(siblings(p)):""}<div id="etchk-box">${etChkHtml(pid)}</div>
+    ${prodDupesHtml(pid)}${flexFixHtml(pid)}${seriesOf(p)?servedHtml(siblings(p)):""}<div id="etchk-box">${etChkHtml(pid)}</div>
     ${!sug&&closed&&nFree>0&&!nCand?`<div class="note">Es sind ${nFree} Stück frei, aber keine Bestellung wartet noch auf Ware (alle haben ihre bestellte Menge oder sind storniert). Wer wieder Interesse hat: Status auf „Warteliste“ oder „Offen“ setzen, dann erscheint hier „Freie Menge nachzuteilen“.</div>`:""}
     ${sug?.nach&&Object.keys(sug.map).some(id=>LOCKED.has(S.orders[id]?.status)&&sug.map[id]>(S.orders[id].alloc||0))?`<div class="note">Einige Bestellungen mit mehr Stück haben schon einen etron-Auftrag. Ihr Status bleibt, im Kommentar steht dann „Menge im etron-Auftrag anpassen“. Das bitte in etron von Hand ändern.</div>`:""}
     ${!sug&&closed&&nFree>0&&nCand?`<div class="note">Es sind wieder <b>${nFree} Stück frei</b> (z. B. durch Storno oder Nachlieferung) und ${nCand} Bestellungen haben noch nicht alles bekommen. <button class="pri sm" id="nach">Freie Menge nachzuteilen</button><br><span class="muted">Bestehende Zuteilungen bleiben. Verteilt wird wie oben gewählt (proportional oder nach Bestelldatum, „mind. 1 Stück“ zählt mit). „Auftrag angelegt“ und „Abgeholt“ bleiben unverändert.</span></div>`:""}
@@ -523,7 +523,7 @@ function renderProduct(pid){
   const reSug=()=>{ const m=$("#mode").value; S.sugg[pid]=S.sugg[pid].nach?{map:suggestRest(p,m),nach:true}:{map:suggest(p,m)}; };
   $("#mode").onchange=e=>{S.mode=e.target.value; if(S.sugg[pid]){reSug();render();}};
   $("#min1").onchange=e=>{S.min1=e.target.checked; try{localStorage.setItem("vb.min1",S.min1?"1":"");}catch(x){} if(S.sugg[pid]) reSug(); render();};
-  bindOne1(()=>{ if(S.sugg[pid]) reSug(); }); if(seriesOf(p)) bindServed(siblings(p));
+  bindOne1(()=>{ if(S.sugg[pid]) reSug(); }); bindFlexFix(pid); if(seriesOf(p)) bindServed(siblings(p));
   const nb=$("#nach"); if(nb) nb.onclick=()=>{ S.sugg[pid]={map:suggestRest(p,$("#mode").value),nach:true}; dlog("INFO",`Nachzuteilung berechnet: ${nFree} frei`); render(); };
   $("#sug").onclick=()=>{ S.sugg[pid]={map:suggest(p,$("#mode").value)}; render(); };
   if (sug){ $("#dis").onclick=()=>{delete S.sugg[pid];render();};
@@ -1786,9 +1786,16 @@ function bindTemplates(){
 // ---------- Zuteilung löschen: eine „egal welches“-Bestellung wird wieder frei (nicht an ein Produkt gebunden, Status Offen)
 const isResolvedFlex = o => !!(o && o.productId && (o.choices||[]).length>1 && !LOCKED.has(o.status));
 const unflex = o => ({ productId:null, alloc:null, comment:(o.comment||"").split(" · ").filter(x=>!x.startsWith("war: ")).join(" · ") });
+// Reparatur (vb-v280): „egal welches“ mit Zuteilung, aber ohne Produkt (vor vb-v280 auf der Produktseite eingetragen) → diesem Produkt zuordnen
+const flexStuck = pid => flexOf(pid).filter(o=>(o.alloc||0)>0&&o.status!=="Storniert");
+function flexFixHtml(pid){ const L=flexStuck(pid); if(!L.length) return ""; return `<div class="note bad" style="margin-top:8px"><b>${L.length} „egal welches“-Bestellungen haben eine Zuteilung (${L.reduce((t,o)=>t+o.alloc,0)} Stk.), sind aber noch keinem Produkt zugeordnet.</b> Darum zählen sie nicht als zugeteilt („frei“ ist zu hoch) und fehlen im etron-Export. Nur klicken, wenn sie auf dieser Seite zugeteilt wurden. <button class="sm pri" id="flexfix" ${S.canWrite?"":"disabled"}>Alle ${esc(S.products[pid]?.name||"")} zuordnen</button></div>`; }
+function bindFlexFix(pid){ const b=$("#flexfix"); if(!b) return; b.onclick=async()=>{ if(needStaff()) return; b.disabled=true; const L=flexStuck(pid);
+  await pool(L,o=>S.db.collection("orders").doc(o.id).update({productId:pid,comment:[o.comment,`war: ${orderLabel(o)}`].filter(Boolean).join(" · ")})); dlog("INFO",`${L.length} „egal welches“ mit Zuteilung Produkt ${pid} zugeordnet`); toast(`${L.length} Bestellungen zugeordnet`); render(); }; }
 function saveAlloc(id, v){ const o=S.orders[id]; if(!o) return;
   if(!(v>0) && isResolvedFlex(o)) return write("orders",id,{...unflex(o), status:(o.status==="Zugeteilt"||o.status==="Warteliste")?"Offen":o.status}).then(ok=>ok&&toast("Zuteilung gelöscht: wieder „egal welches“, Status Offen"));
   const patch={alloc:v}; if(!(v>0) && o.status==="Zugeteilt") patch.status="Offen";
+  // „egal welches“ auf der Produktseite zugeteilt (vb-v280): Bestellung gehört ab jetzt zu diesem Produkt, sonst zählt sie weder als zugeteilt noch kommt sie in den etron-Export
+  const hp=(location.hash.match(/^#produkt-(.+)$/)||[])[1]; if(v>0 && !o.productId && hp && S.products[hp] && (o.choices||[]).includes(hp)) Object.assign(patch,{productId:hp,comment:[o.comment,`war: ${orderLabel(o)}`].filter(Boolean).join(" · ")});
   return write("orders",id,patch).then(ok=>ok&&toast(patch.status?"Zuteilung gelöscht, Status wieder Offen":"Gespeichert")); }
 
 // ---------- Nach der Zuteilung: alle offenen Bestellungen ohne Zuteilung auf einmal auf Warteliste
