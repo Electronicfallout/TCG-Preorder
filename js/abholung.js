@@ -7,7 +7,11 @@
 
 const A = { data: null, busy: false, err: "", prog: "", show: "due", q: null, at: 0, badge: null };
 const MARK = "Abholerinnerung";
-export const PICK_DEFAULTS = { first: 7, again: 7, max: 2 };
+export const PICK_DEFAULTS = { first: 7, again: 7, max: 2, skip: "P0026751" };
+// Versandkosten-Artikel (z. B. „Hermes Österreich“ P0026751) werden nie abgeholt: Auftragszeilen mit is_delivery
+// und Artikel aus der Liste „nicht berücksichtigen“ (Artikelnummer oder Namensteil) zählen nicht (Tommy, 03.12.)
+const skipList = cfg => String(cfg.skip || "").split(/[,;\n]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+const skipProd = (name, list) => { const n = String(name || "").toLowerCase(), code = (n.match(/^\[([^\]]+)\]/) || [])[1] || ""; return list.some(x => x === code || n.includes(x)); };
 
 const idOf = v => Array.isArray(v) ? +v[0] : +v || 0;
 const nameOf = v => Array.isArray(v) ? String(v[1] || "") : "";
@@ -46,7 +50,12 @@ export async function loadPickups(X, quiet) {
     const resF = ["reserved_availability", "quantity", "forecast_availability"].find(f => mf?.has(f)) || "reserved_availability";
     const mv = await call("stock.move", { domain: ["&", "&", "&", ["picking_code", "=", "outgoing"], ["state", "in", ["assigned", "partially_available"]], ["sale_line_id", "!=", false], ["picking_id", "!=", false]], fields: ["id", "product_id", "product_uom_qty", resF, "picking_id", "sale_line_id", "state"], limit: 3000 });
     const res = m => +m[resF] || (m.state === "assigned" ? +m.product_uom_qty || 0 : 0);
-    const moves = mv.filter(m => res(m) > 0);
+    // Versandkosten-Zeilen (sale.order.line.is_delivery) und Artikel aus „nicht berücksichtigen“ weglassen
+    const slf = await fieldsOf("sale.order.line"), dl = new Set();
+    if (slf?.has("is_delivery")) { const sl = [...new Set(mv.map(m => idOf(m.sale_line_id)))]; for (const ch of chunks(sl, 300)) for (const l of await call("sale.order.line", { domain: ["&", ["id", "in", ch], ["is_delivery", "=", true]], fields: ["id"], limit: 1000 })) dl.add(+l.id); }
+    const skip = skipList(pickCfg(X)), mv0 = mv.filter(m => res(m) > 0);
+    const moves = mv0.filter(m => !dl.has(idOf(m.sale_line_id)) && !skipProd(nameOf(m.product_id), skip));
+    if (mv0.length > moves.length) X.dlog("INFO", `Abholungen: ${mv0.length - moves.length} Versandkosten-/ausgeschlossene Zeilen übersprungen`);
     // seit wann reserviert: ältestes Reservierungs-Detail (stock.move.line) je Bewegung
     prog(`Reservierungen lesen (${moves.length}) …`);
     const since = new Map();
@@ -145,10 +154,11 @@ export function renderAbholungen(app, X) {
         <td>${r.o.items.map(i => `${i.qty % 1 ? i.qty : Math.round(i.qty)}x ${esc(i.name)}`).join("<br>")}</td><td class="n">${r.o.days}</td><td>${via(r.o)}</td><td>${remTxt(r.o)}</td><td>${esc(r.s.t)}</td><td>${act(r)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="muted">Keine Aufträge in dieser Ansicht.</p>`) : ""}
     <p class="muted">Lokale Aufträge bekommen WhatsApp (ohne Handynummer E-Mail), Onlineshop-Aufträge nur E-Mail über etron. Onlineshop-Aufträge mit Versand (nicht Abholung) werden nicht erinnert. Jede Erinnerung steht als interne Notiz im etron-Auftrag. Vorlage: „${esc(tplOf(X)?.name || "-")}“ (Einstellungen → Nachrichtenvorlagen, Platzhalter {Vorname} {Produkt} {Auftrag} {Tage} {Mitarbeiter}).</p>
-    <details class="muted"><summary>Zeitplan: 1. Erinnerung nach ${cfg.first} Tagen, dann alle ${cfg.again} Tage, höchstens ${cfg.max}</summary>
+    <details class="muted"><summary>Einstellungen: 1. Erinnerung nach ${cfg.first} Tagen, dann alle ${cfg.again} Tage, höchstens ${cfg.max}${skipList(cfg).length ? ` · ohne ${esc(cfg.skip)}` : ""}</summary>
       <div class="row"><label>1. Erinnerung nach <input type="number" min="0" max="60" id="ab-first" value="${cfg.first}" style="width:60px"> Tagen</label>
       <label>weitere nach <input type="number" min="1" max="60" id="ab-again" value="${cfg.again}" style="width:60px"> Tagen</label>
       <label>höchstens <input type="number" min="1" max="10" id="ab-max" value="${cfg.max}" style="width:60px"> Erinnerungen</label></div>
+      <label>Nicht berücksichtigen (Artikelnummern oder Namensteile, mit Komma getrennt, z. B. Versandkosten): <input id="ab-skip" value="${esc(cfg.skip || "")}" style="width:100%"></label>
       <p>Danach steht der Auftrag unter „Nicht abgeholt“, damit du entscheidest (anrufen, stornieren, Ware freigeben). Gilt für alle PCs.</p></details></div>`;
   bind(app, X, rows);
 }
@@ -176,8 +186,9 @@ function bind(app, X, rows) {
   const go = $("#ab-go"); if (go) go.onclick = () => { if (X.needStaff()) return; startQ(X, rows.filter(r => r.s.k === "due").map(r => r.o)); X.dlog("INFO", `Abhol-Erinnerung nacheinander: ${A.q.list.length}`); redraw(); };
   app.querySelectorAll("[data-abone]").forEach(b => b.onclick = () => { if (X.needStaff()) return; const o = (A.data || []).find(x => x.id === +b.dataset.abone); if (o) { startQ(X, [o]); redraw(); scrollTo(0, 0); } });
   const save = async () => { const v = id => Math.max(id === "ab-again" || id === "ab-max" ? 1 : 0, Math.min(60, parseInt($("#" + id).value, 10) || 0));
-    await X.writeConfig("abholung", { first: v("ab-first"), again: v("ab-again"), max: v("ab-max") }); X.toast("Zeitplan gespeichert"); updateBadge(X); };
-  ["#ab-first", "#ab-again", "#ab-max"].forEach(s => { const el = $(s); if (el) el.onchange = () => { if (X.needStaff()) return; save(); }; });
+    const skipOld = pickCfg(X).skip, skip = $("#ab-skip").value.trim();
+    await X.writeConfig("abholung", { first: v("ab-first"), again: v("ab-again"), max: v("ab-max"), skip }); X.toast("Gespeichert"); if (skip !== skipOld) loadPickups(X); else updateBadge(X); };
+  ["#ab-first", "#ab-again", "#ab-max", "#ab-skip"].forEach(s => { const el = $(s); if (el) el.onchange = () => { if (X.needStaff()) return; save(); }; });
   const q = A.q; if (!q) return;
   const x = $("#abq-x"); if (x) x.onclick = () => { A.q = null; redraw(); };
   if (q.i >= q.list.length) return;

@@ -717,7 +717,16 @@ const pickOpen = o => !!o && ((o.status==="Zugeteilt"&&(o.alloc||0)>0) || o.stat
 const remTpl = () => templates().find(t=>t.id==="t-erinnerung")||DEFAULT_TEMPLATES.find(t=>t.id==="t-erinnerung");
 const remGroups = groups => groups.map(r=>r.filter(o=>pickOpen(o)&&o.remind?.date!==today())).filter(r=>r.length);
 const remBtn = groups => { const n=remGroups(groups).length; return n?`<button class="sm" id="rem-go" data-remg="${esc(remGroups(groups).map(r=>r.map(o=>o.id).join(",")).join(";"))}" title="Allen, die zugeteilt oder einen etron-Auftrag haben und noch nicht abgeholt haben, nacheinander per WhatsApp eine Erinnerung schicken (Vorlage „Abholerinnerung“)">🔔 Abhol-Erinnerung (${n})</button>`:""; };
-const markRem = os => pool(os, o=>S.db.collection("orders").doc(o.id).update({remind:{date:today(),staff:staff()},notified:{date:today(),template:remTpl()?.name||"Abholerinnerung",tid:"t-erinnerung",staff:staff()}}));
+const markRem = os => { remNote(os); return pool(os, o=>S.db.collection("orders").doc(o.id).update({remind:{date:today(),staff:staff()},notified:{date:today(),template:remTpl()?.name||"Abholerinnerung",tid:"t-erinnerung",staff:staff()}})); };
+// Abhol-Erinnerung auch als interne Notiz im etron-Auftrag vermerken (wie die Seite „Abholungen“), damit Hermes und die
+// Seite „Abholungen“ sie sehen und zählen (Tommy, 03.12.). Läuft im Hintergrund; schlägt es fehl, gibt es nur einen Hinweis.
+async function remNote(os){ if(!etronOn()||S.desktop) return; const names=[...new Set(os.filter(isEt).flatMap(o=>String(o.etronOrder||"").split(/,\s*/)).map(x=>x.trim()).filter(Boolean))]; if(!names.length) return;
+  try{ const c=await ewCfg(); if(!c?.key) return;
+    for(const so of ewList(await ewCall(c,"GET","/search_read/sale.order",{domain:[["name","in",names]],fields:["id","name","state"],limit:20}))){ if(!["sale","done"].includes(so.state)) continue;
+      const prev=ewList(await ewCall(c,"GET","/search_read/mail.message",{domain:["&","&",["model","=","sale.order"],["res_id","=",so.id],["body","ilike","Abholerinnerung"]],fields:["body"],limit:50})).filter(m=>String(m.body||"").replace(/<[^>]*>/g," ").trim().startsWith("Abholerinnerung")).length;
+      await ewCall(c,"POST","/call/sale.order/message_post",null,{ids:[so.id],args:[],kwargs:{body:`Abholerinnerung ${prev+1} per WhatsApp am ${fmtDate(today())}${staffName()?" ("+staffName()+")":""}`,message_type:"comment",subtype_xmlid:"mail.mt_note"}});
+      dlog("INFO",`Abholerinnerung ${prev+1} (Vorbestellung) in etron vermerkt (Auftrag ${so.id})`); } }
+  catch(e){ dlog("WARN","Abholerinnerung in etron vermerken: "+(e.message||e)); toast("Erinnerung gespeichert, aber nicht im etron-Auftrag vermerkt: "+(e.message||e),6000); } }
 // Abholdatum vorschlagen: Release des Produkts, wenn es ein Datum in der Zukunft ist, sonst heute
 const relDay = pids => { const d=pids.map(id=>String(S.products[id]?.release||"")).find(r=>/^\d{4}-\d{2}-\d{2}$/.test(r)&&r>=today()); return d||today(); };
 const markRel = (os, tag) => pool(os, o=>S.db.collection("orders").doc(o.id).update({relInfo:{date:today(),pickup:tag||"",staff:staff()},notified:{date:today(),template:relTpl()?.name||"Releaseinfo",tid:relTpl()?.id||"t-release",staff:staff()}}));
