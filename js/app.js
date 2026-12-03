@@ -98,13 +98,17 @@ function lev(a,b){ if(Math.abs(a.length-b.length)>3) return 9; const d=[...Array
 function similar(a,b){
   const na=norm(a), nb=norm(b); if(!na||!nb||na===nb) return na===nb;
   const sa=na.split(" ").sort().join(" "), sb=nb.split(" ").sort().join(" ");
-  if (sa===sb || lev(sa,sb)<=2) return true;
+  if (sa===sb) return true;
+  // vb-v282 (Tommy, 03.12.): Tippfehler nur bei längeren Namensteilen, max. 1 Buchstabe je Teil. „Max Muster“ ≠ „Mia Muster“.
+  { const x=sa.split(" "), y=sb.split(" "); if (x.length===y.length && x.every((t,i)=>t===y[i] || (t.length>=5 && y[i].length>=5 && lev(t,y[i])<=1))) return true; }
   const ta=na.split(" "), tb=nb.split(" ");
   // Doppelnamen: „Max Muster-Beispiel“ ~ „Max Muster“ (alle Teile des kürzeren Namens kommen im längeren vor)
   const [sh,lo]=ta.length<=tb.length?[ta,tb]:[tb,ta];
   if (sh.length>1 && sh.every(t=>lo.some(u=>u===t||(t.length>3&&lev(t,u)<=1)))) return true;
   const lastA=ta[ta.length-1], lastB=tb[tb.length-1];
-  return ta.length>1 && tb.length>1 && (lastA===lastB || ta[0]===tb[0] && lev(lastA,lastB)<=1) && (ta[0].startsWith(tb[0])||tb[0].startsWith(ta[0])||ta.includes(lastB)&&tb.includes(lastA));
+  // gleicher Nachname reicht nicht: Vorname muss passen (Kurzform „Alex“/„Alexander“, ab 4 Buchstaben)
+  const fA=ta[0], fB=tb[0], pre=(a,b)=>a.length>=4&&b.startsWith(a);
+  return ta.length>1 && tb.length>1 && (lastA===lastB || fA===fB && lastA.length>=5 && lev(lastA,lastB)<=1) && (fA===fB||pre(fA,fB)||pre(fB,fA));
 }
 const notDupe = (a,b) => (a.notDupes||[]).includes(b.id) || (b.notDupes||[]).includes(a.id);
 const sameEtron = (a,b) => a.etronId && b.etronId && String(a.etronId).trim()===String(b.etronId).trim();
@@ -175,7 +179,7 @@ const sortOrders = (a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (a
 // bekommt bei Option „nur 1 pro Kunde“ nichts weiter. Dubletten (ähnlicher Name, gleiche Tel./E-Mail/etron-Nr.) zählen als dieselbe Person.
 const gotOrder = o => !!o && !!o.productId && o.status!=="Storniert" && o.status!=="Warteliste" && ((o.alloc||0)>0 || o.status==="Abgeholt" || isEt(o));
 const gotTxt = o => `${S.products[o.productId]?.name||"?"} (${o.status==="Abgeholt"?"abgeholt":isEt(o)?"etron-Auftrag":"zugeteilt"})`;
-function servedInfo(sib){ const ids=new Set(sib.map(p=>p.id)); const ck=[...ids].join(",")+"|"+S.doc?.ver+"|"+(S.doc?.rev||""); if(S.svC?.k===ck) return S.svC.v;
+function servedInfo(sib){ const ids=new Set(sib.map(p=>p.id)); const ck=[...ids].join(",")+"|"+S.doc?.ver+"|"+(S.doc?.chg||0); if(S.svC?.k===ck) return S.svC.v;
   const os=Object.values(S.orders).filter(o=>o&&(ids.has(o.productId)||(!o.productId&&(o.choices||[]).some(c=>ids.has(c)))));
   const cids=[...new Set(os.map(o=>o.customerId).filter(Boolean))]; const par=new Map(cids.map(c=>[c,c]));
   const fd=x=>{ while(par.get(x)!==x){ par.set(x,par.get(par.get(x))); x=par.get(x); } return x; };
@@ -1468,7 +1472,7 @@ function bindEtRec(pid){ const sel=()=>[...app.querySelectorAll("[data-etrec]")]
 // vb-v268: Doppelte Vorbestellungen eines Produkts finden (gleicher Kunde mehrfach oder ähnlicher Kunde, z. B. Excel + aus etron aufgenommen) und zusammenführen
 const ST_RANK = {Abgeholt:6,"Auftrag angelegt":5,Zugeteilt:4,Offen:3,Warteliste:2};
 // vb-v276: Ergebnis pro Datenstand merken und nur Kunden dieses Produkts vergleichen (vorher sehr langsam bei vielen Vorbestellungen)
-function prodDupes(pid){ const ck=pid+"|"+S.doc?.ver+"|"+(S.doc?.rev||""); if(S.pdC?.k===ck) return S.pdC.v; const v=prodDupes1(pid); S.pdC={k:ck,v}; return v; }
+function prodDupes(pid){ const ck=pid+"|"+S.doc?.ver+"|"+(S.doc?.chg||0); if(S.pdC?.k===ck) return S.pdC.v; const v=prodDupes1(pid); S.pdC={k:ck,v}; return v; }
 function prodDupes1(pid){ const os=ordersOf(pid).filter(o=>o.status!=="Storniert"&&o.productId===pid&&!/kein Duplikat|Teillieferung/.test(o.comment||"")), out=[], seen=new Set(), pair=new Map();
   const dup=(x,y)=>{ const k=x<y?x+"|"+y:y+"|"+x; if(!pair.has(k)){ const ca=S.customers[x], cb=S.customers[y]; pair.set(k,!!ca&&!!cb&&!notDupe(ca,cb)&&(similar(ca.name,cb.name)||sameEtron(ca,cb)||sameTel(ca,cb)||sameMail(ca,cb))); } return pair.get(k); };
   for(const a of os) for(const b of os){ if(a.id>=b.id) continue; if(!S.customers[a.customerId]||!S.customers[b.customerId]) continue;
@@ -1901,7 +1905,7 @@ function custPicker(k){ const sel=S.pick?.[k] && S.customers[S.pick[k]];
 function custFind(q){ q=(q||"").trim(); if(q.length<2) return []; const dq=digits(q);
   return Object.values(S.customers).filter(c=>nameMatch(q,c) || (dq.length>=4 && digits(contactFields(c).tel).includes(dq)) || String(c.etronId||"")===q).sort((a,b)=>a.name.localeCompare(b.name)).slice(0,10); }
 function custSimilar(fn, ln, tel){ const n=(fn+" "+ln).trim(); const dt=digits(tel);
-  return Object.values(S.customers).filter(c=>(n && similar(c.name,n)) || (ln && norm(nameParts(c).last)===norm(ln) && fn && norm(nameParts(c).first).startsWith(norm(fn).slice(0,2))) || (fn && ln && norm(nameParts(c).first)===norm(ln) && norm(nameParts(c).last)===norm(fn)) || (dt.length>=6 && digits(contactFields(c).tel)===dt)).slice(0,8); }
+  return Object.values(S.customers).filter(c=>(n && similar(c.name,n)) || (ln && fn && norm(nameParts(c).last)===norm(ln) && (()=>{ const a=norm(nameParts(c).first), b=norm(fn); return a===b || (b.length>=4&&a.startsWith(b)) || (a.length>=4&&b.startsWith(a)); })()) || (fn && ln && norm(nameParts(c).first)===norm(ln) && norm(nameParts(c).last)===norm(fn)) || (dt.length>=6 && digits(contactFields(c).tel)===dt)).slice(0,8); }
 function custNewForm(k, pre){ const [fn,...rest]=(pre||"").trim().split(/\s+/);
   return `<div class="panel" id="${k}-nf"><h2>Neuen Kunden anlegen</h2><form class="form" id="${k}-nform">
     <label>Vorname<input id="${k}-nfn" required autocomplete="off" value="${esc(rest.length?fn:"")}"></label>
@@ -4090,9 +4094,10 @@ async function boot(){
     if (!S.doc.obj) return;
     // Nur neu zeichnen, wenn sich die Daten wirklich geändert haben (nicht nach jedem erfolgreichen Speichern in die Dropbox).
     // vb-v276: statt die ganze Datei zu vergleichen (JSON.stringify bei jeder Änderung, sehr langsam bei vielen Einträgen) Objekt + Änderungszähler prüfen
-    const key = S.doc.ver + "|" + (S.doc.rev || "");
+    // vb-v282: nur bei echter Änderung (eigene Änderung = ver, Abgleich mit anderem Inhalt = chg), nicht bei jedem Abgleich
+    const key = S.doc.ver + "|" + (S.doc.chg || 0);
     // Erst nach dem aktuellen Ereignis zeichnen: sonst verschwindet z. B. bei Tab das nächste Feld, bevor es den Fokus bekommt.
-    if (key === seen && S.doc.obj === seenObj) return; seen = key; seenObj = S.doc.obj; pull(); clearTimeout(S.rt); S.rt = setTimeout(route, 0);
+    if (key === seen) return; seen = key; seenObj = S.doc.obj; pull(); clearTimeout(S.rt); S.rt = setTimeout(route, 0);
   });
   if (cached) { pull(); route(); }
   await openLog();

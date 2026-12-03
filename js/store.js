@@ -119,7 +119,7 @@ export class SyncDoc {
     if (!raw) return false;
     try {
       const c = JSON.parse(raw);
-      this.obj = await this.codec.decode(c.file);
+      this.obj = await this.codec.decode(c.file); this.chg = (this.chg || 0) + 1;
       this.rev = c.rev;
       this.dirty = !!c.dirty;
       this.lastSync = c.lastSync || 0;
@@ -188,8 +188,10 @@ export class SyncDoc {
         for (const x of extra) merged = merge(merged, x.obj);
         merged = compact(merged);
         const needWrite = this.dirty || !remote || extra.length > 0 || stable(merged) !== stable(remote.obj);
+        // vb-v282: chg zählt nur echte Inhaltsänderungen; die App zeichnet sonst nach jedem Abgleich (alle 15 s) neu und offene Eingaben gehen verloren
+        const changed = this.ver !== v0 || !this.obj || stable(merged) !== stable(this.obj);
         if (!needWrite) {
-          this.obj = this.ver === v0 ? merged : merge(this.obj, merged);
+          if (changed) { this.obj = this.ver === v0 ? merged : merge(this.obj, merged); this.chg = (this.chg || 0) + 1; }
           this.rev = remote.rev;
           break;
         }
@@ -197,6 +199,7 @@ export class SyncDoc {
           const file = await this.codec.encode(merged);
           const res = await this.provider.write(this.path, file, remote ? remote.rev : null);
           this.rev = res.rev;
+          if (changed) this.chg = (this.chg || 0) + 1;
           if (this.ver === v0) { this.obj = merged; this.dirty = false; }
           else { this.obj = merge(this.obj, merged); this.dirty = true; this._again = true; } // inzwischen geändert: gleich nochmal speichern
           for (const x of extra) { try { await this.provider.remove(x.name); } catch (e) { console.warn('Konfliktkopie', e); } }
