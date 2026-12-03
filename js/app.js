@@ -175,6 +175,59 @@ const relKey = r => { r=String(r||"").trim(); if(!r) return "9999"; const P=n=>S
 const relTxt = r => /^\d{4}-\d{2}-\d{2}$/.test(r||"") ? fmtDate(r) : (r || "offen");
 const sortOrders = (a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (a.createdAt||"").localeCompare(b.createdAt||"") || a.id.localeCompare(b.id);
 
+// ---------- Sicherung (Tommy, 03.12.): Warnbalken + Übersicht „Wer hat was“, damit Doppeltes sofort auffällt
+// Warnbalken: alles, was in den letzten Tagen zu Doppelten geführt hat, an einer Stelle. Klick springt zur Stelle mit der Lösung.
+function healthList(pids){ const out=[]; const ps=pids.map(id=>S.products[id]).filter(Boolean); const many=ps.length>1;
+  const nm=p=>many?`${p.name}: `:"";
+  for(const p of ps){ const s=stats(p);
+    if(s.rec!=null && s.alloc>s.rec) out.push({t:`${nm(p)}${s.alloc} Stk. vergeben, aber nur ${s.rec} Wareneingang`, go:many?`produkt-${p.id}`:"#mode"});
+    const r=S.etChk[p.id]; const rs=etRecSum(r); if(rs!=null && !r?.shared && num(p.received)!==rs) out.push({t:`${nm(p)}Wareneingang ${p.received??"leer"}, laut etron-Zugängen ${rs}`, go:many?`produkt-${p.id}`:"#etchk-box"});
+    const c=r?etCmp(p.id,r):null; if(c&&c.extra>0) out.push({t:`${nm(p)}${c.extra} Stk. als vergeben gezählt ohne passenden etron-Auftrag`, go:many?`produkt-${p.id}`:"#etchk-box"});
+    if(r?.pick?.length){ const lq=o=>o&&o.status!=="Storniert"&&(o.etron||o.status==="Auftrag angelegt"); const n=r.pick.filter(x=>x.over?x.oids.filter(id=>lq(S.orders[id])).length>1:x.oids.some(id=>S.orders[id]&&!lq(S.orders[id]))).length; if(n) out.push({t:`${nm(p)}${n} Kunden: unklar, welches Deck zum etron-Auftrag gehört`, go:many?`produkt-${p.id}`:"#etchk-box"}); }
+    const d=prodDupes(p.id).length; if(d) out.push({t:`${nm(p)}${d} mögliche Dubletten`, go:many?`produkt-${p.id}`:"#etchk-box"});
+    const fs=flexStuck(p.id).length; if(fs&&!many) out.push({t:`${fs} „egal welches“ mit Zuteilung, aber ohne Produkt`, go:"#flexfix"}); }
+  if(many){ const fs=Object.values(S.orders).filter(o=>!o.productId&&(o.alloc||0)>0&&o.status!=="Storniert"&&(o.choices||[]).some(c=>pids.includes(c))).length; if(fs) out.push({t:`${fs} „egal welches“ mit Zuteilung, aber ohne Produkt (auf der Produktseite zuordnen)`, go:"#who"}); }
+  return out; }
+function healthHtml(pids){ const L=healthList(pids); if(!L.length) return "";
+  return `<div class="note bad" id="health" style="margin:8px 0"><b>⚠ ${L.length===1?"1 Punkt":L.length+" Punkte"} bitte prüfen</b>${L.map(x=>`<div class="row" style="gap:8px;margin-top:4px">• ${esc(x.t)} <button type="button" class="sm" data-hgo="${esc(x.go)}">Zeigen</button></div>`).join("")}</div>`; }
+function bindHealth(){ app.querySelectorAll("[data-hgo]").forEach(b=>b.onclick=()=>{ const g=b.dataset.hgo; if(!g.startsWith("#")){ location.hash=g; return; }
+  if(g==="#who"&&!S.whoOpen){ S.whoOpen=true; render(); } const el=document.querySelector(g)||$("#etchk"); el?.scrollIntoView({block:"center",behavior:"smooth"}); }); }
+
+// Übersicht „Wer hat was“ je Serie: eine Zeile pro Person (Dubletten zusammen), je Produkt bestellt / bekommen / in etron
+function whoRows(sib){ const sv=servedInfo(sib); const ids=sib.map(p=>p.id); const by=new Map();
+  for(const o of sv.os){ if(o.status==="Storniert") continue; const k=sv.key(o.customerId); if(!by.has(k)) by.set(k,{k,cids:new Set(),os:[]}); const g=by.get(k); g.cids.add(o.customerId); g.os.push(o); }
+  return [...by.values()].map(g=>{ const per={}; let got=0, notPicked=0, dbl=false, etBad=false, etKnown=false;
+    for(const id of ids){ const os=g.os.filter(o=>o.productId===id); const ord=os.reduce((t,o)=>t+(o.qty||0),0);
+      const ab=os.filter(o=>o.status==="Abgeholt").reduce((t,o)=>t+(o.alloc||o.qty||0),0), et=os.filter(o=>o.status!=="Abgeholt"&&isEt(o)).reduce((t,o)=>t+(o.alloc||0),0), zu=os.filter(o=>!isEt(o)&&o.status!=="Abgeholt"&&(o.alloc||0)>0&&o.status!=="Warteliste").reduce((t,o)=>t+o.alloc,0);
+      const r=S.etChk[id]; let eq=null; if(r?.etQ){ eq=0; for(const c of g.cids){ const pt=parseInt(S.customers[c]?.etronId,10); if(pt) eq+=r.etQ[pt]?.q||0; } if(r.shared) eq=null; }
+      if(eq!=null){ etKnown=true; if(ab+et>eq) etBad=true; }
+      if(os.filter(o=>o.status!=="Warteliste").length>1 && os.some(o=>!/Teillieferung/.test(o.comment||""))) dbl=true; if(ab+et+zu>ord&&ord>0) dbl=true;
+      got+=ab+et+zu; notPicked+=et+zu; per[id]={ord,ab,et,zu,eq}; }
+    const flex=g.os.filter(o=>!o.productId).reduce((t,o)=>t+(o.qty||0),0); const wl=g.os.some(o=>o.status==="Warteliste");
+    const names=[...g.cids].map(c=>S.customers[c]?.name||"?");
+    return {g,per,got,notPicked,dbl:dbl||g.cids.size>1,etBad,etKnown,flex,wl,names}; }).sort((a,b)=>a.names[0].localeCompare(b.names[0],"de")); }
+const WHO_F=[["alle","alle"],["nichts","hat noch nichts"],["offen","nicht abgeholt"],["etron","passt nicht zu etron"],["doppelt","doppelt / Dublette"]];
+function whoHtml(sib){ const ids=sib.map(p=>p.id); if(!S.whoOpen) return `<div class="panel" id="who"><div class="row spread"><h2>Wer hat was</h2><button class="sm" id="who-open">Übersicht öffnen</button></div><p class="muted">Eine Zeile pro Kunde (Dubletten zusammengefasst): je Produkt bestellt, abgeholt, mit etron-Auftrag, zugeteilt und die Menge in etron.</p></div>`;
+  const all=whoRows(sib); const f=S.whoF||"alle";
+  const rows=all.filter(r=>f==="alle"||(f==="nichts"&&r.got===0)||(f==="offen"&&r.notPicked>0)||(f==="etron"&&r.etBad)||(f==="doppelt"&&r.dbl));
+  const cnt=k=>all.filter(r=>(k==="nichts"&&r.got===0)||(k==="offen"&&r.notPicked>0)||(k==="etron"&&r.etBad)||(k==="doppelt"&&r.dbl)).length;
+  const etDone=ids.every(id=>S.etChk[id]?.etQ); const short=p=>esc(p.name.length>22?p.name.slice(0,21)+"…":p.name);
+  const cell=x=>{ if(!x.ord&&!x.ab&&!x.et&&!x.zu) return '<span class="muted">·</span>'; const parts=[]; if(x.ab) parts.push(`<span class="ok">${x.ab} abgeholt</span>`); if(x.et) parts.push(`${x.et} Auftrag`); if(x.zu) parts.push(`${x.zu} zugeteilt`);
+    return `${x.ord} bestellt${parts.length?"<br>"+parts.join(", "):'<br><span class="muted">noch nichts</span>'}${x.eq!=null?`<br><span class="${x.ab+x.et>x.eq?"bad":"muted"}">etron: ${x.eq}</span>`:""}`; };
+  return `<div class="panel" id="who"><div class="row spread"><h2>Wer hat was (${all.length} Kunden)</h2><span class="row" style="gap:6px">
+    ${etronOn()?`<button class="sm" id="who-et" ${S.whoRun?"disabled":""}>${S.whoRun?"Prüfe etron …":etDone?"etron neu abgleichen":"Mit etron abgleichen"}</button>`:""}
+    <select id="who-f">${WHO_F.map(([v,t])=>`<option value="${v}" ${v===f?"selected":""}>${t}${v==="alle"?"":` (${cnt(v)})`}</option>`).join("")}</select><button class="sm" id="who-x">Schließen</button></span></div>
+    ${etronOn()&&!etDone?`<p class="muted">Die Spalte „etron“ erscheint nach „Mit etron abgleichen“ (prüft alle Produkte der Serie).</p>`:""}
+    <div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th>Kunde</th>${sib.map(p=>`<th title="${esc(p.name)}">${short(p)}</th>`).join("")}<th>egal</th><th>Hinweis</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td>${[...r.g.cids].map(c=>`<a href="#kunde-${c}">${esc(S.customers[c]?.name||"?")}</a>`).join("<br>")}</td>${ids.map(id=>`<td>${cell(r.per[id])}</td>`).join("")}<td>${r.flex||""}</td>
+      <td>${[r.got===0?'<span class="pill s-Offen">hat noch nichts</span>':"",r.notPicked?'<span class="pill s-Zugeteilt">nicht abgeholt</span>':"",r.wl?'<span class="pill s-Warteliste">Warteliste</span>':"",r.etBad?'<span class="pill s-Storniert">mehr als in etron</span>':"",r.g.cids.size>1?'<span class="pill s-Warteliste">Dublette</span>':(r.dbl?'<span class="pill s-Warteliste">doppelt?</span>':"")].join(" ")}</td></tr>`).join("")||`<tr><td colspan="${3+ids.length}" class="empty">Keine Kunden für diesen Filter.</td></tr>`}
+    </tbody></table></div></div>`; }
+function bindWho(sib){ const o=$("#who-open"); if(o) o.onclick=()=>{ S.whoOpen=true; render(); }; const x=$("#who-x"); if(x) x.onclick=()=>{ S.whoOpen=false; render(); };
+  const f=$("#who-f"); if(f) f.onchange=()=>{ S.whoF=f.value; render(); };
+  const e=$("#who-et"); if(e) e.onclick=async()=>{ if(needStaff()) return; S.whoRun=true; render(); const done=new Set(); let err=0;
+    for(const p of sib){ if(done.has(p.id)||!(p.etronArtId||p.articleNo||p.supCode)) continue; try{ await etChkRun(p.id); (S.etChk[p.id]?.shared||[p.id]).forEach(id=>done.add(id)); }catch(x){ err++; dlog("WARN",`Wer hat was: etron-Prüfung ${p.id}: ${x.message||x}`); } }
+    S.whoRun=false; toast(err?`${err} Produkte konnten nicht geprüft werden (Log)`:"etron-Abgleich fertig"); render(); }; }
+
 // ---------- „Schon versorgt“ (Tommy, 03.12.): wer in einer Serie schon ein Produkt hat (zugeteilt, etron-Auftrag, abgeholt),
 // bekommt bei Option „nur 1 pro Kunde“ nichts weiter. Dubletten (ähnlicher Name, gleiche Tel./E-Mail/etron-Nr.) zählen als dieselbe Person.
 const gotOrder = o => !!o && !!o.productId && o.status!=="Storniert" && o.status!=="Warteliste" && ((o.alloc||0)>0 || o.status==="Abgeholt" || isEt(o));
@@ -447,7 +500,7 @@ function renderProduct(pid){
   <a class="back" href="#produkte">← Produkte</a>
   <div class="row spread"><div><h1>${esc(p.name)}</h1><p class="sub"><a class="back" href="#protokoll" data-logq="${esc(p.name)}">Verlauf</a>${/^https?:\/\//.test(p.etronUrl||"")?` · <a class="back" href="${esc(p.etronUrl)}" target="_blank" rel="noopener">In etron öffnen</a>`:""} · ${p.articleNo?"Art.-Nr. "+esc(p.articleNo)+" · ":""}${esc(gameOf(p))} · Release ${esc(relTxt(p.release))}${p.unit?" · Einheit "+esc(p.unit):""}${siblings(p).length>1?` · <a class="back" href="#serie-${p.id}">Ganze Serie „${esc(seriesOf(p))}“ zuteilen →</a>`:""}</p></div>
    <div class="row">${addVarBtn()}${p.archived?`<button class="sm" id="arch" title="Für neue Einträge wieder öffnen. Das Produkt ist dann als „Wartend auf Nachlieferung“ markiert.">Für Nachlieferung wieder öffnen</button>`:`<button class="sm" id="arch" title="Zuteilung ist erledigt: Produkt aus der Liste nehmen (mit „Abgeschlossene Zuteilungen zeigen“ weiter sichtbar)">Zu „Abgeschlossene Zuteilungen“</button>`}<button class="sm danger" id="del">Löschen</button><span id="delc"></span></div></div>
-  <div id="addvbox"></div>
+  <div id="addvbox"></div>${healthHtml([pid])}
   ${etSearchHtml("pd",(p.group||p.name||"").split("|")[0].trim(),p.etronArtId,p.etronArtId?"et-"+pid:null)}
   ${betaOn()&&!p.etronArtId?`<div class="row"><button type="button" class="sm" data-hash="etartikel-${esc(pid)}">Gibt es noch nicht in etron? Hier anlegen <span class="pill s-Warteliste">Beta</span></button></div>`:""}
   ${p.archived?`<div class="note">Die Zuteilung für dieses Produkt ist abgeschlossen. Es erscheint nur mit „Abgeschlossene Zuteilungen zeigen“ in der Produktliste. Für neue Einträge oben „Für Nachlieferung wieder öffnen“.</div>`:p.restock?`<div class="note warn">${RESTOCK_PILL} Dieses Produkt wurde für eine zukünftige Nachlieferung wieder geöffnet. Neue Einträge sind möglich. Wenn die Nachlieferung zugeteilt ist, oben „Zu Abgeschlossene Zuteilungen“ klicken.</div>`:""}
@@ -532,7 +585,7 @@ function renderProduct(pid){
   const reSug=()=>{ const m=$("#mode").value; S.sugg[pid]=S.sugg[pid].nach?{map:suggestRest(p,m),nach:true}:{map:suggest(p,m)}; };
   $("#mode").onchange=e=>{S.mode=e.target.value; if(S.sugg[pid]){reSug();render();}};
   $("#min1").onchange=e=>{S.min1=e.target.checked; try{localStorage.setItem("vb.min1",S.min1?"1":"");}catch(x){} if(S.sugg[pid]) reSug(); render();};
-  bindOne1(()=>{ if(S.sugg[pid]) reSug(); }); bindFlexFix(pid); if(seriesOf(p)) bindServed(siblings(p));
+  bindOne1(()=>{ if(S.sugg[pid]) reSug(); }); bindFlexFix(pid); bindHealth(); if(seriesOf(p)) bindServed(siblings(p));
   const nb=$("#nach"); if(nb) nb.onclick=()=>{ S.sugg[pid]={map:suggestRest(p,$("#mode").value),nach:true}; dlog("INFO",`Nachzuteilung berechnet: ${nFree} frei`); render(); };
   $("#sug").onclick=()=>{ S.sugg[pid]={map:suggest(p,$("#mode").value)}; render(); };
   if (sug){ $("#dis").onclick=()=>{delete S.sugg[pid];render();};
@@ -2030,7 +2083,7 @@ function renderSeries(anyPid){
     return `<select data-rs id="ss-${r[0].id}" title="${one?"":"Gemischt: "+esc(ss.join(", "))+". Eine Auswahl gilt für alle Bestellungen des Kunden in dieser Serie."}">${one?"":`<option selected disabled>gemischt</option>`}${STATUSES.map(x=>`<option ${x===one?"selected":""}>${x}</option>`).join("")}</select>`; };
   const sugSum = sug ? Object.values(sug.res).reduce((a,b)=>a+b,0)+Object.values(sug.flex).reduce((a,b)=>a+b.n,0) : 0;
   app.innerHTML = `<a class="back" href="#produkte">← Produkte</a>
-  <div class="row spread"><div><h1>Serie ${esc(seriesOf(p0))}</h1><p class="sub">${esc(gameOf(p0))} · ${sib.map(p=>`<a class="back" href="#produkt-${p.id}">${esc(p.name)}</a>`).join(" · ")}</p></div>${addVarBtn()}</div><div id="addvbox"></div>
+  <div class="row spread"><div><h1>Serie ${esc(seriesOf(p0))}</h1><p class="sub">${esc(gameOf(p0))} · ${sib.map(p=>`<a class="back" href="#produkt-${p.id}">${esc(p.name)}</a>`).join(" · ")}</p></div>${addVarBtn()}</div><div id="addvbox"></div>${healthHtml(ids)}
   <div class="tablebox"><table><thead><tr><th>Produkt</th><th class="n">nur dieses</th><th class="n">+ egal</th><th class="n">Wareneingang</th><th class="n">Zugeteilt</th><th class="n">Frei</th></tr></thead><tbody>
   ${st.map(({p,s})=>`<tr><td><a href="#produkt-${p.id}">${esc(p.name)}</a></td><td class="n">${s.pre}</td><td class="n">${s.flex||""}</td>
     <td class="n"><input type="number" min="0" data-rec="${p.id}" id="sr-${p.id}" value="${p.received??""}" placeholder="fehlt"></td><td class="n">${s.alloc||""}</td>
@@ -2043,6 +2096,7 @@ function renderSeries(anyPid){
     <button id="close">Zuteilung abschließen</button><button id="rest" title="Alle offenen Bestellungen ohne Zuteilung auf Warteliste setzen">Rest auf Warteliste</button></div></div>
     <p class="muted">${st.some(x=>x.s.rec==null)?"Für den Vorschlag bei allen Produkten den Wareneingang eintragen.":"Zuerst bekommen die festen Wünsche (nur A, nur B, beide) ihre Ware, dann gehen die Reste an „egal“-Kunden, jeweils an das Produkt mit mehr übrig. Zuteilungen kannst du auch direkt in der Tabelle ändern."}</p>
     ${sug?`<p class="muted">Danach übrig: ${sib.map(p=>`${esc(p.name)} ${sug.left[p.id]}`).join(" · ")}</p>`:""}${servedHtml(sib)}</div>
+  ${whoHtml(sib)}
   ${orderForm("se", null, null, ids)}
   <div class="row spread"><h2>Bestellungen (${rows.length})</h2><span class="row" style="gap:6px">${waBtn(waAll)}${relBtn([...rowsMap.values()],[...new Set([...rowsMap.values()].flat().map(o=>o.productId).filter(Boolean))])}${remBtn([...rowsMap.values()])}${oqInput()}${sortSel()}<select id="fstat">${["aktiv","alle",...STATUSES,PICK_OPEN,MSG_OPEN].map(x=>`<option value="${x}" ${x===fstat?"selected":""}>${x==="aktiv"?"aktiv (offen, Warteliste, Nachricht offen)":x}</option>`).join("")}</select>${typeSel(fstat)}</span></div>
   <div id="waq-box">${waqHtml()}</div>
@@ -2080,7 +2134,7 @@ function renderSeries(anyPid){
   bindRest(()=>all);
   $("#close").onclick=async()=>{ const ch=all.filter(o=>o.productId&&o.status==="Offen"&&(o.alloc||0)>0); if(!ch.length) return toast("Keine offene Bestellung mit Zuteilung.");
     await pool(ch,o=>S.db.collection("orders").doc(o.id).update({status:"Zugeteilt"})); toast(`${ch.length} Bestellungen auf Zugeteilt gesetzt.`); };
-  bindAuftrag(); bindOrderForm("se"); bindAddVar(p0);
+  bindAuftrag(); bindOrderForm("se"); bindAddVar(p0); bindWho(sib); bindHealth();
 }
 
 // ---------- Abgleich: Kunden ohne etron-Nr. in etron suchen. Nichts wird in etron angelegt oder geändert.
