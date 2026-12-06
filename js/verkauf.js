@@ -51,7 +51,7 @@ const V = { view: "", closedT: new Set(), game: "mtg", from: "", to: "", busy: f
 
 export function renderVerkauf(app, X) {
   const { esc, store } = X;
-  if (!V.from) { V.from = store("vb.vk.from") || "2020-01-01"; V.to = ""; V.view = store("vb.vk.view") || "set"; V.dispEq = store("vb.vk.deq") === "1"; V.margin = store("vb.vk.mg") === "1"; V.excl0 = store("vb.vk.ex0") !== "0"; }
+  if (!V.from) { V.from = store("vb.vk.from") || "2020-01-01"; V.to = ""; V.view = store("vb.vk.view") || "set"; V.dispEq = store("vb.vk.deq") === "1"; V.margin = store("vb.vk.mg") === "1"; V.excl0 = store("vb.vk.ex0") !== "0"; V.lossBy = store("vb.vk.lby") || "art"; V.lossTag = store("vb.vk.ltag") || ""; }
   if (!X.etronOn()) {
     app.innerHTML = `<div class="panel"><h1>Verkäufe je Set</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`;
     X.extCheck().then(v => v && X.rerender()); return;
@@ -114,6 +114,38 @@ export function renderVerkauf(app, X) {
       return `<tr class="${p.stock > 0 ? "" : "dim"}"><td>${top || sortKey === "stock" ? `<span class="muted" style="display:inline-block;min-width:26px">${i + 1}.</span>` : ""}${esc(p.name)}${p.archived ? ` <span class="muted">(archiviert)</span>` : ""}</td><td>${esc(p.set)} ${ubBtn(p.set)}</td><td>${esc(fmtD(a?.first))}</td><td class="n">${o.qty ? n0(o.qty) : ""}</td><td class="n">${o.qty ? money(o.amt / o.qty) : ""}</td><td class="n">${o.amt ? money(o.amt) : ""}</td>${mg ? `<td class="n">${o.netC || o.cost ? money(o.netC - o.cost) : ""}</td><td class="n">${o.netC ? pct(o.netC - o.cost, o.netC) : ""}</td>` : ""}${V.excl0 ? `<td class="n">${o.conv ? n0(o.conv) : ""}</td>` : ""}<td class="n">${p.recv != null ? n0(p.recv) : ""}</td><td class="n"><b>${p.stock != null ? n0(p.stock) : ""}</b></td>${mg ? `<td class="n">${p.sval != null ? money(p.sval) : ""}</td>` : ""}</tr>`; }).join("")}
     </tbody></table></div>`;
   }
+  // Verlustübersicht (Tommy, 06.12.)
+  function lossTable() {
+    const LD = lossLines(d, map, V.ubf), allTags = [...new Set([...d.prods.values()].flatMap(p => p.tags || []))].sort((a, b) => a.localeCompare(b));
+    const by = V.lossBy || "art", minP = +V.lossMin || 0;
+    const rows = LD.rows.filter(r => (!V.lossCh || r.c === V.lossCh) && (!V.lossTag || (V.lossTag === "-" ? !(r.p.tags || []).length : (r.p.tags || []).includes(V.lossTag))) && r.pct * 100 >= minP
+      && (!q || r.p.name.toLowerCase().includes(q) || r.p.set.toLowerCase().includes(q)));
+    const gs = lossGroup(rows, by), ls = V.lsort || "loss";
+    gs.sort((a, b) => ls === "qty" ? b.qty - a.qty : ls === "pct" ? (b.cost ? b.loss / b.cost : 0) - (a.cost ? a.loss / a.cost : 0) : ls === "last" || (by === "month" && ls !== "loss") ? String(b.last).localeCompare(String(a.last)) : b.loss - a.loss);
+    const T = { qty: 0, net: 0, cost: 0, loss: 0, ch: {}, prods: new Set() }; for (const r of rows) { T.qty += r.l.qty; T.net += r.l.net || 0; T.cost += r.l.fifo; T.loss += r.loss; T.ch[r.c] = (T.ch[r.c] || 0) + r.loss; T.prods.add(r.p.pid); }
+    const chs = CH_SHOW.filter(c => T.ch[c]);
+    const tagPills = p => (p?.tags || []).map(t => `<span class="pill" style="font-size:11px">${esc(t)}</span>`).join(" ");
+    const sel = (id, cur, opts) => `<select id="${id}">${opts.map(([k, t]) => `<option value="${esc(k)}" ${(cur || "") === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+    const pc = o => o.cost ? Math.round(o.loss / o.cost * 100) + " %" : "";
+    const line = by === "line";
+    return `<div class="row"><label>Gruppieren nach ${sel("vk-lby", by, LOSS_BY)}</label>
+      <label>Kanal ${sel("vk-lch", V.lossCh, [["", "alle"], ...CH_SHOW.map(c => [c, c])])}</label>
+      <label>Schlagwort ${sel("vk-ltag", V.lossTag, [["", "alle"], ...allTags.map(t => [t, t]), ["-", "(ohne Schlagwort)"]])}</label>
+      <label title="Nur Verkäufe, die mindestens so viel Prozent unter dem Einstandspreis lagen">ab <input type="number" id="vk-lmin" min="0" max="100" value="${minP || ""}" placeholder="0" style="width:56px"> % unter EK</label>
+      <label>Sortieren ${sel("vk-lsort", ls, [["loss", "Verlust (höchster zuerst)"], ["pct", "% unter EK"], ["qty", "Stück"], ["last", "Letzter Verkauf"]])}</label></div>
+    <div class="tiles"><div class="tile"><b class="bad">${money(T.loss)}</b><span>Verlust gesamt (netto)</span></div><div class="tile"><b>${n0(T.qty)}</b><span>Stück unter EK verkauft</span></div><div class="tile"><b>${T.prods.size}</b><span>Artikel betroffen</span></div>
+      <div class="tile"><b>${money(T.net)}</b><span>Umsatz netto dieser Verkäufe${LD.net ? ` (${pct(T.net, LD.net)} vom Umsatz)` : ""}</span></div><div class="tile"><b>${pc(T) || "–"}</b><span>im Schnitt unter EK</span></div>
+      ${chs.map(c => `<div class="tile"><b>${money(T.ch[c])}</b><span>Verlust ${esc(c)}</span></div>`).join("")}</div>
+    <p class="muted" style="margin:0">Jeder Verkauf im Zeitraum (oben „von/bis“), dessen Umsatz netto unter dem Wareneinsatz nach FIFO lag (älteste Zubuchung zuerst, Ware ohne Zubuchung mit dem Einstandspreis im Artikel). Umgewandelte 0-€-Verkäufe zählen nicht als Verlust${LD.conv ? ` (${n0(LD.conv)} Stk. ausgenommen)` : ""}.${LD.noEk ? ` <span class="bad">${n0(LD.noEk)} Stk. ohne Einkaufspreis konnten nicht geprüft werden.</span>` : ""}${allTags.length ? "" : " Schlagwörter: in etron keine an diesen Artikeln gefunden."}</p>
+    ${rows.length ? `<style>#vk-lt td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:72vh"><table id="vk-lt"><thead><tr>${line ? `<th>Datum</th><th>Artikel</th><th>Kanal</th>` : `<th>${esc(LOSS_BY.find(x => x[0] === by)[1])}</th>${by === "art" ? `<th>Set</th>` : `<th class="n">Artikel</th>`}`}
+      <th class="n">Stück</th><th class="n">Ø VK netto</th><th class="n">Ø EK (FIFO)</th><th class="n">Verlust je Stk.</th><th class="n">Verlust</th><th class="n">unter EK</th>${line ? "" : chs.map(c => `<th class="n">${esc(c)}</th>`).join("") + `<th>Letzter Verkauf</th>`}${by === "art" || line ? `<th class="n" title="Aktueller Lagerstand">Lagernd</th>` : ""}${by === "art" ? `<th class="n">Lagerwert (FIFO)</th>` : ""}${by === "art" || line ? `<th>Schlagwörter</th>` : ""}</tr></thead><tbody>
+    ${gs.map((g, i) => { const nm = `<span class="muted" style="display:inline-block;min-width:30px">${i + 1}.</span>`;
+      return `<tr>${line ? `<td>${esc(fmtD(g.r.l.date))}</td><td>${esc(g.p.name)}${g.p.archived ? ` <span class="muted">(archiviert)</span>` : ""}<div class="muted" style="font-size:12px">${esc(g.p.set)} · ${esc(g.p.ptype)}</div></td><td>${esc(g.r.c)}</td>`
+        : `<td>${nm}${esc(g.label)}${g.p?.archived ? ` <span class="muted">(archiviert)</span>` : ""}${by === "art" ? `<div class="muted" style="font-size:12px">${esc(g.p.ptype)}</div>` : ""}</td>${by === "art" ? `<td>${esc(g.p.set)}</td>` : `<td class="n">${g.prods.size}</td>`}`}
+        <td class="n">${n0(g.qty)}</td><td class="n">${money(g.net / g.qty)}</td><td class="n">${money(g.cost / g.qty)}</td><td class="n">${money((g.cost - g.net) / g.qty)}</td><td class="n"><b class="bad">${money(g.loss)}</b></td><td class="n">${pc(g)}</td>
+        ${line ? "" : chs.map(c => `<td class="n">${g.ch[c] ? money(g.ch[c]) : ""}</td>`).join("") + `<td>${esc(fmtD(g.last))}</td>`}${by === "art" || line ? `<td class="n">${g.p.stock != null ? n0(g.p.stock) : ""}</td>` : ""}${by === "art" ? `<td class="n">${g.p.sval != null ? money(g.p.sval) : ""}</td>` : ""}${by === "art" || line ? `<td>${tagPills(g.p)}</td>` : ""}</tr>`; }).join("")}
+    </tbody></table></div>` : `<p class="muted">Keine Verkäufe unter Einstandspreis${V.lossCh || V.lossTag || minP || q ? " mit diesen Filtern" : " im Zeitraum"}.</p>`}`;
+  }
   function typeTable() {
     let ts = [...agg.types.values()].sort((a, b) => b.amt - a.amt);
     const rowsOf = t => [...t.rows.values()].filter(r => !q || r.set.toLowerCase().includes(q) || t.type.toLowerCase().includes(q)).sort(sorters[sortKey] || sorters.first);
@@ -147,15 +179,15 @@ export function renderVerkauf(app, X) {
   <div class="tiles"><div class="tile"><b>${n0(agg.tot.qty)}</b><span>Stück verkauft</span></div><div class="tile"><b>${money(agg.tot.amt)}</b><span>Umsatz brutto</span></div><div class="tile"><b>${agg.sets.size}</b><span>Sets</span></div>${V.excl0 && agg.tot.conv ? `<div class="tile"><b>${n0(agg.tot.conv)}</b><span>umgewandelt (0 €)${V.margin && agg.tot.convCost ? `, EK ${money(agg.tot.convCost)}` : ""}</span></div>` : ""}${V.margin ? `<div class="tile"><b>${money(agg.tot.netC - agg.tot.cost)}</b><span>Gewinn (Marge ${pct(agg.tot.netC - agg.tot.cost, agg.tot.netC) || "–"})</span></div><div class="tile"><b>${money(agg.tot.sval || 0)}</b><span>Lagerwert (FIFO, EK netto)</span></div>` : ""}
     ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<div class="tile"><b>${pct(agg.tot.ch[c] || 0, agg.tot.qty) || "0 %"}</b><span>${esc(c)} (${n0(agg.tot.ch[c] || 0)} Stk., ${money(agg.tot.cha[c] || 0)})</span></div>`).join("")}</div>
   ${V.margin ? `<p class="muted" style="margin:0">Marge: Umsatz netto (ohne USt) minus Wareneinsatz. Wareneinsatz und Lagerwert nach FIFO: verkauft wird zuerst die älteste Zubuchung (Einkaufspreis netto inkl. Rabatt), auf Lager liegen die neuesten. Ware ohne Zubuchung in etron (Anfangsbestand, geöffnete Displays) zählt mit dem Einstandspreis im Artikel. <span class="bad">*</span> = Stück ohne Einkaufspreis, nicht im Gewinn enthalten.</p>` : ""}
-  <div class="row"><span class="seg"><button class="sm ${V.view !== "type" && V.view !== "cmd" ? "pri" : ""}" data-vkview="set">nach Set</button> <button class="sm ${V.view === "type" ? "pri" : ""}" data-vkview="type">nach Produkttyp</button> <button class="sm ${V.view === "cmd" ? "pri" : ""}" data-vkview="cmd">Commander Decks</button></span>
+  <div class="row"><span class="seg"><button class="sm ${!["type", "cmd", "loss"].includes(V.view) ? "pri" : ""}" data-vkview="set">nach Set</button> <button class="sm ${V.view === "type" ? "pri" : ""}" data-vkview="type">nach Produkttyp</button> <button class="sm ${V.view === "cmd" ? "pri" : ""}" data-vkview="cmd">Commander Decks</button> <button class="sm ${V.view === "loss" ? "pri" : ""}" data-vkview="loss">Verluste</button></span>
     <label class="row" style="gap:6px" title="Booster/Displays, die mit 0 € über die Kassa ausgebucht werden (Umwandlung in Einzelkarten), nicht als Verkauf zählen, sondern in der Spalte „Umgewandelt“"><input type="checkbox" id="vk-ex0" ${V.excl0 ? "checked" : ""}> 0-€-Verkäufe (Umwandlung) herausrechnen</label>
     <label class="row" style="gap:6px"><input type="checkbox" id="vk-mg" ${V.margin ? "checked" : ""}> Marge und Gewinn</label>
     <label>Sets <select id="vk-ubf"><option value="">alle</option><option value="ub" ${V.ubf === "ub" ? "selected" : ""}>nur Universes Beyond</option><option value="mtg" ${V.ubf === "mtg" ? "selected" : ""}>nur reguläre Magic-Sets</option></select></label>
     <input id="vk-q" placeholder="Set oder Produkt suchen" value="${esc(V.q)}" style="min-width:240px">
-    <label>Sortieren <select id="vk-sort">${[["first", "Release (neueste zuerst)"], ["qty", "Topliste: verkaufte Stück"], ...(V.excl0 ? [["need", "Topliste: Gesamtbedarf"]] : []), ["amt", "Topliste: Umsatz"], ...(V.view === "type" ? [["d90", "Topliste: erste 90 Tage"]] : []), ...(V.view === "cmd" ? [["stock", "Lagernd (meiste zuerst)"]] : []), ["name", "Name"]].map(([k, t]) => `<option value="${k}" ${sortKey === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-    ${V.view === "type" || V.view === "cmd" ? "" : `<button id="vk-all" class="sm">${V.open.size ? "Alle zuklappen" : "Alle aufklappen"}</button>`}
+    ${V.view === "loss" ? "" : `<label>Sortieren <select id="vk-sort">${[["first", "Release (neueste zuerst)"], ["qty", "Topliste: verkaufte Stück"], ...(V.excl0 ? [["need", "Topliste: Gesamtbedarf"]] : []), ["amt", "Topliste: Umsatz"], ...(V.view === "type" ? [["d90", "Topliste: erste 90 Tage"]] : []), ...(V.view === "cmd" ? [["stock", "Lagernd (meiste zuerst)"]] : []), ["name", "Name"]].map(([k, t]) => `<option value="${k}" ${sortKey === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}
+    ${V.view === "type" || V.view === "cmd" || V.view === "loss" ? "" : `<button id="vk-all" class="sm">${V.open.size ? "Alle zuklappen" : "Alle aufklappen"}</button>`}
     <button id="vk-xlsx">Excel herunterladen</button><button id="vk-csv">CSV herunterladen</button></div>
-  ${V.view === "cmd" ? cmdTable() : V.view === "type" ? typeTable() : `<style>#vk-t td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:70vh"><table id="vk-t"><thead><tr><th>Set / Produkt</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Ø VK</th><th class="n">Gesamt</th>${mHead()}
+  ${V.view === "loss" ? lossTable() : V.view === "cmd" ? cmdTable() : V.view === "type" ? typeTable() : `<style>#vk-t td.n{white-space:nowrap}</style><div class="tablebox scroll" style="max-height:70vh"><table id="vk-t"><thead><tr><th>Set / Produkt</th><th>Erster Verkauf</th><th class="n">Stück</th><th class="n">Ø VK</th><th class="n">Gesamt</th>${mHead()}
     ${CH_SHOW.filter(c => agg.used.has(c)).map(c => `<th class="n">${esc(c)}</th>`).join("")}${V.excl0 ? `<th class="n" title="0-€-Verkäufe (zu Einzelkarten umgewandelt), nicht im Verkauf enthalten">Umgewandelt</th><th class="n" title="Verkauft + umgewandelt: so viel ist insgesamt vom Lager weg (Basis für Bestellmengen)">Gesamtbedarf</th>` : ""}${agg.hasStock ? `<th class="n">Geliefert</th><th class="n">Lagernd</th><th class="n" title="Wie viel Prozent der Anlieferung noch auf Lager ist (Lagernd ÷ Geliefert)">Noch lagernd</th>${V.margin ? `<th class="n">Lagerwert (FIFO)</th>` : ""}` : ""}</tr></thead><tbody>
     ${sets.map(s => { const op = V.open.has(s.set) || !!q; const ps = [...s.prods.values()].filter(p => !q || s.set.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)).sort((a, b) => b.amt - a.amt);
       return `<tr data-vkset="${esc(s.set)}" style="cursor:pointer;background:var(--surface2)"><td>${rank(sets.indexOf(s))}<b>${op ? "▾" : "▸"} ${esc(s.set)}</b> ${ubBtn(s.set)} <span class="muted">${s.prods.size} Produkte</span></td><td>${esc(fmtD(s.first))}</td><td class="n"><b>${n0(s.qty)}</b></td><td class="n"></td><td class="n"><b>${money(s.amt)}</b></td>${mCells(s)}${chCells(s)}${cvCells(s)}${stockCells(s)}</tr>`
@@ -175,6 +207,8 @@ export function renderVerkauf(app, X) {
   $("#vk-go").onclick = () => run(X);
   if (!agg) return;
   $("#vk-q").oninput = e => { V.q = e.target.value; X.rerender(); };
+  const lh = (id, k, st) => { const el = $(id); if (el) el.onchange = e => { V[k] = e.target.value; if (st) store(st, V[k]); X.rerender(); }; };
+  lh("#vk-lby", "lossBy", "vb.vk.lby"); lh("#vk-lch", "lossCh"); lh("#vk-ltag", "lossTag", "vb.vk.ltag"); lh("#vk-lmin", "lossMin"); lh("#vk-lsort", "lsort");
   const cf = $("#vk-cmdf"); if (cf) cf.onchange = e => { V.cmdF = e.target.value; X.rerender(); };
   $("#vk-ubf").onchange = e => { V.ubf = e.target.value; X.rerender(); };
   const ubc = $("#vk-ubc"); if (ubc) ubc.ontoggle = () => { V.ubOpen = ubc.open; };
@@ -230,10 +264,16 @@ async function run(X) {
 
     // 1) Artikel
     const pf = await fieldsOf("product.product");
-    const pfields = ["id", "name", "default_code", "active", ...(pf?.has("qty_available") ? ["qty_available"] : []), ...(pf?.has("standard_price") ? ["standard_price"] : [])];
+    // Schlagwörter (z. B. „Overstock“, Tommy 06.12.): für den Filter in der Verlustübersicht
+    const tagF = ["all_product_tag_ids", "product_tag_ids"].find(f => pf?.has(f)) || "";
+    const pfields = ["id", "name", "default_code", "active", ...(pf?.has("qty_available") ? ["qty_available"] : []), ...(pf?.has("standard_price") ? ["standard_price"] : []), ...(tagF ? [tagF] : [])];
     const prodsRaw = await all("product.product", g.productDomain, pfields, "Artikel");
     const prods = new Map(prodsRaw.map(p => [+p.id, { pid: +p.id, name: cleanName(p.name), archived: p.active === false, std: +p.standard_price > 0 ? +p.standard_price : null, ek: null, stock: typeof p.qty_available === "number" ? p.qty_available : null, recv: null }]));
-    diag.push(`Artikel: ${prods.size}, Lagerstand-Feld: ${pf?.has("qty_available") ? "ja" : "nein"}`);
+    diag.push(`Artikel: ${prods.size}, Lagerstand-Feld: ${pf?.has("qty_available") ? "ja" : "nein"}, Schlagwort-Feld: ${tagF || "keins"}`);
+    if (tagF) try { const tids = [...new Set(prodsRaw.flatMap(p => Array.isArray(p[tagF]) ? p[tagF].map(idOf) : []))], tn = new Map();
+      for (const ch of chunks(tids, 200)) for (const t of await call("product.tag", { domain: [["id", "in", ch]], fields: ["id", "name"], limit: 200 })) tn.set(+t.id, String(t.name || ""));
+      for (const r of prodsRaw) prods.get(+r.id).tags = (Array.isArray(r[tagF]) ? r[tagF] : []).map(t => tn.get(idOf(t)) || nameOf(t)).filter(Boolean);
+    } catch (e) { diag.push("Schlagwörter nicht lesbar: " + (e.message || e)); }
     if (!prods.size) throw new Error("Keine passenden Artikel in etron gefunden.");
     const pids = [...prods.keys()];
     const lines = []; // {pid, qty, amt, date, key, doc}
@@ -392,6 +432,34 @@ function aggregate(d, map, dsz, ubf) {
   return { sets, types, tot, used, dsz, keys: kl, unmapped: kl.filter(k => !map[k.key]).length, hasStock: d.hasStock };
 }
 
+// ---------- Verluste (Tommy, 06.12.): was wurde unter dem Einstandspreis (FIFO) verkauft, für Abverkaufs-/Overstock-Entscheidungen
+// Netto-VK gegen FIFO-Wareneinsatz der jeweiligen Verkaufszeile. 0-€-Verkäufe (Umwandlung in Einzelkarten) zählen NICHT als Verlust.
+function lossLines(d, map, ubf) {
+  const rows = []; let noEk = 0, conv = 0, net = 0, cost = 0, qty = 0;
+  for (const l of d.lines) {
+    if (l.out || !(l.qty > 0)) continue;
+    const c = map[l.key] || chGuess(l.key); if (c === "Nicht zählen") continue;
+    const p = d.prods.get(l.pid); if (!p || (ubf && (ubf === "ub") !== !!p.ub)) continue;
+    if (Math.abs(l.amt) < 0.01) { conv += l.qty; continue; }
+    if (l.fifo == null) { noEk += l.qty; continue; }
+    net += l.net || 0; cost += l.fifo; qty += l.qty;
+    const loss = l.fifo - (l.net || 0);
+    if (loss > 0.005) rows.push({ p, l, c, loss, vk: (l.net || 0) / l.qty, ek: l.fifo / l.qty, pct: l.fifo ? loss / l.fifo : 0 });
+  }
+  return { rows, noEk, conv, net, cost, qty };
+}
+const LOSS_BY = [["art", "Artikel"], ["set", "Set"], ["type", "Produkttyp"], ["ch", "Kanal"], ["month", "Monat"], ["line", "Einzelne Verkäufe"]];
+function lossGroup(rows, by) {
+  const g = new Map();
+  for (const r of rows) {
+    const k = by === "art" ? r.p.pid : by === "set" ? r.p.set : by === "type" ? r.p.ptype : by === "ch" ? r.c : by === "month" ? r.l.date.slice(0, 7) : r;
+    const o = g.get(k) || { key: k, label: by === "art" ? r.p.name : by === "set" ? r.p.set : by === "type" ? r.p.ptype : by === "ch" ? r.c : by === "month" ? r.l.date.slice(5, 7) + "/" + r.l.date.slice(0, 4) : r.p.name, p: by === "art" || by === "line" ? r.p : null, r: by === "line" ? r : null, qty: 0, net: 0, cost: 0, loss: 0, ch: {}, last: "", prods: new Set() };
+    g.set(k, o); o.qty += r.l.qty; o.net += r.l.net || 0; o.cost += r.l.fifo; o.loss += r.loss; o.ch[r.c] = (o.ch[r.c] || 0) + r.loss; o.prods.add(r.p.pid);
+    if (r.l.date > o.last) o.last = r.l.date;
+  }
+  return [...g.values()];
+}
+
 // ---------- Export
 let isUbSet = set => UB_RE.test(set);
 let cmdExport = () => [];
@@ -422,6 +490,10 @@ async function exportXlsx(X, agg, sets) {
   sh4["!cols"] = [{ wch: 28 }, { wch: 34 }];
   XL.utils.book_append_sheet(wb, sh1, "Sets"); XL.utils.book_append_sheet(wb, sh2, "Produkte"); XL.utils.book_append_sheet(wb, sh3, "Kanäle"); XL.utils.book_append_sheet(wb, sh4, "Produkttypen");
   const cr = cmdExport(); if (cr.length) { const sh5 = XL.utils.aoa_to_sheet([["Deck", "Set", "Universes Beyond", "Erster Verkauf", "Verkauft", "Ø VK brutto", "Gesamt brutto", "Gewinn", "Umgewandelt", "Geliefert", "Lagernd", "Lagerwert FIFO"], ...cr]); sh5["!cols"] = [{ wch: 60 }, { wch: 30 }]; XL.utils.book_append_sheet(wb, sh5, "Commander Decks"); }
+  const LL = lossLines(V.data, chMap(X), V.ubf).rows.sort((a, b) => b.l.date.localeCompare(a.l.date));
+  if (LL.length) { const sh6 = XL.utils.aoa_to_sheet([["Datum", "Artikel", "Set", "Produkttyp", "Kanal", "Schlagwörter", "Stück", "VK netto je Stk.", "EK FIFO je Stk.", "Verlust je Stk.", "Verlust gesamt", "% unter EK", "Lagernd jetzt"],
+    ...LL.map(r => [fmtD(r.l.date), r.p.name, r.p.set, r.p.ptype, r.c, (r.p.tags || []).join(", "), r.l.qty, r2(r.vk), r2(r.ek), r2(r.ek - r.vk), r2(r.loss), Math.round(r.pct * 1000) / 10 + " %", r.p.stock ?? ""])]);
+    sh6["!cols"] = [{ wch: 11 }, { wch: 60 }, { wch: 30 }, { wch: 24 }]; XL.utils.book_append_sheet(wb, sh6, "Verluste"); }
   XL.writeFile(wb, fname("xlsx"));
 }
 function exportCsv(agg, sets) {
@@ -430,4 +502,4 @@ function exportCsv(agg, sets) {
   dl(new Blob(["﻿" + [head, ...prodRows].map(r => r.map(f).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }), fname("csv"));
 }
 
-export const _test = { aggregate, SALES_GAMES, V, chGuess };
+export const _test = { aggregate, SALES_GAMES, V, chGuess, lossLines, lossGroup, fifo };
