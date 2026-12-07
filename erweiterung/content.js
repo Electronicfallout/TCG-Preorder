@@ -1,10 +1,22 @@
 // 1.12: Knöpfe „In etron anlegen“ und „Zur Liste“ auf Produktseiten von heo und Cubegolem (Tommy, 29.11.), ab 1.13 auch Blackfire.
 // Übergeben wird nur der Link der Seite und der angezeigte Produktname, an die eigene Erweiterung; nichts geht an Dritte.
 (() => {
-  const PRODUCT = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+)([?#].*)?$/i;
+  const PRODUCT = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+)([?#].*)?$/i;
   let box = null;
   const name = () => ((document.querySelector('h1') || document.querySelector('[itemprop="name"]') || {}).textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  // 1.37: cubegolem.de (Tommy, 07.12.): Reiter „CSV Export“ → Link „Deutsch“ im Hintergrund laden (mit der Anmeldung im Shop) und der App mitgeben
+  const isCgDe = /(^|\.)cubegolem\.de$/.test(location.host); let cgCache = null;
+  const cgCsv = async () => { if (cgCache && cgCache.url === location.href) return cgCache.csv;
+    const links = [...document.querySelectorAll('a')].filter((a) => /^\s*deutsch\s*$/i.test(a.textContent || '') && /downloads?\s*:/i.test((a.parentElement && a.parentElement.textContent) || (a.closest('p,div,li') || {}).textContent || ''));
+    const a = links[0] || [...document.querySelectorAll('a[href*="csv" i],a[href*="export" i]')].find((x) => /deutsch|\bde\b/i.test(x.textContent + ' ' + x.href));
+    if (!a || !a.href || /^javascript:/i.test(a.href)) throw new Error('Link „Deutsch“ im Reiter „CSV Export“ nicht gefunden. Bist du bei cubegolem.de angemeldet?');
+    const r = await fetch(a.href, { credentials: 'include' }); if (!r.ok) throw new Error('CSV-Export nicht ladbar (HTTP ' + r.status + ')');
+    const buf = await r.arrayBuffer(); let t = new TextDecoder('utf-8').decode(buf); if (t.includes('\uFFFD')) t = new TextDecoder('windows-1252').decode(buf);
+    if (!/^\uFEFF?"?SKU"?;/.test(t)) throw new Error('Die Datei sieht nicht wie der Cubegolem-CSV-Export aus.');
+    cgCache = { url: location.href, csv: t }; return t; };
   const send = (mode, btn, extra) => {
+    if (isCgDe && !(extra && extra.csv)) { const o = btn.textContent; btn.disabled = true; btn.textContent = '… lese CSV-Export';
+      cgCsv().then((csv) => { btn.disabled = false; btn.textContent = o; send(mode, btn, { ...(extra || {}), csv }); }, (e) => { btn.disabled = false; btn.textContent = o; alert(e.message || String(e)); }); return; }
     const old = btn.textContent; btn.disabled = true;
     const vk = pr(box && box.querySelector('input') && box.querySelector('input').value);
     chrome.runtime.sendMessage({ type: 'queue_add', mode, url: location.href.split('#')[0], name: name(), ...(vk ? { vk } : {}), ...(extra || {}) }, (r) => {
@@ -24,7 +36,7 @@
     // 1.31: Amigo „Nettoeinzelpreis 13,49 €“
     if (/amigo-webshop\.de/.test(location.host)) { const m = T.match(/Nettoeinzelpreis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i); return m ? pr(m[1]) : null; }
     // 1.30: Cubegolem „9,82 € Base Price: 13,09 €“ → EK = erster Preis vor „Base Price“ (Tommy, 30.11.)
-    if (/cubegolem\.si/.test(location.host)) { const i = T.search(/base price/i); if (i < 0) return null; const p = all(T.slice(Math.max(0, i - 120), i)); return p.length ? p[p.length - 1] : null; }
+    if (/cubegolem\.(si|de)/.test(location.host)) { const i = T.search(/base price|basis-?preis/i); if (i < 0) return null; const p = all(T.slice(Math.max(0, i - 120), i)); return p.length ? p[p.length - 1] : null; }
     if (/heo\.com/.test(location.host)) { const L = T.split('\n').filter((l) => /\d,\d{2}\s*€/.test(l)); const bi = L.findIndex((l) => /basispreis/i.test(l)); const l = bi > 0 ? L[bi - 1] : L[0]; return l ? all(l)[0] || null : null; }
     return null; };
   const unitN = () => { const m = name().match(/\((\d{1,3})\s*(decks?|tins?|bundles?|blister)\)/i); return m && +m[1] > 1 ? { n: +m[1], u: /deck/i.test(m[2]) ? 'Deck' : /tin/i.test(m[2]) ? 'Tin' : /bundle/i.test(m[2]) ? 'Bundle' : 'Blister' } : null; };
