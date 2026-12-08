@@ -11,7 +11,8 @@
     const en = /[-–]\s*EN\s*$/i.test(name()) || (!/[-–]\s*DE\s*$/i.test(name()) && /sprache\s*:?\s*\n?\s*(englisch|english)\b/i.test(document.body.innerText || ''));
     const want = en ? /^\s*english\s*$/i : /^\s*deutsch\s*$/i, lab = en ? 'English' : 'Deutsch';
     const links = [...document.querySelectorAll('a')].filter((a) => want.test(a.textContent || '') && /downloads?\s*:/i.test((a.parentElement && a.parentElement.textContent) || (a.closest('p,div,li') || {}).textContent || ''));
-    const a = links[0] || [...document.querySelectorAll('a[href*="csv" i],a[href*="export" i]')].find((x) => (en ? /english|\ben\b/i : /deutsch|\bde\b/i).test(x.textContent + ' ' + x.href));
+    // 1.40 (08.12.): nur über den sichtbaren Linktext wählen – „cubegolem.de“ in der Adresse zählte sonst als „de“ und holte die englische/zweisprachige Datei
+    const a = links[0] || [...document.querySelectorAll('a')].find((x) => want.test(x.textContent || '')) || [...document.querySelectorAll('a[href*="csv" i],a[href*="export" i]')].find((x) => (en ? /^\s*(english|englisch|en)\s*$/i : /^\s*(deutsch|german|de)\s*$/i).test(x.textContent || ''));
     if (!a || !a.href || /^javascript:/i.test(a.href)) throw new Error(`Link „${lab}“ im Reiter „CSV Export“ nicht gefunden. Bist du bei cubegolem.de angemeldet?`);
     const r = await fetch(a.href, { credentials: 'include' }); if (!r.ok) throw new Error('CSV-Export nicht ladbar (HTTP ' + r.status + ')');
     const buf = await r.arrayBuffer(); let t = new TextDecoder('utf-8').decode(buf); if (t.includes('\uFFFD')) t = new TextDecoder('windows-1252').decode(buf);
