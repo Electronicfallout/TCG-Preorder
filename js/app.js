@@ -583,7 +583,9 @@ function renderProduct(pid){
     $("#delc").innerHTML=` <button class="sm danger" id="delok">Ja: Produkt und ${own.length} Bestellungen endgültig löschen</button>`;
     $("#delok").onclick=()=>{ const t=now(); S.doc.update(o=>{ o.products[pid]={deleted:true,updatedAt:t};
         for(const x of own) o.orders[x.id]={deleted:true,updatedAt:t};
-        for(const x of fl){ const ch=(o.orders[x.id].choices||[]).filter(c=>c!==pid); o.orders[x.id]= ch.length>1 ? {...o.orders[x.id],choices:ch,_ft:undefined,updatedAt:t} : ch.length===1 ? {...o.orders[x.id],choices:undefined,_ft:undefined,productId:ch[0],updatedAt:t} : {deleted:true,updatedAt:t}; } });
+        /* vb-v305: als ganz ersetzt stempeln (_ft "*"), sonst holt ein anderer PC mit altem Stand das gelöschte Produkt in die Bestellung zurück */
+        for(const x of fl){ const old=o.orders[x.id], t2=Math.max(t,(old.updatedAt||0)+1), ch=(old.choices||[]).filter(c=>c!==pid); const {choices:_c,_ft:_f,...rest}=old;
+          o.orders[x.id]= ch.length>1 ? {...rest,choices:ch,_ft:{"*":t2},updatedAt:t2} : ch.length===1 ? {...rest,productId:ch[0],_ft:{"*":t2},updatedAt:t2} : {deleted:true,updatedAt:t2}; } });
       toast("Produkt gelöscht"); location.hash="produkte"; }; };
   $("#fstat").onchange=e=>{S.fstat=e.target.value;render();}; bindTypeSel(); bindOq(); bindSort(); bindWaq();
   const reSug=()=>{ const m=$("#mode").value; S.sugg[pid]=S.sugg[pid].nach?{map:suggestRest(p,m),nach:true}:{map:suggest(p,m)}; };
@@ -1716,7 +1718,9 @@ function bindEtChk(pid){ bindProdDupes(pid); bindEtRec(pid); bindSh(pid); bindEt
   const all=$("#etmk-all"); if(all) all.onclick=()=>{ if(needStaff()) return; all.disabled=true; mark(S.etChk[pid].rows.filter(x=>S.orders[x.oid]&&!LOCKED.has(S.orders[x.oid].status)).map(x=>x.oid)); }; }
 // Auftrag für einen Kunden: zugeteilte Positionen -> etron-Auftrag (Entwurf)
 async function etronOrderFor(cid, list){ const c=S.customers[cid]; if(!c?.etronId) throw new Error("keine etron-Nr.");
-  const cfg=odooCfg(); let partner=parseInt(c.etronId,10);
+  const cfg=odooCfg(); let partner=etronNrOf(c.etronId);
+  // vb-v305: „12.345“ oder „12 345“ wurde bisher als 12 gelesen → Auftrag beim falschen Kunden. Jetzt nur reine Ziffern, sonst Abbruch.
+  if(cfg.key!=="ref"&&!partner) throw new Error(`etron-Nr. „${c.etronId}“ ist keine gültige Nummer (nur Ziffern). Bitte beim Kunden korrigieren.`);
   if(cfg.key==="ref"){ const r=await etronCall("partner_search",{q:String(c.etronId)}); const p=(r.items||[]).find(x=>String(x.ref)===String(c.etronId)); if(!p) throw new Error(`Kunde mit Kundennr. ${c.etronId} in etron nicht gefunden`); partner=p.id; }
   const aidOf=o=>artIdOf(S.products[o.productId]?.etronArtId), artById=new Map();
   for(const o of list.filter(aidOf)){ const pid=o.productId; if(artById.has(pid)) continue; const r=await etronCall("product_by_id",{id:aidOf(o),code:S.products[pid].articleNo||""}); artById.set(pid,r.id); await priceSync(pid, r.price); }
@@ -1744,6 +1748,8 @@ async function etronOrderFor(cid, list){ const c=S.customers[cid]; if(!c?.etronI
   dlog("INFO",`Auftrag angelegt: Kunde ${cid}, etron-Auftrag ${oid}`);
   let confirmed=false, confErr=""; if(cfg.confirm){ try{ await etronCall("order_confirm",{id:oid}); confirmed=true; dlog("INFO",`Auftrag ${oid} bestätigt`); }catch(e){ confErr=String(e.message||e); dlog("ERROR",`Auftrag ${oid} bestätigen fehlgeschlagen: ${confErr}`); } }
   await pool(allList,o=>S.db.collection("orders").doc(o.id).update({status:"Auftrag angelegt",etron:true,etronOrder:oid})); return {oid,linked,n:allList.length,confirmed,confErr}; }
+// etron-Kundennr. als Odoo-Partner-ID: nur reine Ziffern gelten (keine Punkte, Leerzeichen, Buchstaben), sonst 0
+function etronNrOf(v){ const t=String(v??"").trim(); return /^\d{1,9}$/.test(t)&&+t>0?+t:0; }
 // "47.411", "47411", "#47411" -> 47411
 function artIdOf(v){ const t=String(v||"").replace(/[\s.#']/g,""); return /^\d{1,9}$/.test(t)&&+t>0?+t:0; }
 function etronApiPanel(){
@@ -2465,6 +2471,9 @@ async function etronFillContact(cid, p){ try{ const c=S.customers[cid]; if(!c||!
 const fillMsg = r => r ? (r.filled.length?` ${r.filled.join(" und ")} aus etron ergänzt.`:"")+(r.differ.length?` ${r.differ.join(" und ")} weicht von etron ab: beim Kunden „Kontakt mit etron abgleichen“.`:"") : "";
 async function saveEtron(cid,v){
   v=String(v||"").trim(); const c=S.customers[cid]; if(!c) return;
+  // vb-v305: Nummer ist die Odoo-Partner-ID → Trennzeichen entfernen ("12.345" → "12345"), alles andere ablehnen
+  if(v&&odooCfg().key!=="ref"){ const n=v.replace(/[\s.'#]/g,""); const show=x=>document.querySelectorAll("#cd-etronId,[data-cf],[data-cetin]").forEach(el=>{ if((el.id==="cd-etronId"&&location.hash==="#kunde-"+cid)||el.dataset.cf===cid||el.dataset.cetin===cid) el.value=x; });
+    if(!etronNrOf(n)){ toast(`„${v}“ ist keine gültige etron-Nr. (nur Ziffern). Nicht gespeichert.`,6000); show(String(c.etronId||"")); return; } if(n!==v) show(n); v=n; }
   const other=v && Object.values(S.customers).find(x=>x.id!==cid && String(x.etronId||"").trim()===v);
   if(await write("customers",cid,{etronId:v})){ toast(other?`Gespeichert. Achtung: ${other.name} hat dieselbe etron-Nr. und steht jetzt bei den Dubletten.`:"etron-Nr. gespeichert"); if(v&&!other){ const r=await etronFillContact(cid); const m=fillMsg(r); if(m) toast("etron-Nr. gespeichert."+m,7000); } }
 }
@@ -2606,7 +2615,8 @@ function renderExport(){
     if(S.downloads){ try{ await S.downloads.save({filename:name,data:new Blob([data],{type:"text/csv;charset=utf-8"})}); return; }catch(e){ if(e&&e.code==="dismissed") return; } }
     showText(data); toast("Download nicht verfügbar: Text unten markieren und kopieren."); };
   $("#cp").onclick=async()=>{ const data=csv(rows).slice(1); try{ await navigator.clipboard.writeText(data); toast("Kopiert"); }catch(e){ showText(data); } };
-  $("#mk").onclick=()=>{ $("#mkc").innerHTML=` <button class="sm danger" id="mkok">${rows.length} Positionen markieren</button>`; $("#mkok").onclick=async()=>{ try{ await pool(rows,o=>S.db.collection("orders").doc(o.id).update({status:"Auftrag angelegt"})); toast("Markiert"); }catch(e){ toast("Fehler: "+(e.message||e.code)); } }; };
+  $("#mk").onclick=()=>{ /* vb-v305: nur markieren, was auch in der CSV steht – Kunden ohne etron-Nr. lässt die CSV aus, sie bleiben offen */ const mkRows=rows.filter(o=>S.customers[o.customerId]?.etronId), skip=rows.length-mkRows.length;
+    $("#mkc").innerHTML=` <button class="sm danger" id="mkok" ${mkRows.length?"":"disabled"}>${mkRows.length} Positionen markieren</button>${skip?` <span class="bad">${skip} Positionen ohne etron-Nr. bleiben offen (nicht in der CSV).</span>`:""}`; $("#mkok").onclick=async()=>{ try{ await pool(mkRows,o=>S.db.collection("orders").doc(o.id).update({status:"Auftrag angelegt"})); toast("Markiert"); }catch(e){ toast("Fehler: "+(e.message||e.code)); } }; };
   bindAuftrag();
 }
 function showText(t){ const ta=$("#ta"); ta.hidden=false; ta.value=t; ta.focus(); ta.select(); }
@@ -2731,8 +2741,11 @@ function drawSync(){
 
 // ---------- Import / Sicherung
 function toMaps(d){
-  const t = now(); const map = arr => Object.fromEntries((arr || []).map(({ id, ...r }) => [id, { ...r, updatedAt: r.updatedAt || t }]));
-  return { products: map(d.products), customers: map(d.customers), orders: map(d.orders) };
+  // vb-v305: eingespielte Einträge gelten als jetzt ersetzt (neuer Zeitstempel, _ft "*"). Mit dem alten Zeitstempel hat der nächste
+  // Dropbox-Abgleich den neueren Stand wieder hergestellt und die Sicherung war wirkungslos.
+  const t = now(); const map = (arr, cur) => Object.fromEntries((arr || []).map(({ id, _ft, ...r }) => { const t2 = Math.max(t, (cur?.[id]?.updatedAt || 0) + 1); return [id, { ...r, _ft: { "*": t2 }, updatedAt: t2 }]; }));
+  const o = S.doc?.obj || {};
+  return { products: map(d.products, o.products), customers: map(d.customers, o.customers), orders: map(d.orders, o.orders) };
 }
 function importObj(d){
   if (!d || !Array.isArray(d.products) || !Array.isArray(d.customers) || !Array.isArray(d.orders)) { toast("Diese Datei ist keine Vorbestellungs-Sicherung."); return false; }
