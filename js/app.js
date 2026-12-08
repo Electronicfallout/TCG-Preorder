@@ -949,7 +949,7 @@ async function extQueuePoll1(){ // Schalter „Direkt anlegen“ an die Erweiter
   it=it.filter(x=>x.mode!=="auto"); if(!it.length) return;
   // Cubegolem.de (Erweiterung 1.37, Tommy 07.12.): der Knopf schickt den CSV-Export des Artikels mit → in die Cubegolem.de-Liste, dort Abgleich und Vorschau wie bei der Datei
   { const cgIt=it.filter(x=>typeof x.csv==="string"&&x.csv); if(cgIt.length){ const rows=[]; for(const x of cgIt){ const p=cgParse(parseCsv(x.csv)); if(p) rows.push(...cgVkRows(p.rows,x.vk)); } it=it.filter(x=>!cgIt.includes(x));
-      if(rows.length){ if(!ART.lists||ART.lists.err) await artLoadLists(); cgLoad(rows,"Cubegolem.de-Seite",true); } else toast("Cubegolem.de: CSV-Export des Artikels nicht lesbar.",6000);
+      if(rows.length){ if(!ART.lists||ART.lists.err) await artLoadLists(); cgLoad(rows,"Cubegolem.de-Seite",true); } else toast("Cubegolem.de: CSV-Export des Artikels nicht lesbar"+(CG_ERR?": "+CG_ERR:" (unbekanntes Format)")+".",8000);
       if(!it.length){ if(location.hash!=="#etartikel") location.hash="#etartikel"; return; } } }
   const one=it.filter(x=>x.mode==="one").pop(), more=it.filter(x=>x.mode==="list");
   if(more.length){ if(!ART.L||!ART.L.rows) artListSet([],"Von Lieferanten-Seiten gesammelt"); const have=new Set(ART.L.rows.map(r=>r.url)); let n=0;
@@ -2842,13 +2842,22 @@ function artPickCgDe(){ const all=(ART.lists?.sup||[]).concat(ART.supX||[]); let
 // Verpackungseinheit: „Name;Calculation;Qty;EAN;SKU\nBooster";"divided";30;"5010996444950";"";“ (Anführungszeichen im Export unvollständig → selbst zerlegen)
 function cgVe(t){ const L=String(t||"").split(/\r?\n/).map(l=>l.split(";").map(x=>x.replace(/^\s*"+|"+\s*$/g,"").trim())); if(L.length<2||!/^name$/i.test(L[0][0]||"")) return [];
   const h=L[0].map(x=>x.toLowerCase()), ix=n=>h.indexOf(n); return L.slice(1).map(r=>({name:r[ix("name")]||"",calc:(r[ix("calculation")]||"").toLowerCase(),n:parseInt(r[ix("qty")],10)||0,ean:String(r[ix("ean")]||"").replace(/\D/g,"")})).filter(x=>x.name&&x.n>0); }
-function cgParse(rows){ const H=((rows&&rows[0])||[]).map(x=>String(x??"").trim().toLowerCase()), ix=n=>H.indexOf(n);
-  if(ix("sku")<0||ix("ean")<0||ix("name")<0||ix("ihr preis")<0||ix("basis-preis")<0||!H.some(h=>/^verpackungseinheit/.test(h))) return null;
-  const g=(r,n)=>{ const i=ix(n); return i<0?"":String(r[i]??"").trim(); }, out=[];
-  for(const r of rows.slice(1)){ const name=g(r,"name").replace(/\s+/g," "); if(!name) continue;
-    const ek=priceOf(g(r,"ihr preis")), ekList=priceOf(g(r,"basis-preis")), disc=ek!=null&&ekList>ek?Math.round((1-ek/ekList)*10000)/100:null;
+// Spalten (Tommy, 08.12.): cubegolem.de bietet den Export Deutsch, English und zweisprachig („Name (DE)“/„Name (EN)“ …) → alle drei lesen
+let CG_ERR="";
+const CG_COLS={name:["name"],ek:["ihr preis","your price"],list:["basis-preis","base price"],rel:["release date","erscheinungsdatum"],lang:["sprache","language"],maker:["hersteller","manufacturer"],ptype:["produkttyp","product type"],ed:["edition"],desc:["beschreibung","description"],url:["shop url"],pics:["bilder","pictures"]};
+function cgParse(rows){ const H=((rows&&rows[0])||[]).map(x=>String(x??"").trim().toLowerCase()); CG_ERR="";
+  const find=(k,l)=>{ for(const n of CG_COLS[k]){ const i=l?H.indexOf(n+" ("+l+")"):-1; if(i>=0) return i; const j=H.indexOf(n); if(j>=0) return j; } return -1; };
+  if(H.indexOf("sku")<0||H.indexOf("ean")<0||find("name","de")<0) return null;
+  const veI=H.map((h,i)=>/^(verpackungseinheit|packaging unit)/.test(h)?i:-1).filter(i=>i>=0);
+  if(find("ek")<0||!(veI.length||find("pics")>=0||find("url")>=0)){ CG_ERR="Spalte „"+(find("ek")<0?"Ihr Preis / Your Price":"Verpackungseinheit")+"“ fehlt (Spalten: "+H.slice(0,8).join(", ")+" …)"; return null; }
+  const out=[];
+  for(const r of rows.slice(1)){ const at=i=>i<0?"":String(r[i]??"").trim(), sk=at(H.indexOf("sku")); if(!sk&&!at(find("name","de"))) continue;
+    const langTx=at(find("lang")), lang=/^(deutsch|german)/i.test(langTx)?"DE":/^(englisch|english)/i.test(langTx)?"EN":"", L=lang==="EN"?"en":"de";
+    const g=(r0,n)=>({"sku":at(H.indexOf("sku")),"ean":at(H.indexOf("ean")),"name":at(find("name",L))||at(find("name",L==="en"?"de":"en")),"ihr preis":at(find("ek")),"basis-preis":at(find("list")),"release date":at(find("rel")),"sprache":langTx,"hersteller":at(find("maker")),"edition":at(find("ed",L))||at(find("ed",L==="en"?"de":"en")),"beschreibung":at(find("desc",L))||at(find("desc",L==="en"?"de":"en")),"shop url":at(find("url")),"bilder":at(find("pics"))})[n]??"";
+    const name=g(r,"name").replace(/\s+/g," "); if(!name) continue;
+    const ek=priceOf(g(r,"ihr preis")), ekList=priceOf(g(r,"basis-preis"))??ek, disc=ek!=null&&ekList>ek?Math.round((1-ek/ekList)*10000)/100:(ek!=null?0:null);
     const rel=g(r,"release date"), relOk=/^\d{1,2}\.\d{1,2}\.\d{4}$/.test(rel), imgs=g(r,"bilder").split(/\s*[\r\n]+\s*/).map(x=>x.trim()).filter(u=>/^https:\/\//.test(u)).filter((u,i,a)=>a.indexOf(u)===i).slice(0,12);
-    const ve=H.flatMap((h,i)=>/^verpackungseinheit/.test(h)?cgVe(r[i]):[]), div=ve.find(x=>x.calc==="divided"), lang=/^deutsch/i.test(g(r,"sprache"))?"DE":/^englisch|^english/i.test(g(r,"sprache"))?"EN":"";
+    const ve=veI.flatMap(i=>cgVe(r[i])), div=ve.find(x=>x.calc==="divided");
     const base={cg:true,src:"Cubegolem.de",set:g(r,"edition"),url:g(r,"shop url"),release:relOk?relKey(rel):"",note:relOk?"Release: "+rel.replace(/^(\d)\./,"0$1.").replace(/\.(\d)\./,".0$1."):"",maker:g(r,"hersteller"),desc:g(r,"beschreibung"),lang,on:true,st:""};
     const row={...base,name,supcode:g(r,"sku"),ean:g(r,"ean").replace(/\D/g,""),ek,ekList,disc,img:imgs[0]||"",imgs};
     // Booster-Display: Set aus N Boostern, Booster-Zeile mit eigener EAN aus der Verpackungseinheit (EK/Listenpreis ÷ N)
@@ -3151,10 +3160,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(39|[4-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.([4-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.39 (jetzt: ${esc(ext)}; neu: Knopf auf cubegolem.de nimmt den CSV-Export in der Sprache des Artikels). <a href="download/erweiterung-1.39.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire- und Asmodee-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.40 (jetzt: ${esc(ext)}; neu: Knopf auf cubegolem.de nimmt den CSV-Export in der Sprache des Artikels). <a href="download/erweiterung-1.40.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -3388,7 +3397,7 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
   if(!etronOn()) return put({ok:false,msg:"etron-Verbindung in der App nicht bereit (Erweiterung/Zugang prüfen)."});
   if(it.confirm){ const P=ART.autoPend?.[url]; if(P&&Date.now()-P.t<3600e3){ delete ART.autoPend[url]; artAutoApply(P,it); return artAutoCreate(url,P,put); } }
   // Cubegolem.de: Daten aus dem CSV-Export statt von der Seite. Displays und Artikel, die es schon gibt, gehen in die Liste der App (Abgleich mit Haken)
-  let cg=null; if(typeof it.csv==="string"&&it.csv){ const rows=cgVkRows(cgParse(parseCsv(it.csv))?.rows||[],it.vk); if(!rows.length) return put({ok:false,msg:"CSV-Export des Artikels nicht lesbar. Angemeldet bei cubegolem.de?"});
+  let cg=null; if(typeof it.csv==="string"&&it.csv){ const rows=cgVkRows(cgParse(parseCsv(it.csv))?.rows||[],it.vk); if(!rows.length) return put({ok:false,msg:"CSV-Export des Artikels nicht lesbar"+(CG_ERR?": "+CG_ERR:" (unbekanntes Format, kein Artikel in der Datei)")+"."});
     const toList=async msg=>{ if(!ART.lists||ART.lists.err) await artLoadLists(); cgLoad(rows,"Cubegolem.de-Seite",true); if(location.hash!=="#etartikel") location.hash="#etartikel"; return put({ok:false,msg,open:true}); };
     if(rows.length!==1||rows[0].dispN||artPackN(rows[0].name)>1) return toList("Display/Mehrfachpackung: bitte in der App prüfen und anlegen (Liste geöffnet).");
     cg={r:rows[0],toList}; }
