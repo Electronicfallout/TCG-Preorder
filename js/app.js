@@ -4171,7 +4171,7 @@ const artGwModOn = r => { if(!r.mod) return false; const s=artGwModSel(); return
 const artGwPaint = r => /\bpaint\b|farbe/i.test(r.race+" "+r.sys);
 // Air-Farben nicht automatisch nachbestellen, auch wenn ihr Modul angehakt ist (Tommy, 30.11.); Haken „Air-Farben einbeziehen“, Standard aus
 const artGwAir = r => /\bair\b/i.test(String(r.race||""))||/^\s*air\s*:/i.test(String(r.name||"")), artGwAirOn = () => store("vb.gwair")==="1";
-// vb-v309 (Tommy, 07.12.): Liste „nie Mindestbestand“ – Artikel, bei denen die Nachbestellregel in etron von Hand gelöscht wurde.
+// vb-v310 (Tommy, 07.12.): Liste „nie Mindestbestand“ – Artikel, bei denen die Nachbestellregel in etron von Hand gelöscht wurde.
 // Liegt in der Dropbox (config/gwnomin, für alle PCs gleich), Schlüssel = etron-Artikel-ID. Die App legt dort nie eine Regel an (eine aktive wird archiviert).
 const artGwNoMinMap = () => S.config?.gwnomin?.ids||{}, artGwNoMin = r => !!(r&&r.pid&&artGwNoMinMap()[String(r.pid)]);
 async function artGwNoMinSet(rows,on){ const ids={...artGwNoMinMap()}; for(const r of rows){ if(!r.pid) continue; if(on) ids[String(r.pid)]={ss:r.ss||"",name:r.pv?.name||r.name||"",at:Date.now()}; else delete ids[String(r.pid)]; }
@@ -4251,7 +4251,7 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
   artGwEnBind(G,draw);
   { const ga=$("#gw-air"); if(ga) ga.onchange=()=>{ store("vb.gwair",ga.checked?"1":"0"); if(G.compared){ G.compared=false; G.st=`<span class="muted">Air-Einstellung geändert: bitte „Preise vergleichen“ noch einmal.</span>`; } draw(); }; }
   const gn=$("#gw-names"), gm=$("#gw-minm"); if(gn) gn.onchange=()=>{ G.names=gn.checked; G.compared=false; draw(); }; if(gm) gm.onchange=()=>{ G.minMode=gm.value; G.compared=false; draw(); }; const gp=$("#gw-pmin"); if(gp) gp.onchange=()=>{ G.paintMin=Math.max(1,parseInt(gp.value,10)||1); store("vb.gwpaintmin",String(G.paintMin)); G.compared=false; draw(); }; const st=$("#gw-stop"); if(st) st.onclick=()=>{ G.stop=true; };
-  // Liste „nie Mindestbestand“ (vb-v309): eintragen passt die Vorschau gleich an (keine Regel → nichts zu tun, aktive Regel → archivieren)
+  // Liste „nie Mindestbestand“ (vb-v310): eintragen passt die Vorschau gleich an (keine Regel → nichts zu tun, aktive Regel → archivieren)
   const nmApply = rows => { for(const r of rows){ const p=r.pv; if(!p||!p.opCh) continue; if(/^neue Regel|^Regel wieder aktiv/.test(p.opCh)){ p.opCh=""; p.ch=p.ch.filter(x=>x!=="Min"); r.nmKeep=true; } else p.opCh="Regel archivieren"; } };
   const nmAdd = async rows => { if(!rows.length) return; if(await artGwNoMinSet(rows,true)){ nmApply(rows); toast(`${rows.length} Artikel auf „nie Mindestbestand“ gesetzt.`); } draw(); };
   { const b=$("#gw-nmall"); if(b) b.onclick=()=>nmAdd(G.rows.filter(r=>r.pid&&r.pv&&/^neue Regel/.test(r.pv.opCh||"")&&!artGwNoMin(r))); }
