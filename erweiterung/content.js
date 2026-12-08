@@ -39,7 +39,9 @@
     // 1.31: Amigo „Nettoeinzelpreis 13,49 €“
     if (/amigo-webshop\.de/.test(location.host)) { const m = T.match(/Nettoeinzelpreis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i); return m ? pr(m[1]) : null; }
     // 1.30: Cubegolem „9,82 € Base Price: 13,09 €“ → EK = erster Preis vor „Base Price“ (Tommy, 30.11.)
-    if (/cubegolem\.(si|de)/.test(location.host)) { const i = T.search(/base price|basis-?preis/i); if (i < 0) return null; const p = all(T.slice(Math.max(0, i - 120), i)); return p.length ? p[p.length - 1] : null; }
+    if (/cubegolem\.(si|de)/.test(location.host)) { const i = T.search(/base price|basis-?preis/i); if (i >= 0) { const p = all(T.slice(Math.max(0, i - 120), i)); return p.length ? p[p.length - 1] : null; }
+      // 1.39: Vorbestellartikel ohne Basis-Preis (Tommy, 08.12.): angezeigter Preis vor „Vorbestellung“/„In den Warenkorb“ = Netto-EK
+      const B = /\n\s*(vorbestellung|vorbestellen|in den warenkorb|pre-?order|add to cart)\s*\n/gi; let b; while ((b = B.exec(T))) { const p = all(T.slice(Math.max(0, b.index - 160), b.index)); if (p.length) return p[p.length - 1]; } return null; }
     if (/heo\.com/.test(location.host)) { const L = T.split('\n').filter((l) => /\d,\d{2}\s*€/.test(l)); const bi = L.findIndex((l) => /basispreis/i.test(l)); const l = bi > 0 ? L[bi - 1] : L[0]; return l ? all(l)[0] || null : null; }
     return null; };
   const unitN = () => { const m = name().match(/\((\d{1,3})\s*(decks?|tins?|bundles?|blister)\)/i); return m && +m[1] > 1 ? { n: +m[1], u: /deck/i.test(m[2]) ? 'Deck' : /tin/i.test(m[2]) ? 'Tin' : /bundle/i.test(m[2]) ? 'Bundle' : 'Blister' } : null; };
