@@ -34,19 +34,37 @@ const STAFF_IDLE = 30*60*1000;
 const sess = (k,v) => { try { if (v===undefined) return sessionStorage.getItem(k); if (v===null) sessionStorage.removeItem(k); else sessionStorage.setItem(k,v); } catch(e){ return null; } };
 try { localStorage.removeItem("staff"); } catch(e){}
 let lastAct = Number(sess("vb.act")) || 0;
-const staffEl = $("#staff"); staffEl.value = (Date.now()-lastAct < STAFF_IDLE && sess("vb.staff")) || "";
+// vb-v302 (Tommy, 08.12.): Mitarbeiter mit PIN bleiben auf diesem PC angemeldet (kein Abmelden nach 30 Min., auch nach Fenster schließen), bis jemand abmeldet oder wechselt
+const KEEP = "vb.keep"; const keepK = () => store(KEEP) || "";
+const staffEl = $("#staff"); staffEl.value = (Date.now()-lastAct < STAFF_IDLE && sess("vb.staff")) || keepK() || "";
 const touch = () => { lastAct = Date.now(); sess("vb.act", String(lastAct)); };
 ["pointerdown","keydown"].forEach(ev => document.addEventListener(ev, touch, { passive: true })); touch();
-setInterval(() => { if (staffEl.value && Date.now()-lastAct > STAFF_IDLE) { staffEl.value = ""; sess("vb.staff", null); markStaff(); toast("Kürzel nach 30 Minuten ohne Eingabe zurückgesetzt."); } }, 60000);
+setInterval(() => { if (staffEl.value && !staffRec()?.pin && Date.now()-lastAct > STAFF_IDLE) { staffEl.value = ""; sess("vb.staff", null); markStaff(); toast("Kürzel nach 30 Minuten ohne Eingabe zurückgesetzt."); } }, 60000);
 function markStaff(){ const v=staffEl.value.toUpperCase().trim(); const known=Object.values(S.staff||{}); const rec=known.find(m=>m.kuerzel===v);
   const btn=$("#staffbtn"), lab=$("#staffl"); if(btn){ btn.hidden=!known.length; lab.hidden=known.length>0;
     btn.textContent = rec ? `${rec.name} (${rec.kuerzel})` : "Wer bist du?"; btn.classList.toggle("need", !rec); btn.title = rec ? "Klicken, um zu wechseln" : "Bitte deinen Namen auswählen"; }
   gateStaff(); betaNav();
   staffEl.classList.toggle("need", !v || (known.length>0 && !rec)); staffEl.title = rec ? `Angemeldet als ${rec.name}` : (v && known.length ? "Kürzel nicht angelegt" : ""); }
-staffEl.addEventListener("change", () => { staffEl.value = staffEl.value.toUpperCase().trim(); sess("vb.staff", staffEl.value); markStaff(); });
+staffEl.addEventListener("change", () => { const k=staffEl.value.toUpperCase().trim(); if(staffRec(k)?.pin && k!==keepK()){ staffEl.value=""; sess("vb.staff", null); markStaff(); return askPin(k); } staffEl.value = k; sess("vb.staff", k); markStaff(); });
 staffEl.addEventListener("input", markStaff); $("#staffbtn").onclick=()=>pickStaff(); markStaff();
 const staff = () => staffEl.value.toUpperCase().trim();
-function setStaff(k){ staffEl.value=k||""; sess("vb.staff", k||null); touch(); markStaff(); }
+function setStaff(k, keep){ staffEl.value=k||""; sess("vb.staff", k||null); try{ if(keep&&k) localStorage.setItem(KEEP,k); else localStorage.removeItem(KEEP); }catch(e){} touch(); markStaff(); }
+// PIN als Prüfsumme (SHA-256), nie im Klartext gespeichert
+async function pinHash(id, pin){ const b=await crypto.subtle.digest("SHA-256", new TextEncoder().encode("vb-pin|"+id+"|"+pin)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join(""); }
+function askPin(k, done){
+  const m=staffRec(k); if(!m) return; document.getElementById("askpin")?.remove();
+  const box=document.createElement("div"); box.className="modal"; box.id="askpin"; box.style.zIndex="60"; document.body.appendChild(box);
+  box.innerHTML=`<form class="panel modal-card" role="dialog" aria-modal="true" aria-labelledby="aph" style="max-width:360px">
+    <h2 id="aph">PIN für ${esc(m.name||m.kuerzel)}</h2><p class="muted">Danach bleibst du auf diesem PC angemeldet, bis du dich abmeldest oder jemand anderer seinen Namen anklickt.</p>
+    <input id="ap-in" type="password" inputmode="numeric" autocomplete="off" maxlength="12" style="width:100%;font-size:20px;letter-spacing:4px" placeholder="PIN">
+    <p class="bad" id="ap-err" hidden>PIN falsch.</p>
+    <div class="row spread"><span></span><span class="row"><button type="button" id="ap-x">Abbrechen</button><button class="pri">Anmelden</button></span></div></form>`;
+  const close=()=>box.remove(); box.querySelector("#ap-x").onclick=close; box.onclick=e=>{ if(e.target===box) close(); };
+  box.querySelector("form").onsubmit=async e=>{ e.preventDefault(); const v=$("#ap-in").value.trim();
+    if(!v || await pinHash(m.id,v)!==m.pin){ $("#ap-err").hidden=false; $("#ap-in").select(); return; }
+    close(); document.getElementById("pickstaff")?.remove(); setStaff(m.kuerzel,true); if(done) done(); toast(`Hallo ${m.name||m.kuerzel}! Du bleibst auf diesem PC angemeldet.`); };
+  setTimeout(()=>$("#ap-in")?.focus(),0);
+}
 // Namensauswahl: auf geteilten PCs klickt jeder vor dem Anlegen seinen Namen an
 // Ohne Anmeldung nichts sehen und nichts bearbeiten (Tommy, 27.11.): Namensauswahl mittig, nicht wegklickbar.
 const staffGate = () => Object.keys(S.staff||{}).length>0 && !staffRec();
@@ -57,10 +75,10 @@ function pickStaff(force){
   const box=document.createElement("div"); box.className="modal"+(force?" gate":""); box.id="pickstaff"; document.body.appendChild(box);
   box.innerHTML=`<div class="panel modal-card" role="dialog" aria-modal="true" aria-labelledby="psh" style="max-width:520px">
     <h2 id="psh">Wer bist du?</h2><p class="muted">${force?"Bitte zuerst anmelden: deinen Namen anklicken. ":"Bitte deinen Namen anklicken. "}Er gilt für dieses Fenster und wird nach 30 Minuten ohne Eingabe gelöscht.</p>
-    <div class="pickgrid">${list.map(m=>`<button type="button" class="pick ${m.kuerzel===staff()?"on":""}" data-k="${esc(m.kuerzel)}"><b>${esc(m.name||m.kuerzel)}</b><span>${esc(m.kuerzel)}</span></button>`).join("")}</div>
+    <div class="pickgrid">${list.map(m=>`<button type="button" class="pick ${m.kuerzel===staff()?"on":""}" data-k="${esc(m.kuerzel)}"><b>${esc(m.name||m.kuerzel)}${m.pin?" 🔒":""}</b><span>${esc(m.kuerzel)}</span></button>`).join("")}</div>
     ${force?"":`<div class="row spread"><a class="back" href="#einstellungen" id="ps-set">Mitarbeiter verwalten</a><span class="row">${staff()?`<button type="button" id="ps-out">Abmelden</button>`:""}<button type="button" id="ps-x">Abbrechen</button></span></div>`}</div>`;
   const close=()=>box.remove();
-  box.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{ setStaff(b.dataset.k); close(); toast(`Hallo ${staffRec()?.name||b.dataset.k}! Jetzt kannst du weitermachen.`); });
+  box.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{ if(staffRec(b.dataset.k)?.pin && b.dataset.k!==staff()) return askPin(b.dataset.k); if(staffRec(b.dataset.k)?.pin){ close(); return; } setStaff(b.dataset.k); close(); toast(`Hallo ${staffRec()?.name||b.dataset.k}! Jetzt kannst du weitermachen.`); });
   if(!force){ box.querySelector("#ps-x").onclick=close; box.querySelector("#ps-set").onclick=close;
     const o=box.querySelector("#ps-out"); if(o) o.onclick=()=>{ setStaff(""); close(); };
     box.onclick=e=>{ if(e.target===box) close(); }; }
@@ -2019,8 +2037,8 @@ function bindGames(){
 function staffPanel(){
   const list=Object.values(S.staff||{}).sort((a,b)=>a.kuerzel.localeCompare(b.kuerzel));
   return `<div class="panel"><h2>Mitarbeiter</h2>
-    <p class="muted">Das Kürzel steht intern (Bestellungen, Protokoll), der Vorname wird in Kundennachrichten für {Mitarbeiter} eingesetzt. Sobald Mitarbeiter angelegt sind, funktionieren nur noch diese Kürzel.</p>
-    ${list.length?`<div class="tablebox"><table><thead><tr><th>Kürzel</th><th>Vorname (für Nachrichten)</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td><b>${esc(m.kuerzel)}</b></td><td><input id="sn-${m.id}" value="${esc(m.name||"")}"></td><td class="nowrap"><button class="sm" data-ssave="${m.id}">Speichern</button> <button class="sm danger" data-sdel="${m.id}">Löschen</button></td></tr>`).join("")}</tbody></table></div>`:`<p>Noch keine Mitarbeiter angelegt.</p>`}
+    <p class="muted">Das Kürzel steht intern (Bestellungen, Protokoll), der Vorname wird in Kundennachrichten für {Mitarbeiter} eingesetzt. Sobald Mitarbeiter angelegt sind, funktionieren nur noch diese Kürzel. Wer eine PIN hat, muss sie beim Anmelden eingeben und bleibt dafür auf diesem PC angemeldet (kein Abmelden nach 30 Minuten), bis er sich abmeldet oder jemand anderer seinen Namen anklickt. Ohne PIN wie bisher: Abmelden nach 30 Minuten ohne Eingabe.</p>
+    ${list.length?`<div class="tablebox"><table><thead><tr><th>Kürzel</th><th>Vorname (für Nachrichten)</th><th>PIN</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td><b>${esc(m.kuerzel)}</b></td><td><input id="sn-${m.id}" value="${esc(m.name||"")}"></td><td class="nowrap">${m.pin?`🔒 gesetzt <button class="sm" data-spin="${m.id}">Ändern</button>`:`<button class="sm" data-spin="${m.id}">PIN festlegen</button>`}</td><td class="nowrap"><button class="sm" data-ssave="${m.id}">Speichern</button> <button class="sm danger" data-sdel="${m.id}">Löschen</button></td></tr>`).join("")}</tbody></table></div>`:`<p>Noch keine Mitarbeiter angelegt.</p>`}
     <form class="row" id="snew"><input id="snk" maxlength="4" placeholder="Kürzel, z. B. TT" style="width:140px;text-transform:uppercase" required><input id="snn" placeholder="Vorname, z. B. Tommy" style="flex:1 1 200px" required><button class="pri">Mitarbeiter anlegen</button></form></div>`;
 }
 function bindStaff(){
@@ -2028,6 +2046,13 @@ function bindStaff(){
     if(staffRec(k)) return toast(`Kürzel „${k}“ gibt es schon.`);
     if(await write("staff","s-"+k,{id:"s-"+k,kuerzel:k,name:n},"set")){ toast(`${n} (${k}) angelegt`); if(!staff()){ setStaff(k); } } };
   app.querySelectorAll("[data-ssave]").forEach(b=>b.onclick=()=>{ const id=b.dataset.ssave; const n=$("#sn-"+id).value.trim(); if(!n) return toast("Vorname fehlt."); write("staff",id,{name:n}).then(ok=>ok&&toast("Gespeichert")); });
+  app.querySelectorAll("[data-spin]").forEach(b=>b.onclick=()=>{ const id=b.dataset.spin, m=S.staff[id]; if(!m) return; const cell=b.parentElement;
+    cell.innerHTML=`${m.pin?`<input id="sp-old" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="alte PIN" style="width:90px"> `:""}<input id="sp-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="${m.pin?"neue PIN (leer = entfernen)":"neue PIN"}" style="width:${m.pin?170:110}px"> <button class="sm pri" id="sp-ok">OK</button>`;
+    $("#sp-ok").onclick=async()=>{ const nv=$("#sp-new").value.trim();
+      if(m.pin && await pinHash(m.id,$("#sp-old").value.trim())!==m.pin) return toast("Alte PIN falsch.");
+      if(!nv && !m.pin) return toast("Bitte eine PIN eingeben.");
+      if(nv && !/^\d{4,12}$/.test(nv)) return toast("PIN: 4 bis 12 Ziffern.");
+      if(await write("staff",id,{pin:nv?await pinHash(m.id,nv):null})){ if(!nv && keepK()===m.kuerzel) try{ localStorage.removeItem(KEEP); }catch(e){} if(nv && staff()===m.kuerzel) setStaff(m.kuerzel,true); toast(nv?"PIN gespeichert":"PIN entfernt"); } }; });
   app.querySelectorAll("[data-sdel]").forEach(b=>b.onclick=()=>{ const id=b.dataset.sdel; b.outerHTML=`<button class="sm danger" id="sdok-${id}">Wirklich löschen?</button>`; $("#sdok-"+id).onclick=()=>write("staff",id,{},"delete"); });
 }
 function templatesPanel(){
@@ -2666,6 +2691,7 @@ function logChange(c, id, b, a){
     for (const k of new Set([...Object.keys(b), ...Object.keys(a)])) {
       if (LOG_SKIP.has(k) || stable(b[k] ?? null) === stable(a[k] ?? null)) continue;
       if (k === "notified") { if (a[k]) ch.push(`Nachricht „${a[k].template}“ gesendet`); continue; }
+      if (k === "pin") { ch.push(a[k] ? (b[k] ? "PIN geändert" : "PIN festgelegt") : "PIN entfernt"); continue; }
       ch.push(`${FIELD[k] || k}: ${logVal(k, b[k])} → ${logVal(k, a[k])}`);
     }
     if (!ch.length) return; text = ch.join("; ");
