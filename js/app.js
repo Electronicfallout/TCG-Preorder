@@ -1281,6 +1281,11 @@ const EW_ACTIONS = {
       else if(!si) opt("sup",`Einkauf: Lieferantenzeile ${sn} dazu`,"",lt||sn,{},true,{seller:{partner_id:sup,min_qty:Math.min(999,Math.max(1,parseInt(b.minQty,10)||1)),...line}});
       else { const L={price:"Preis",discount:"Rabatt",product_code:"Produktcode"}; for(const [k,x] of Object.entries(line)){ const cur=si[k]; if(k!=="product_code"?Math.abs((+cur||0)-x)<0.005:String(cur||"")===String(x)) continue;
           const isE=k==="product_code"?empty(cur):!(+cur); opt("sup_"+k,`Einkauf ${sn}: ${L[k]} ${isE?"ergänzen":"abweichend"}`,isE?"":k==="price"?money(+cur):k==="discount"?String(cur).replace(".",",")+" %":String(cur),k==="price"?money(x):k==="discount"?String(x).replace(".",",")+" %":String(x),{},isE,{sel:{id:si.id,w:{[k]:x}}}); } } }
+    // Hauptlieferant (Tommy, 08.12., vb-v302): Zeile des gewählten Lieferanten als erste Einkaufszeile (etron bestellt bei der obersten); nicht vorangehakt
+    { const sup=id(b.supplier); if(sup){ try{ const ls=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_tmpl_id","=",tid]],fields:["id","partner_id","sequence"],limit:30})).sort((x,y)=>(x.sequence||0)-(y.sequence||0)||x.id-y.id);
+        const repId=O.find(o=>o.k==="suprepl")?.sel?.id, mine=l=>t0(l.partner_id)===sup||l.id===repId, oth=ls.filter(l=>!mine(l)), my=ls.filter(mine);
+        if(oth.length&&(!my.length||ls.indexOf(my[0])>0||(my[0].sequence||0)>=(oth[0].sequence||0))) opt("main",`Einkauf: ${b.supName||"Lieferant"} als Hauptlieferant (nach oben)`,"oben: "+ewStr(Array.isArray(oth[0].partner_id)?oth[0].partner_id[1]:"",60),b.supName||"Lieferant",{},false,{main:{sup,repId:repId||0}}); }
+      catch(e){ skip.push("Hauptlieferant: Einkaufszeilen nicht lesbar ("+String(e.message||e).slice(0,60)+")"); } } }
     // Nachbestellregel (Tommy, 08.12.): zeigt sie noch auf einen anderen Lieferanten → fragen, ob auf den gewählten umstellen
     { const sup=id(b.supplier); if(sup){ try{ const ops=ewList(await ewCall(c,"GET","/search_read/stock.warehouse.orderpoint",{domain:["&",["active","=",true],["product_id","=",pid]],fields:["id","supplier_id"],limit:10}));
         if(ops.length){ const lines=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_tmpl_id","=",tid]],fields:["id","partner_id","sequence"],limit:20})).sort((x,y)=>(x.sequence||0)-(y.sequence||0)||x.id-y.id);
@@ -1291,11 +1296,16 @@ const EW_ACTIONS = {
     const outO=O.map(({w,sel,seller,...o})=>o);
     if(b.dry) return {changes:O.filter(o=>o.def).map(o=>o.lab),opts:outO,skip,name:ewStr(t.name,120)};
     const pick=Array.isArray(b.pick)?new Set(b.pick.map(String)):null; const chosen=O.filter(o=>pick?pick.has(o.k):o.def);
-    const v={}, sels=new Map(), ch=[]; let gal=null, opR=null;
+    const v={}, sels=new Map(), ch=[]; let gal=null, opR=null, mainO=null;
     for(const o of chosen){ if(o.img){ if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)){ v.image_1920=b.image; ch.push(o.lab); } else skip.push("Bild: nicht ladbar"); continue; }
-      if(o.gal){ gal=o; continue; } if(o.opr){ opR={...o.opr,lab:o.lab}; continue; } Object.assign(v,o.w); if(o.seller) v.seller_ids=[[0,0,o.seller]]; if(o.sel){ const s=sels.get(o.sel.id)||{}; Object.assign(s,o.sel.w); sels.set(o.sel.id,s); } ch.push(o.lab); }
+      if(o.gal){ gal=o; continue; } if(o.opr){ opR={...o.opr,lab:o.lab}; continue; } if(o.main){ mainO={...o.main,lab:o.lab}; continue; } Object.assign(v,o.w); if(o.seller) v.seller_ids=[[0,0,o.seller]]; if(o.sel){ const s=sels.get(o.sel.id)||{}; Object.assign(s,o.sel.w); sels.set(o.sel.id,s); } ch.push(o.lab); }
     if(Object.keys(v).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[v],kwargs:{}});
     for(const [sid,w] of sels) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[sid],args:[w],kwargs:{}});
+    if(mainO){ try{ const ls=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_tmpl_id","=",tid]],fields:["id","partner_id","sequence"],limit:30})).sort((x,y)=>(x.sequence||0)-(y.sequence||0)||x.id-y.id);
+        const mine=l=>t0(l.partner_id)===mainO.sup, ord=[...ls.filter(mine),...ls.filter(l=>!mine(l))];
+        if(!ls.some(mine)) skip.push("Hauptlieferant: keine Einkaufszeile des Lieferanten (bitte „Lieferantenzeile dazu“ mit anhaken)");
+        else { for(let k=0;k<ord.length;k++){ const sq=k+1; if((ord[k].sequence||0)!==sq||k===0) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[ord[k].id],args:[{sequence:sq}],kwargs:{}}); } ch.push(mainO.lab); } }
+      catch(e){ skip.push("Hauptlieferant: "+String(e.message||e).slice(0,80)); } }
     if(gal){ const r=await EW_ACTIONS.art_gallery(c,{tmpl:tid,images:b.gallery,name:t.name}); if(r.n) ch.push(`Galerie: ${r.n} Bilder`); if(r.err) skip.push("Galerie: "+r.err);
       // alte Galeriebilder erst entfernen, wenn die neuen wirklich angelegt sind
       if(r.n&&gal.old?.length){ try{ await ewCall(c,"POST","/call/product.image/unlink",null,{ids:gal.old,args:[],kwargs:{}}); ch.push(`${gal.old.length} alte Galeriebilder entfernt`); }catch(e){ skip.push("alte Galeriebilder nicht entfernt ("+String(e.message||e).slice(0,80)+")"); } } }
@@ -3716,7 +3726,7 @@ async function artSwitchXlsx(L){ await loadXlsx(); const sn=artSupName(), R=L.sw
   const ws=XLSX.utils.aoa_to_sheet(A); ws["!cols"]=[{wch:60},{wch:14},{wch:15},{wch:30},{wch:8},{wch:40},{wch:16},{wch:12}]; const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Nicht umgestellt");
   XLSX.writeFile(wb,`Nicht-umgestellt-${sn.replace(/[^A-Za-z0-9]+/g,"-").slice(0,30)}-${new Date().toISOString().slice(0,10)}.xlsx`); }
 // „Bei allen anhaken“ (Tommy, 08.12.: ganze Marke auf einen Lieferanten umstellen, inkl. Texte und Bilder)
-const ART_PICK_ALL=[["Lieferant",k=>k==="suprepl"||k==="sup"||/^sup_/.test(k)],["Langtext",k=>k==="desc"],["Hauptbild",k=>k==="img"],["Galerie",k=>k==="gal"],["Nachbestellregel",k=>k==="opr"]];
+const ART_PICK_ALL=[["Name",k=>k==="name"],["Barcode",k=>k==="ean"],["Herstellercode",k=>k==="herst"],["Produktkategorie",k=>k==="categ"],["Onlineshop-Kat. dazu",k=>k==="pub"],["Onlineshop-Kat. ersetzen",k=>k==="pubx"],["GPSR-Person",k=>k==="resp"],["Verkaufspreis",k=>k==="vk"],["Kosten",k=>k==="cost"],["Notiz",k=>k==="note"],["Veröffentlichen",k=>k==="publ"],["Verkauf fortsetzen",k=>k==="oos"],["Lieferant",k=>k==="suprepl"||k==="sup"||/^sup_/.test(k)],["Hauptlieferant",k=>k==="main"],["Langtext",k=>k==="desc"],["Hauptbild",k=>k==="img"],["Galerie",k=>k==="gal"],["Nachbestellregel",k=>k==="opr"]];
 function artPickAllHtml(rows){ const B=ART_PICK_ALL.map(([lab,f],j)=>{ const R=rows.filter(r=>!r.upDone&&r.upd?.some(o=>f(o.k))); if(!R.length) return ""; const all=R.every(r=>r.upd.filter(o=>f(o.k)).every(o=>r.pick?.has(o.k)));
     return `<button type="button" data-artpall="${j}|${all?0:1}" title="${R.length} Artikel">${all?"✗ ":"✓ "}${esc(lab)} (${R.length})</button>`; }).join("");
   return B?`<span class="row" style="gap:4px;flex-wrap:wrap;align-items:center"><span class="muted">Bei allen anhaken:</span>${B}</span>`:""; }
