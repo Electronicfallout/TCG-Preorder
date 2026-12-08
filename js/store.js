@@ -217,7 +217,7 @@ export class SyncDoc {
       console.warn('Sync', this.path, e);
       this.status = e.offline ? 'offline' : 'error';
       this.error = e.message || String(e);
-      // vb-v305: nach einem Fehler (Dropbox kurz weg, zu viele Anfragen) von selbst wieder versuchen, solange Ungespeichertes da ist:
+      // vb-v308: nach einem Fehler (Dropbox kurz weg, zu viele Anfragen) von selbst wieder versuchen, solange Ungespeichertes da ist:
       // 5 s, 10 s, 20 s, 40 s, dann jede Minute. Vorher blieb die Änderung liegen, bis jemand wieder etwas änderte.
       if (this.dirty) { this._fail = (this._fail || 0) + 1; this.scheduleSync(Math.min(60000, 5000 * 2 ** (this._fail - 1))); }
     }
