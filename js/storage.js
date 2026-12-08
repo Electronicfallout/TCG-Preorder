@@ -165,6 +165,27 @@ export class DropboxProvider {
     return { rev: meta.rev };
   }
 
+  // Binärdateien (z. B. Excel-Archiv der Preisänderungen, Tommy 08.12.): neu anlegen, bei gleichem Namen automatisch umbenennen
+  async writeBin(path, blob) {
+    const r = await this.call('https://content.dropboxapi.com/2/files/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': asciiJson({ path: '/' + path, mode: { '.tag': 'add' }, autorename: true, mute: true }) },
+      body: blob,
+    });
+    if (!r.ok) throw new Error('Dropbox-Fehler ' + r.status);
+    const meta = await r.json();
+    return meta.path_display || '/' + path;
+  }
+
+  async readBin(path) {
+    const r = await this.call('https://content.dropboxapi.com/2/files/download', {
+      method: 'POST',
+      headers: { 'Dropbox-API-Arg': asciiJson({ path: '/' + path }) },
+    });
+    if (!r.ok) throw new Error('Dropbox-Fehler ' + r.status);
+    return await r.blob();
+  }
+
   async list(folder) {
     const r = await this.call('https://api.dropboxapi.com/2/files/list_folder', {
       method: 'POST',
