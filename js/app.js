@@ -1319,7 +1319,8 @@ const EW_ACTIONS = {
     const v={}, sels=new Map(), ch=[]; let gal=null, opR=null, mainO=null;
     for(const o of chosen){ if(o.img){ if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)){ v.image_1920=b.image; ch.push(o.lab); } else skip.push("Bild: nicht ladbar"); continue; }
       if(o.gal){ gal=o; continue; } if(o.opr){ opR={...o.opr,lab:o.lab}; continue; } if(o.main){ mainO={...o.main,lab:o.lab}; continue; } Object.assign(v,o.w); if(o.seller) v.seller_ids=[[0,0,o.seller]]; if(o.sel){ const s=sels.get(o.sel.id)||{}; Object.assign(s,o.sel.w); sels.set(o.sel.id,s); } ch.push(o.lab); }
-    if(Object.keys(v).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[v],kwargs:{}});
+    if(Object.keys(v).length){ try{ await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[v],kwargs:{}}); }
+      catch(e){ /* vb-v311: Bild unlesbar → ohne Bild nochmal, Rest trotzdem übernehmen */ if(!v.image_1920||!/bild|image/i.test(String(e.message||e))) throw e; delete v.image_1920; const il=ch.findIndex(x=>/Hauptbild/.test(x)); if(il>=0) ch.splice(il,1); skip.push("Hauptbild: von etron nicht lesbar"); if(Object.keys(v).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[v],kwargs:{}}); } }
     for(const [sid,w] of sels) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[sid],args:[w],kwargs:{}});
     if(mainO){ try{ const ls=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_tmpl_id","=",tid]],fields:["id","partner_id","sequence"],limit:30})).sort((x,y)=>(x.sequence||0)-(y.sequence||0)||x.id-y.id);
         const mine=l=>t0(l.partner_id)===mainO.sup, ord=[...ls.filter(mine),...ls.filter(l=>!mine(l))];
@@ -3329,7 +3330,9 @@ function artAsmGpsrName(t){ const L=String(t||"").split("\n").map(x=>x.trim()).f
   for(let i=0;i<L.length;i++){ const m=L[i].match(/^(?:hersteller|herstellerangaben|inverkehrbringer|verantwortliche person|wirtschaftsakteur|name)\s*:?\s*(.*)$/i); if(m){ const v=cut(m[1]||L[i+1]||""); if(v&&v.length<=80&&!/^(adresse|anschrift|e-?mail)/i.test(v)) return v; } }
   const f=cut(L[0]||""); return f.length<=60&&!/[.!?]$/.test(f)&&!/warn|achtung|nicht für/i.test(f)?f:""; }
 // etron nimmt kein WebP/AVIF (Tommy, 28.11.): im Browser in PNG (mit Transparenz) bzw. JPG umwandeln, höchstens 1920 px
-async function artImgConvert(b64, type){ type=String(type||""); ART.imgType=type; if(/^image\/(jpeg|png)$/.test(type)) return b64;
+// vb-v311 (Tommy, 08.12.): Typ-Angabe des Servers nicht trauen (Cubegolem: „JPEG“, war keins → etron HTTP 400) → Dateianfang prüfen, sonst umwandeln
+const artImgKind = b64 => { try{ const h=atob(String(b64).slice(0,16)); const c=i=>h.charCodeAt(i); if(c(0)===0xFF&&c(1)===0xD8&&c(2)===0xFF) return "jpeg"; if(c(0)===0x89&&h.slice(1,4)==="PNG") return "png"; return ""; }catch(e){ return ""; } };
+async function artImgConvert(b64, type){ type=String(type||""); ART.imgType=type; if(/^image\/(jpeg|png)$/.test(type)&&artImgKind(b64)) return b64; if(artImgKind(b64)) return b64;
   try{ const bin=Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0)); const bmp=await createImageBitmap(new Blob([bin],{type:type||"image/webp"}));
     const k=Math.min(1,1920/Math.max(bmp.width,bmp.height)), cv=document.createElement("canvas"); cv.width=Math.round(bmp.width*k); cv.height=Math.round(bmp.height*k); cv.getContext("2d").drawImage(bmp,0,0,cv.width,cv.height);
     const out=cv.toDataURL("image/png").split(",")[1]; ART.imgType=type+" → png"; return out; }
@@ -3574,7 +3577,9 @@ function artAutoPub(name,only,maker){ const acc=!!maker&&(()=>{ const c=artAutoC
   const okGame=x=>ART_GAMES.every(g=>!g.test(x.name)||(g.test(nm)&&!acc)); /* Zubehör-Hersteller (Ultra Pro …): keine Spiel-Kategorie wegen Lizenzmotiv im Namen */
   const score=x=>{ const seg=String(x.name).toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim(); const ws=[...new Set(seg.split(" ").filter(w=>w.length>=4).map(artSing))]; const hit=ws.filter(w=>n.includes(" "+w+" ")).length;
     return hit*10-(ws.length-hit)+(/standard/.test(seg)&&!/small|japan|mini/i.test(nm)?3:0)+(!acc&&ART_GAMES.some(g=>g.test(x.name)&&g.test(nm))?4:0); };
-  const T=only?null:ART_TYPES.find(([re])=>re.test(nm)); const L2=only?L:L.filter(okGame);
+  /* vb-v311 (Tommy, 08.12.): Brettspiel-Kategorien (Brettspiele / <Spiel>) nur, wenn der ganze Spielname im Namen steht („Hidden Wonders“ ≠ „7 Wonders“) */
+  const okBoard=x=>{ const P=String(x.name).split("/").map(z=>z.trim()); if(P.length<2||!/^brettspiel/i.test(P[0])) return true; const leaf=P[P.length-1]; if(/sleeve|abverkauf|zubeh/i.test(leaf)) return true; const ws=leaf.toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim().split(" ").filter(Boolean).map(artSing); return ws.every(w=>n.includes(" "+w+" ")); };
+  const T=only?null:ART_TYPES.find(([re])=>re.test(nm)); const L2=(only?L:L.filter(okGame)).filter(okBoard);
   let C=T?L2.filter(x=>T[1].test(String(x.name).split("/").pop())):L2; if(T&&!C.length) C=L2.filter(x=>T[1].test(String(x.name))); if(T&&!C.length){ if(!T[2]) return ""; C=L2; }
   let best=null, bs=T?-1e9:0; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; } } return best?String(best.id):""; }
 // Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
