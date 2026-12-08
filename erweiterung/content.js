@@ -7,9 +7,12 @@
   // 1.37: cubegolem.de (Tommy, 07.12.): Reiter „CSV Export“ → Link „Deutsch“ im Hintergrund laden (mit der Anmeldung im Shop) und der App mitgeben
   const isCgDe = /(^|\.)cubegolem\.de$/.test(location.host); let cgCache = null;
   const cgCsv = async () => { if (cgCache && cgCache.url === location.href) return cgCache.csv;
-    const links = [...document.querySelectorAll('a')].filter((a) => /^\s*deutsch\s*$/i.test(a.textContent || '') && /downloads?\s*:/i.test((a.parentElement && a.parentElement.textContent) || (a.closest('p,div,li') || {}).textContent || ''));
-    const a = links[0] || [...document.querySelectorAll('a[href*="csv" i],a[href*="export" i]')].find((x) => /deutsch|\bde\b/i.test(x.textContent + ' ' + x.href));
-    if (!a || !a.href || /^javascript:/i.test(a.href)) throw new Error('Link „Deutsch“ im Reiter „CSV Export“ nicht gefunden. Bist du bei cubegolem.de angemeldet?');
+    // 1.38 (Tommy, 07.12.): Langtext in der Sprache des Artikels → „- EN“ im Namen (oder „Sprache: Englisch“ auf der Seite) = Link „English“, sonst „Deutsch“
+    const en = /[-–]\s*EN\s*$/i.test(name()) || (!/[-–]\s*DE\s*$/i.test(name()) && /sprache\s*:?\s*\n?\s*(englisch|english)\b/i.test(document.body.innerText || ''));
+    const want = en ? /^\s*english\s*$/i : /^\s*deutsch\s*$/i, lab = en ? 'English' : 'Deutsch';
+    const links = [...document.querySelectorAll('a')].filter((a) => want.test(a.textContent || '') && /downloads?\s*:/i.test((a.parentElement && a.parentElement.textContent) || (a.closest('p,div,li') || {}).textContent || ''));
+    const a = links[0] || [...document.querySelectorAll('a[href*="csv" i],a[href*="export" i]')].find((x) => (en ? /english|\ben\b/i : /deutsch|\bde\b/i).test(x.textContent + ' ' + x.href));
+    if (!a || !a.href || /^javascript:/i.test(a.href)) throw new Error(`Link „${lab}“ im Reiter „CSV Export“ nicht gefunden. Bist du bei cubegolem.de angemeldet?`);
     const r = await fetch(a.href, { credentials: 'include' }); if (!r.ok) throw new Error('CSV-Export nicht ladbar (HTTP ' + r.status + ')');
     const buf = await r.arrayBuffer(); let t = new TextDecoder('utf-8').decode(buf); if (t.includes('\uFFFD')) t = new TextDecoder('windows-1252').decode(buf);
     if (!/^\uFEFF?"?SKU"?;/.test(t)) throw new Error('Die Datei sieht nicht wie der Cubegolem-CSV-Export aus.');
