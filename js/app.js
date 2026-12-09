@@ -3128,7 +3128,8 @@ function bsOpen(P, src){ ART.BS={src,H:P.H,raw:P.raw,q:"",cat:"",lang:"",since:"
 const MK_DIR = "artikelmaster", MK_MAX = 200;
 const MK_PROF = { kosmos:{ id:"kosmos", name:"Kosmos", supId:20406, supName:"Franckh-Kosmos Verlags-GmbH & Co. KG", supRe:/kosmos/i, maker:"Kosmos", game:"Spielware",
   detect:H=>["art.-nr.","ean","artikelbezeichnung","ek","uvp","ebis-artikelnummer"].every(k=>H.includes(k)),
-  cols:{n:"art.-nr.",e:"ean",t:"artikelbezeichnung",i:"info",ve:"ve",ek:"ek",uvp:"uvp",g:"pr.gr.",a:"art.gr."}, disc:{game:10.5,book:0,other:0} } };
+  cols:{n:"art.-nr.",e:"ean",t:"artikelbezeichnung",i:"info",ve:"ve",ek:"ek",uvp:"uvp",g:"pr.gr.",a:"art.gr."}, disc:{game:10.5,book:0,other:0} } ,
+  gw:{ id:"gw", name:"Games Workshop", codeMin:4, detect:()=>false, disc:{game:0,book:0,other:0} } };
 const MK = {};
 const mkPath = id => MK_DIR+"/"+id+".json";
 const mkN = v => typeof v==="number"?r2(v):priceOf(v);
@@ -3164,10 +3165,10 @@ async function mkImport(P, file){ const id=P.prof, pr=MK_PROF[id]; let M=MK[id];
   render(); setTimeout(()=>$("#art-mk")?.scrollIntoView({block:"start"}),60); if(etronOn()) setTimeout(()=>mkEtCheck(id),500); }
 // welche Artikel gibt es in etron schon? EAN + Lieferanten-Nr./Herstellercode (kurze Nummern < 6 Zeichen nur über EAN)
 async function mkEtCheck(id){ const M=MK[id]; if(!M?.data) return; if(!etronOn()) return toast("Keine Verbindung zu etron (Erweiterung)."); if(M.etBusy) return;
-  M.etBusy=true; mkDraw(); try{ const R=M.data.rows, et={}; for(let k=0;k<R.length;k+=250){ const part=R.slice(k,k+250); M.etProg=`${Math.min(k+250,R.length)} / ${R.length}`; mkDraw();
-      const out=await artDupes(part.map(r=>({ean:r.e,supcode:r.n.length>=6?r.n:"",name:r.t}))); out.forEach((d,j)=>{ const h=artHard(d)[0]; if(h) et[part[j].n]={id:h.id,t:h.product_tmpl_id?(Array.isArray(h.product_tmpl_id)?h.product_tmpl_id[0]:h.product_tmpl_id):0,name:String(h.name||"").slice(0,120),code:h.code||""}; }); }
+  M.etBusy=true; const draw=()=>id==="gw"?mkGwDraw():mkDraw(); draw(); try{ const R=M.data.rows, et={}; for(let k=0;k<R.length;k+=250){ const part=R.slice(k,k+250); M.etProg=`${Math.min(k+250,R.length)} / ${R.length}`; draw();
+      const out=await artDupes(part.map(r=>({ean:r.e,supcode:r.n.length>=(MK_PROF[id].codeMin||6)?r.n:"",name:r.t}))); out.forEach((d,j)=>{ const h=artHard(d)[0]; if(h) et[part[j].n]={id:h.id,t:h.product_tmpl_id?(Array.isArray(h.product_tmpl_id)?h.product_tmpl_id[0]:h.product_tmpl_id):0,name:String(h.name||"").slice(0,120),code:h.code||""}; }); }
     M.data.et=et; M.data.etAt=new Date().toISOString(); try{ await mkSave(id); }catch(e){} toast(`${Object.keys(et).length} von ${R.length} ${MK_PROF[id].name}-Artikeln gibt es in etron schon.`,6000); }
-  catch(e){ toast("etron-Abgleich fehlgeschlagen: "+(e.message||e),8000); } M.etBusy=false; M.etProg=""; mkDraw(); }
+  catch(e){ toast("etron-Abgleich fehlgeschlagen: "+(e.message||e),8000); } M.etBusy=false; M.etProg=""; draw(); }
 // eine Zeile → Zeile der Artikel-Liste (alles steht schon in der Liste: cg = keine Details nachladen)
 function mkConv(id, r){ const P=MK_PROF[id], D=mkDisc(id), book=mkBook(r), game=r.g===P.game;
   let nm=r.t.replace(/[®™]/g,"").replace(/\bnicht bestellen\b/ig,"").replace(/\s*\((E|F|P)\)\s*$/,"").replace(/\s+/g," ").trim(); if(game&&!/[-–]\s*(DE|EN)\s*$/i.test(nm)) nm+=" - DE";
@@ -3246,6 +3247,75 @@ async function mkDiffXlsx(id){ const M=MK[id], d=M?.data, X=d?.diff; if(!X) retu
   add("Neu",[["Nr.","Name","EAN","Info","EK","UVP","Gruppe"],...X.neu.map(n=>{ const r=by.get(n)||{}; return [n,r.t,r.e,r.i,r.ek,r.uvp,r.g]; })],[10,50,15,12,9,9,14]);
   add("Entfallen",[["Nr.","Name","EAN","EK zuletzt","UVP zuletzt","in etron"],...X.weg.map(w=>[w.n,w.t,w.e,w.ek,w.uvp,d.et?.[w.n]?"ja":""])],[10,50,15,10,10,8]);
   XLSX.writeFile(wb,`${MK_PROF[id].name}-Update-${String(d.at||"").slice(0,10)}.xlsx`); }
+// ===== GW-Liste im Artikelmaster (Tommy, 09.12.: kommt jede Woche, soll IMMER in der Dropbox landen) =====
+// Jede eingelesene Order-Pad-Excel → artikelmaster/gw.json (kompakt) + Original unter artikelmaster/gw/<Datum>_<Datei>.xlsx; Vergleich mit dem vorigen Stand.
+const mkGwRow = r => ({n:r.ss,e:r.ean||"",ev:r.eanVE||"",t:r.name,raw:r.nameRaw,ve:r.qty,m:r.mod||"",g:r.sys||"",a:r.race||"",i:r.release||"",pc:r.pcode||"",pr:r.pr||{}});
+const mkGwP = (r,c) => r?.pr?.[c]??null;
+function mkGwDiff(oldRows, newRows, ekC, vkC){ const O=new Map((oldRows||[]).map(r=>[r.n,r])), N=new Map(newRows.map(r=>[r.n,r])), d={neu:[],weg:[],code:[],ek:[],uvp:[],ean:[],mod:[]};
+  for(const r of newRows){ const o=O.get(r.n); if(!o){ d.neu.push(r.n); continue; }
+    if(!mkEq(mkGwP(o,ekC),mkGwP(r,ekC))) d.ek.push([r.n,mkGwP(o,ekC),mkGwP(r,ekC)]); if(!mkEq(mkGwP(o,vkC),mkGwP(r,vkC))) d.uvp.push([r.n,mkGwP(o,vkC),mkGwP(r,vkC)]);
+    if((o.e||o.ev)!==(r.e||r.ev)) d.ean.push([r.n,o.e||o.ev,r.e||r.ev]); if((o.m||"")!==(r.m||"")) d.mod.push([r.n,o.m||"",r.m||""]); }
+  const weg=[...O.values()].filter(o=>!N.has(o.n));
+  // SS Code geändert: entfallener und neuer Artikel mit gleicher EAN oder gleichem Namen (Tommy, 08.12.)
+  const nk=t=>mkNorm(t).replace(/[^a-z0-9]+/g," ").trim(); for(const o of weg){ const k=o.e||o.ev, nn=nk(o.raw||o.t);
+    const j=d.neu.findIndex(n=>{ const r=N.get(n); return k&&(r.e||r.ev)===k||nn&&nk(r.raw||r.t)===nn&&(r.ve||1)===(o.ve||1); });
+    if(j>=0){ d.code.push([o.n,d.neu[j],o.t]); d.neu.splice(j,1); } else d.weg.push({n:o.n,e:o.e||o.ev,t:o.t,m:o.m,ek:mkGwP(o,ekC),uvp:mkGwP(o,vkC)}); }
+  return d; }
+async function mkGwStore(gw, file, buf){ const id="gw"; let M=MK[id]; if(!M||!M.loaded) M=await mkLoad(id);
+  if(!M.loaded) return toast(`GW-Liste NICHT in der Dropbox gespeichert: ${M.err}`,9000);
+  const G=ART.G||{}, ekC=G.ekCol||"EUD", vkC=G.vkCol||"GMR", rows=gw.rows.map(mkGwRow), old=M.data, at=new Date();
+  let xl=""; if(buf&&typeof S.provider?.writeBin==="function"){ try{ const p=at.toISOString().slice(0,16).replace("T","_").replace(":",""); xl=String(await S.provider.writeBin(`${MK_DIR}/gw/${p}_${String(file).replace(/[^\w.\- ]+/g,"_").slice(0,80)}`,new Blob([buf]))).replace(/^\//,""); }
+    catch(e){ toast("GW-Excel nicht in der Dropbox archiviert: "+(e.message||e),8000); } }
+  M.data={v:1,prof:id,file,at:at.toISOString(),xlsx:xl||"",ekC,vkC,rows,et:old?.et||{},etAt:old?.etAt||"",
+    hist:[...(old?.hist||[]),...(old?[{file:old.file,at:old.at,n:(old.rows||[]).length,xlsx:old.xlsx||""}]:[])].slice(-60),...(old?{diff:{from:old.file,fromAt:old.at,...mkGwDiff(old.rows,rows,ekC,vkC)}}:{})};
+  try{ await mkSave(id); dlog("INFO",`Artikelmaster GW: ${rows.length} Artikel aus ${file} gespeichert`); }
+  catch(e){ return toast("GW-Liste NICHT in der Dropbox gespeichert: "+(e.message||e),9000); }
+  const X=M.data.diff; toast(X?`GW-Liste in der Dropbox gespeichert. Seit ${String(X.from||"")}: ${X.neu.length} neu, ${X.weg.length} entfallen, ${X.code.length} Code geändert, ${X.ek.length+X.uvp.length} Preisänderungen.`:`GW-Liste in der Dropbox gespeichert (${rows.length} Artikel, erster Stand).`,8000);
+  mkGwDraw(); }
+function mkGwChanges(d){ const X=d?.diff; if(!X) return []; const by=new Map(d.rows.map(r=>[r.n,r])), out=[], f=x=>x==null?"–":mkEur(x);
+  for(const n of X.neu){ const r=by.get(n); out.push({k:"neu",n,t:r?.t,info:[r?.m?"Modul "+r.m:"",r?.i?"Release "+r.i:""].filter(Boolean).join(", ")}); }
+  for(const [o,n,t] of X.code) out.push({k:"Code geändert",n,t,info:`vorher ${o}`,old:o});
+  for(const w of X.weg) out.push({k:"entfallen",n:w.n,t:w.t,info:w.m?"war Modul "+w.m:""});
+  for(const [n,a,b] of X.ek) out.push({k:"EK ("+d.ekC+")",n,t:by.get(n)?.t,info:`${f(a)} → ${f(b)}`});
+  for(const [n,a,b] of X.uvp) out.push({k:"VK ("+d.vkC+")",n,t:by.get(n)?.t,info:`${f(a)} → ${f(b)}`});
+  for(const [n,a,b] of X.ean) out.push({k:"EAN geändert",n,t:by.get(n)?.t,info:`${a||"–"} → ${b||"–"}`});
+  for(const [n,a,b] of X.mod) out.push({k:"Modul geändert",n,t:by.get(n)?.t,info:`${a||"kein"} → ${b||"kein"}`});
+  return out; }
+function mkGwHtml(){ const id="gw", M=MK[id], dt=t=>t?new Date(t).toLocaleString("de-AT",{dateStyle:"short",timeStyle:"short"}):"";
+  const head=`<summary><b>GW-Liste in der Dropbox</b> <span class="muted">(jede eingelesene Liste wird gespeichert und mit der vorigen verglichen)</span></summary>`;
+  if(!M||!M.loaded) return `<details class="panel" id="mkg-d" style="margin-top:10px">${head}<p class="muted">${M?.err?`<span class="bad">${esc(M.err)}</span> <button type="button" class="sm" id="mkg-retry">Nochmal</button>`:"… lade aus der Dropbox"}</p></details>`;
+  const d=M.data; if(!d) return `<details class="panel" id="mkg-d" style="margin-top:10px">${head}<p class="muted">Noch keine GW-Liste gespeichert. Die nächste eingelesene Order-Pad-Excel wird automatisch abgelegt.</p></details>`;
+  const X=d.diff, C=mkGwChanges(d), et=d.et||{}, nEt=n=>et[n]?`<span class="ok" title="${esc(et[n].name)}">✓</span>${artLink(et[n].id,et[n].t)}`:d.etAt?"–":"?";
+  const flt=M.gk||"", show=C.filter(c=>!flt||c.k.startsWith(flt)).filter(c=>!M.gEt||et[c.n]||c.old&&et[c.old]).slice(0,MK_MAX), kinds=[...new Set(C.map(c=>c.k.split(" (")[0]))];
+  return `<details class="panel" id="mkg-d" style="margin-top:10px" ${M.open!==false&&X?"open":""}>${head}
+    <p class="muted">Letzter Stand: <b>${esc(d.file||"")}</b>, eingelesen ${esc(dt(d.at))}, ${d.rows.length.toLocaleString("de-AT")} Artikel${d.xlsx?"":" (Original-Excel nicht archiviert)"} · in etron vorhanden: ${d.etAt?`<b>${Object.keys(et).length}</b> (geprüft ${esc(dt(d.etAt))})`:"noch nicht geprüft"}</p>
+    <div class="row" style="gap:6px;flex-wrap:wrap">${d.xlsx&&typeof S.provider?.readBin==="function"&&!ART.G?`<button type="button" class="pri" id="mkg-load">Letzte GW-Liste laden</button>`:""}
+      <button type="button" id="mkg-et" ${M.etBusy?"disabled":""}>${M.etBusy?"… prüfe "+esc(M.etProg||""):"In etron prüfen"}</button>${X?`<button type="button" id="mkg-xl">Änderungen als Excel</button>`:""}</div>
+    ${X?`<p style="margin:8px 0 4px">Seit <b>${esc(X.from||"")}</b> (${esc(dt(X.fromAt))}): <b>${X.neu.length} neu</b>, <b>${X.weg.length} entfallen</b>, <b>${X.code.length} SS Code geändert</b>, ${X.ek.length} EK, ${X.uvp.length} VK, ${X.ean.length} EAN, ${X.mod.length} Modul geändert.</p>
+      ${C.length?`<div class="row" style="gap:6px;flex-wrap:wrap"><select id="mkg-k"><option value="">alle Änderungen (${C.length})</option>${kinds.map(k=>`<option ${flt===k?"selected":""}>${esc(k)}</option>`).join("")}</select><label class="row" style="gap:4px"><input type="checkbox" id="mkg-etf" ${M.gEt?"checked":""}> nur Artikel, die es in etron gibt</label></div>
+      <div style="max-height:360px;overflow:auto;--hdr:0px;margin-top:6px"><table><thead><tr><th>Änderung</th><th>SS Code</th><th>Name</th><th>Details</th><th>etron</th></tr></thead><tbody>${show.map(c=>`<tr><td>${esc(c.k)}</td><td class="mono">${esc(c.n)}</td><td>${esc(c.t||"")}</td><td>${esc(c.info||"")}</td><td>${nEt(c.old||c.n)}</td></tr>`).join("")}</tbody></table></div>`:"<p class=\"muted\">Keine Änderungen zur vorigen Liste.</p>"}`
+      :`<p class="muted">Das ist der erste gespeicherte Stand. Ab der nächsten Liste siehst du hier, was neu ist, was entfällt und was sich geändert hat.</p>`}</details>`; }
+function mkGwDraw(){ const el=$("#art-mkgw"); if(el){ el.innerHTML=mkGwHtml(); bindMkGw(); } }
+function bindMkGw(){ const id="gw", M=MK[id]; if(!$("#art-mkgw")) return;
+  if((!M||!M.loaded)&&!M?.busy&&!M?.err){ mkLoad(id).then(mkGwDraw); return; }
+  const rt=$("#mkg-retry"); if(rt) rt.onclick=async()=>{ MK[id].err=""; await mkLoad(id); mkGwDraw(); };
+  const dd=$("#mkg-d"); if(dd) dd.ontoggle=()=>{ if(MK[id]) MK[id].open=dd.open; };
+  const ld=$("#mkg-load"); if(ld) ld.onclick=async()=>{ const d=MK[id]?.data; if(!d?.xlsx) return; ld.disabled=true; ld.textContent="… lade";
+    try{ const blob=await S.provider.readBin(d.xlsx); const file=new File([blob],d.file||"GW-Liste.xlsx"); if(typeof ART.fileIn!=="function") throw new Error("Seite neu laden");
+      ART.mkNoStore=true; try{ await ART.fileIn({target:{files:[file]}}); } finally{ ART.mkNoStore=false; } }
+    catch(e){ toast("GW-Liste nicht geladen: "+(e.message||e),8000); ld.disabled=false; ld.textContent="Letzte GW-Liste laden"; } };
+  const et=$("#mkg-et"); if(et) et.onclick=()=>mkEtCheck(id);
+  const xl=$("#mkg-xl"); if(xl) xl.onclick=()=>mkGwXlsx().catch(e=>toast("Excel nicht erstellt: "+(e.message||e)));
+  const k=$("#mkg-k"); if(k) k.onchange=()=>{ M.gk=k.value; mkGwDraw(); }; const ef=$("#mkg-etf"); if(ef) ef.onchange=()=>{ M.gEt=ef.checked; mkGwDraw(); }; }
+async function mkGwXlsx(){ const d=MK.gw?.data, X=d?.diff; if(!X) return; await loadXlsx(); const by=new Map(d.rows.map(r=>[r.n,r])), et=n=>d.et?.[n]?"ja":"";
+  const wb=XLSX.utils.book_new(), add=(name,A,w)=>{ const ws=XLSX.utils.aoa_to_sheet(A); ws["!cols"]=w.map(x=>({wch:x})); XLSX.utils.book_append_sheet(wb,ws,name); };
+  add("Neu",[["SS Code","Name","EAN","Qty","Modul","System","Race","Release",d.ekC,d.vkC],...X.neu.map(n=>{ const r=by.get(n)||{}; return [n,r.t,r.e||r.ev,r.ve,r.m,r.g,r.a,r.i,mkGwP(r,d.ekC),mkGwP(r,d.vkC)]; })],[12,45,15,5,10,18,22,11,9,9]);
+  add("Entfallen",[["SS Code","Name","EAN","Modul",d.ekC+" zuletzt",d.vkC+" zuletzt","in etron"],...X.weg.map(w=>[w.n,w.t,w.e,w.m,w.ek,w.uvp,et(w.n)])],[12,45,15,10,11,11,8]);
+  add("SS Code geändert",[["SS Code alt","SS Code neu","Name","EAN","in etron (alter Code)"],...X.code.map(([o,n,t])=>[o,n,by.get(n)?.t||t,by.get(n)?.e||by.get(n)?.ev||"",et(o)])],[13,13,45,15,10]);
+  add("Preis geändert",[["SS Code","Name",d.ekC+" alt",d.ekC+" neu",d.vkC+" alt",d.vkC+" neu","in etron"],...[...new Set([...X.ek,...X.uvp].map(x=>x[0]))].map(n=>{ const a=X.ek.find(x=>x[0]===n), b=X.uvp.find(x=>x[0]===n), r=by.get(n); return [n,r?.t,a?a[1]:mkGwP(r,d.ekC),a?a[2]:mkGwP(r,d.ekC),b?b[1]:mkGwP(r,d.vkC),b?b[2]:mkGwP(r,d.vkC),et(n)]; })],[12,45,9,9,9,9,8]);
+  add("EAN geändert",[["SS Code","Name","EAN alt","EAN neu","in etron"],...X.ean.map(([n,a,b])=>[n,by.get(n)?.t,a,b,et(n)])],[12,45,15,15,8]);
+  add("Modul geändert",[["SS Code","Name","Modul alt","Modul neu","in etron"],...X.mod.map(([n,a,b])=>[n,by.get(n)?.t,a,b,et(n)])],[12,45,10,10,8]);
+  XLSX.writeFile(wb,`GW-Update-${String(d.at||"").slice(0,10)}.xlsx`); }
 const isWpn = u => /^https:\/\/wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\//i.test(String(u||"")) || (location.hostname==="localhost" && /^http:\/\/127\.0\.0\.1:8792\/wpn\//.test(String(u||"")));
 function artPickSup(re){ const h=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>re.test(x.name)); if(h){ ART.f.supplier=String(h.id); artDefSave({supplier:ART.f.supplier}); return true; } return false; }
 // Display erkennen: „… Booster Display (30 Boosters)“ → 30
@@ -3580,6 +3650,7 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row"><button type="button" id="art-pok">Eingefügten Text einlesen</button></div>
     <div class="row notgw" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
     <p class="muted notgw" id="art-wpnst">${ART.wpnSt||""}</p>
+    <div id="art-mkgw" class="gwonly">${mkGwHtml()}</div>
     <div id="art-gw" class="gwonly">${artGwHtml()}</div>${ART.G&&ART.tab!=="gw"?`<p class="note">Die GW-Liste (${ART.G.rows.length} Artikel) ist geladen: <a href="#gw">zum Reiter Games Workshop</a></p>`:""}
     <div id="art-ap" class="notgw">${artApHtml()}</div>
     <div id="art-mk" class="notgw">${artMkHtml()}</div>
@@ -4087,7 +4158,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
       const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.catWarn=null; }
     catch(e){ ART.res=`<p class="bad">✗ ${esc(e.message||e)}</p>`; }
     ART.busy=false; render(); };
-  const fl=$("#art-file"); if(fl) fl.onchange=async e=>{ const file=e.target.files[0]; if(!file) return; try{ let rows;
+  const fl=$("#art-file"); if(fl) fl.onchange=ART.fileIn=async e=>{ const file=e.target.files[0]; if(!file) return; try{ let rows;
       if(/\.pdf$/i.test(file.name)){ const t=artTextRows((await pdfLines(await file.arrayBuffer())).join("\n")); if(!t) return toast("In diesem PDF wurden keine Rechnungs- oder Bestellzeilen erkannt."); return artListSet(t.rows,t.kind,file.name); }
       if(/\.(csv|txt)$/i.test(file.name)) rows=parseCsv(await file.text()); else { await loadXlsx(); const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true});
         // GW-Liste mit Einzel-EANs für Farben/Sprays/Pinsel (Tommy, 29.11.): wird auf diesem PC gemerkt und bei jeder GW-Liste verwendet
@@ -4098,7 +4169,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
       { const cg=cgParse(rows); if(cg) return cgLoad(cg.rows,file.name,!!ART.L?.cg); }
       { const bs=bsParse(rows); if(bs) return bsOpen(bs,file.name); } /* Burst-Artikelliste (Tommy, 08.12.) */
       const ap=artApParse(rows); if(ap){ ART.AP={src:file.name,...ap,all:false}; if(!artPickSup(/asmodee/i)) toast("Bitte oben den Lieferanten Asmodee wählen."); render(); setTimeout(()=>$("#art-ap")?.scrollIntoView({block:"start"}),50); return; }
-      const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,xlsx:rows.xlsx||null,ordCol:gw.ordCol,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); if(location.hash!=="#gw") location.hash="#gw"; else render(); return; }
+      const gw=artGwParse(rows); if(gw&&gw.rows.length){ ART.G={src:file.name,xlsx:rows.xlsx||null,ordCol:gw.ordCol,rows:gw.rows,prices:gw.prices,names:false,minMode:"mod1",paintMin:parseInt(store("vb.gwpaintmin")||"1",10)||1,vkCol:gw.prices.includes("GMR")?"GMR":gw.prices[0],ekCol:gw.prices.includes("EUD")?"EUD":gw.prices[1]||gw.prices[0]}; artGwApply(); if(!ART.mkNoStore) mkGwStore(gw,file.name,rows.xlsx?.buf||null).catch(e=>toast("GW-Liste nicht in der Dropbox gespeichert: "+(e.message||e),9000)); /* Artikelmaster GW (Tommy, 09.12.: immer in die Dropbox) */ if(!artPickSup(/games\s*workshop/i)) toast("Bitte oben den Lieferanten Games Workshop wählen (für die Einkaufszeile)."); if(location.hash!=="#gw") location.hash="#gw"; else render(); return; }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
@@ -4118,7 +4189,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
       const bad=gw.rows.filter(r=>r.vk==null||r.ek==null); artPickSup(/games\s*workshop/i); artListSet(artGwListRows(gw.rows),"Games Workshop","eingefügte Zeilen"); $("#art-paste").value="";
       toast(`${gw.rows.length} GW-Zeile(n) übernommen${bad.length?`, bei ${bad.length} fehlt EK oder VK`:""}. Jetzt „Mit etron abgleichen“, dann „Ausgewählte anlegen“.`,7000); return; }
     const x=artTextRows(t); const cg=x?null:cgParse(parseCsv(t)), bs=x||cg?null:bsParse(parseCsv(t)); if(x) artListSet(x.rows,x.kind,"eingefügter Text"); else if(bs) bsOpen(bs,"eingefügter Text"); else if(cg) cgLoad(cg.rows,"eingefügter Text",!!ART.L?.cg); else artListLoad(parseCsv(t),"eingefügter Text"); $("#art-paste").value=""; };
-  bindArtList(); bindGw(); bindAp(); bindBs(); bindMk(); }
+  bindArtList(); bindGw(); bindAp(); bindBs(); bindMk(); bindMkGw(); }
 
 // ---- Liste / Bestellung
 const ART_COLS = [["name","Name"],["supcode","Lieferanten-Art.-Nr."],["ean","EAN"],["ek","Einkaufspreis"],["vk","Verkaufspreis"],["qty","Menge"],["release","Release"]];
