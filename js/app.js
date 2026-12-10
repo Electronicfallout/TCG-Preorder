@@ -1850,7 +1850,7 @@ function heoMap(j,nr){ const A=x=>Array.isArray(x)?x:null; const em=j&&j._embedd
   const g=(re,m)=>heoFind(p,re,m), code=String(heoTxt(g(/^productnumber$/i,1))||nr).toUpperCase();
   const o={pairs:[],src:"api",supcode:code,url:HEO_URL(code)};
   o.name=heoTxt(g(/^(productname|name|title|designation|bezeichnung|artikelbezeichnung)$/i)).trim().slice(0,200);
-  // vb-v317 (Tommy, 10.12.): echter heo-Aufbau: name/description [{langIso2,translation}], barcodes [{type,barcode}], prices{basePricePerUnit,suggestedRetailPricePerUnit{amount}}, manufacturers [{translations}]
+  // vb-v318 (Tommy, 10.12.): echter heo-Aufbau: name/description [{langIso2,translation}], barcodes [{type,barcode}], prices{basePricePerUnit,suggestedRetailPricePerUnit{amount}}, manufacturers [{translations}]
   const hb=Array.isArray(p.barcodes)?p.barcodes.filter(b=>b&&b.barcode):null, hpr=p.prices&&typeof p.prices==="object"?p.prices:null;
   if(hb&&hb.length){ const b=hb.find(x=>/ean.?13|gtin.?13/i.test(String(x.type||"")))||hb.find(x=>/^\d{13}$/.test(String(x.barcode)))||hb[0]; o.ean=(String(b.barcode).match(/\d{8,14}/)||[""])[0];
     const old=(Array.isArray(p.barcodesArchive)?p.barcodesArchive:[]).map(x=>String(x&&typeof x==="object"?x.barcode||"":x||"").match(/\d{8,14}/)?.[0]).filter(x=>x&&x!==o.ean); if(old.length) o.eanOld=[...new Set(old)]; }
