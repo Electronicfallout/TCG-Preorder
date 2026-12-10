@@ -13,6 +13,9 @@ const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?
 
 // 1.12: Warteschlange von den Lieferanten-Seiten (content.js) -> App holt sie ab
 const APP_URL = 'https://electronicfallout.github.io/TCG-Preorder/';
+// 1.46: Bildart am Dateianfang (JPG, PNG, GIF, WebP, AVIF)
+const imgSniff = (u) => { const a = (i, n) => String.fromCharCode.apply(null, u.subarray(i, i + n)); if (u[0] === 0xFF && u[1] === 0xD8 && u[2] === 0xFF) return 'image/jpeg'; if (u[0] === 0x89 && a(1, 3) === 'PNG') return 'image/png'; if (a(0, 4) === 'GIF8') return 'image/gif';
+  if (a(0, 4) === 'RIFF' && a(8, 4) === 'WEBP') return 'image/webp'; if (a(4, 4) === 'ftyp' && /^avi[fs]$/.test(a(8, 4))) return 'image/avif'; return ''; };
 const PRODUCT_URL = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*)([?#].*)?$/i;
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'queue_add' || sender.id !== chrome.runtime.id) return;
@@ -107,8 +110,10 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   }
   if (msg && msg.type === 'img') {
     if (typeof msg.url !== 'string' || !IMG_URL.test(msg.url)) { reply({ error: 'Bildadresse nicht erlaubt' }); return; }
-    fetch(msg.url, { credentials: 'include', redirect: 'follow' }).then(async (r) => { const b = await r.blob(); if (!r.ok || !/^image\//.test(b.type) || b.size > 5e6) return reply({ error: 'kein Bild' });
-      const buf = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 32768) s += String.fromCharCode.apply(null, buf.subarray(i, i + 32768)); reply({ b64: btoa(s), type: b.type }); })
+    // 1.46 (Tommy, 10.12.: Amigo-Bilder .avif kamen nicht an): Bildart am Dateianfang erkennen, nicht nur an der Server-Angabe; Fehler mit Grund
+    fetch(msg.url, { credentials: 'include', redirect: 'follow' }).then(async (r) => { const b = await r.blob(); if (!r.ok) return reply({ error: 'kein Bild (HTTP ' + r.status + ')' }); if (b.size > 8e6) return reply({ error: 'Bild zu groß (' + Math.round(b.size / 1e6) + ' MB)' });
+      const buf = new Uint8Array(await b.arrayBuffer()), typ = imgSniff(buf) || (/^image\//.test(b.type) ? b.type : ''); if (!typ) return reply({ error: 'kein Bild (' + (b.type || 'unbekannte Datei') + ')' });
+      let s = ''; for (let i = 0; i < buf.length; i += 32768) s += String.fromCharCode.apply(null, buf.subarray(i, i + 32768)); reply({ b64: btoa(s), type: typ }); })
       .catch((e) => reply({ error: String(e && e.message || e) })); return true;
   }
   // 1.35: heo Retailer-API, nur lesen: Token holen (POST) und Katalog/Verfügbarkeit/Collections (nur GET). Bestellen geht damit nicht.
@@ -401,7 +406,7 @@ function extract() {
   out.img = im ? (im.currentSrc || im.src) : '';
   // 1.2: alle Bildadressen (auch noch nicht geladene, lazy loading in Hintergrund-Tabs) für die App
   const abs = (u) => { try { return new URL(u, location.href).href; } catch (e) { return ''; } };
-  out.imgs = [...document.querySelectorAll('img,source,[data-src],[data-zoom-image],a[href$=".jpg"],a[href$=".png"],a[href$=".webp"]')].flatMap((e) => [e.currentSrc, e.getAttribute('src'), e.getAttribute('data-src'), e.getAttribute('data-zoom-image'), e.getAttribute('data-lazy'), (e.getAttribute('srcset') || '').split(',').pop().trim().split(' ')[0], e.tagName === 'A' ? e.getAttribute('href') : '']
+  out.imgs = [...document.querySelectorAll('img,source,[data-src],[data-zoom-image],a[href$=".jpg"],a[href$=".png"],a[href$=".webp"],a[href$=".avif"]')].flatMap((e) => [e.currentSrc, e.getAttribute('src'), e.getAttribute('data-src'), e.getAttribute('data-zoom-image'), e.getAttribute('data-lazy'), (e.getAttribute('srcset') || '').split(',').pop().trim().split(' ')[0], e.tagName === 'A' ? e.getAttribute('href') : '']
     .filter(Boolean).map((u) => ({ u: abs(u), alt: (e.getAttribute('alt') || '').slice(0, 120), w: e.naturalWidth || 0 }))).filter((x) => /^https:/.test(x.u) && !/\.svg(\?|$)|logo|icon|sprite|flag|payment/i.test(x.u)).slice(0, 40);
   // Langtext: längster Textblock in einem Beschreibungs-Bereich
   const ds = [...document.querySelectorAll('[class*="descr" i],[id*="descr" i],[class*="beschreib" i],[id*="beschreib" i],[class*="longtext" i],[class*="product-text" i]')].map((e) => (e.innerText || '').trim()).filter((t) => t.length > 60).sort((a, b) => b.length - a.length);
