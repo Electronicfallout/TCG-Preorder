@@ -3244,7 +3244,10 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
   return `<select data-af="${key}"><option value="">${empty}</option>${list.map(x=>`<option value="${x.id}" ${String(x.id)===String(v??"")?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`; };
 
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
-async function artScrape(url){ let r;
+// vb-v322 (Tommy, 10.12.): „TAP“ im Namen immer als „The Army Painter“ ausschreiben (Cubegolem liefert „TAP - …“)
+const artNameFix = n => String(n||"").replace(/^\s*TAP\s*[-–:]\s*/i,"The Army Painter - ").replace(/^\s*TAP\s+(?=\S)/,"The Army Painter - ");
+async function artScrape(url){ const o=await artScrape0(url); if(o&&o.name) o.name=artNameFix(o.name); return o; }
+async function artScrape0(url){ let r;
   // vb-v256: heo-Artikel zuerst über die heo-API (wenn ein Zugang gespeichert ist), sonst wie bisher die heo-Seite lesen
   if(isHeo(url)&&!isAmigo(url)){ const nr=decodeURIComponent((String(url).match(/\/product\/([^/?#]+)/i)||["",""])[1]); let c=null; try{ c=await heoCfg(); }catch(e){}
     if(nr&&heoProf(c)){ try{ const o=await heoProduct(nr); if(!o.none&&o.name){ toast(`Daten über die heo-API geholt${o.avail?" · Verfügbarkeit: "+o.avail:""}`,5000); return o; } dlog("WARN",`HEO ${nr}: API ohne Artikel, lese Seite`); }
@@ -4090,8 +4093,8 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
   bindArtList(); bindGw(); bindAp(); bindBs(); bindMkt(); }
 
 // ---- Liste / Bestellung
-const ART_COLS = [["name","Name"],["supcode","Lieferanten-Art.-Nr."],["ean","EAN"],["ek","Einkaufspreis"],["vk","Verkaufspreis"],["qty","Menge"],["release","Release"]];
-const ART_GUESS = { name:/bezeichnung|artikelname|^name|produkt|titel|description/i, supcode:/lief|heo|bestell.?nr|artikel.?nr|art\.?.?nr|^sku|item/i, code:/intern|referenz/i, ean:/ean|gtin|barcode|upc/i,
+const ART_COLS = [["url","Link (Lieferanten-Seite)"],["name","Name"],["supcode","Lieferanten-Art.-Nr."],["ean","EAN"],["ek","Einkaufspreis"],["vk","Verkaufspreis"],["qty","Menge"],["release","Release"]];
+const ART_GUESS = { url:/^(link|url|shop.?url|produktseite|lieferanten.?link)/i, name:/bezeichnung|artikelname|^name|produkt|titel|description/i, supcode:/lief|heo|bestell.?nr|artikel.?nr|art\.?.?nr|^sku|item/i, code:/intern|referenz/i, ean:/ean|gtin|barcode|upc/i,
   ek:/ek|einkauf|netto|händler|ihr preis|einzelpreis|preis/i, vk:/vk|uvp|verkauf|empf/i, qty:/menge|anzahl|stück|qty|bestellt/i, release:/release|erschein|liefertermin|datum/i };
 // heo-Bestellung: „10 von 10  UGD011897  Name…  10,66 €  10,00 %  95,94 €“ (Namen sind gekürzt → Details von der heo-Seite holen)
 function artHeoParse(t){ const out=[]; const re=/^\s*(\d+)\s+von\s+(\d+)\s+([A-Z]{2,6}\d{3,}[A-Z0-9-]*)\s+(.+?)\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s*€?\s+(\d{1,3},\d{1,2})\s*%\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s*€?\s*$/;
@@ -4553,7 +4556,7 @@ function artListLoad(rows, src){ rows=(rows||[]).map(r=>r.map(x=>x instanceof Da
   const map={}; const used=new Set(); if(hasHead) for(const [k] of ART_COLS){ const i=head.findIndex((h,j)=>!used.has(j)&&ART_GUESS[k].test(h)); if(i>=0){ map[k]=i; used.add(i); } }
   ART.L={src,raw:rows,hasHead,map,heo:false,rows:null,checked:false}; artListApply(); render(); }
 function artListApply(){ const L=ART.L; const body=L.hasHead?L.raw.slice(1):L.raw; const g=(r,k)=>L.map[k]!=null?String(r[L.map[k]]||"").trim():"";
-  L.rows=body.slice(0,300).map(r=>({name:g(r,"name"),supcode:g(r,"supcode"),code:g(r,"code"),ean:g(r,"ean").replace(/\D/g,""),ek:priceOf(g(r,"ek")),vk:priceOf(g(r,"vk")),qty:parseInt(g(r,"qty"),10)||null,release:g(r,"release")?isoFix(g(r,"release")):"",on:true,st:""})).filter(r=>r.name||r.supcode||r.code||r.ean);
+  L.rows=body.slice(0,300).map(r=>({url:(u=>isCube(u)||isHeo(u)||isBf(u)||isAsm(u)||isAmigo(u)?u:"")(g(r,"url")),name:g(r,"name"),supcode:g(r,"supcode"),code:g(r,"code"),ean:g(r,"ean").replace(/\D/g,""),ek:priceOf(g(r,"ek")),vk:priceOf(g(r,"vk")),qty:parseInt(g(r,"qty"),10)||null,release:g(r,"release")?isoFix(g(r,"release")):"",on:true,st:""})).filter(r=>r.name||r.supcode||r.code||r.ean);
   L.checked=false; L.more=Math.max(0,body.length-300); }
 function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),bf:/^Blackfire/.test(kind),asm:/^Asmodee/.test(kind),rows:rows.map(r=>({...r,on:r.on!==false,st:r.st||""})),checked:false}; if(/^Blackfire/.test(kind)) artPickSup(/blackfire/i); if(/^Asmodee/.test(kind)) artPickSup(/asmodee/i); if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
