@@ -3275,7 +3275,9 @@ function artParse(d){ if(d&&isBf(d.url)){ const t=artBfDescTxt(d); const bd=Stri
     const bySim=isCube(d.url)?L.filter(x=>!/logo|banner|icon|avatar|placeholder|mascot|maskota/i.test(x.u)).map(x=>({x,s:sim(x)})).filter(y=>y.s>=0.6).sort((a,b)=>b.s-a.s)[0]?.x:null; if(ART.lastPick) ART.lastPick.sim=bySim?.u||"";
     o.img=isCube(d.url)?((byAltF&&byAltF.u)||(bySim&&bySim.u)||(byCode&&byCode.u)||o.img||d.img||m["og:image"]||""):(o.img||(byCode&&byCode.u)||(byAlt&&byAlt.u)||m["og:image"]||d.img||""); /* Cubegolem: strukturiertes Bild war ein anderes Produkt (Tommy, 30.11.) */ o.imgCount=L.length;
     // Amigo: Platzhalterbild (Amigo-Logo mit Fragezeichen, vor dem Bild-Embargo) nicht übernehmen (Tommy, 30.11.)
-    if(isAmigo(d.url)){ const pk=L.find(x=>x.u===o.img); if(/placeholder|no[-_]?image|nopic|dummy|logo|fragezeichen|questionmark|keinbild/i.test(String(o.img||""))||(pk&&/^\s*amigo\s*$/i.test(pk.alt||""))) o.img=""; }
+    if(isAmigo(d.url)){ const pk=L.find(x=>x.u===o.img); if(/placeholder|no[-_]?image|nopic|dummy|logo|fragezeichen|questionmark|keinbild/i.test(String(o.img||""))||(pk&&/^\s*amigo\s*$/i.test(pk.alt||""))) o.img="";
+      // vb-v316 (Tommy, 10.12.): Produktbilder liegen unter /img/products/variants/<Größe>/<datei>.avif; je Datei die größte Fassung (mindestens M = große Ansicht), erstes = Hauptbild, Rest = Galerie
+      const G=artAmigoImgs(L); if(G.length){ o.img=G[0]; o.imgs=G; } }
     // heo-Bilder liegen unter heomedia.com/img/nrm/d_<nr>.jpg (Tommy, 28.11.)
     if(!o.img&&code.length>=4&&isHeo(d.url)&&!isAmigo(d.url)) o.img=`https://www.heomedia.com/img/nrm/x_${code}.jpg`;
     // großes Bild: x_ statt d_ (Mini) (Tommy, 28.11.)
@@ -3315,6 +3317,11 @@ const artAsmLang = s => { s=String(s||"").toLowerCase(); const L=[]; if(/\bde\b|
 function artAsmAttrs(get){ const n=x=>(String(x||"").match(/\d{1,3}/)||[""])[0], A=[];
   const dur=n(get(/^spieldauer/)), pa=n(get(/^spieleranzahl ab|^spieler(anzahl)? (von|min)/)), pb=n(get(/^spieleranzahl bis|^spieler(anzahl)? (bis|max)/)), age=n(get(/^(spiel)?alter/));
   if(dur) A.push({a:"Spieldauer",v:dur+" Minuten"}); if(pa||pb) A.push({a:"Spieleranzahl",v:pa&&pb&&pa!==pb?`${pa}-${pb}`:(pa||pb)}); if(age) A.push({a:"Alter",v:age+"+"}); return A; }
+const AMIGO_SZ=["XXS","XS","S","M","L","XL","XXL"];
+function artAmigoImgs(L){ const by=new Map(); for(const x of L||[]){ const m=String(x.u||"").match(/^(https:\/\/(?:www\.)?amigo-webshop\.de\/img\/products\/variants\/)([A-Z]{1,3})\/([^/?#]+\.(?:avif|jpe?g|png|webp))(?:[?#].*)?$/i); if(!m) continue;
+    if(/placeholder|no[-_]?image|nopic|dummy|logo|fragezeichen|keinbild/i.test(m[3])||/^\s*amigo\s*$/i.test(x.alt||"")) continue; const sz=Math.max(AMIGO_SZ.indexOf(m[2].toUpperCase()),AMIGO_SZ.indexOf("M")), k=m[3].toLowerCase(), cur=by.get(k);
+    if(!cur||sz>cur.sz) by.set(k,{sz,u:m[1]+AMIGO_SZ[sz]+"/"+m[3]}); }
+  return [...by.values()].map(x=>x.u).slice(0,12); }
 // Amigo-Produktseite: „Artikelnummer: 16163 · EAN: 0196214161634 · Mindestmenge: 3“, „Nettoeinzelpreis 13,49 €“, „HNP 13,49 € / UVP* 24,99 €“, „EVT 13. Februar 2027“
 function artParseAmigo(o,T){ const flat=T.replace(/[ \t\u00a0]+/g," "), g=re=>(flat.match(re)||[])[1]||"";
   const an=g(/Artikelnummer\s*:?\s*([A-Z0-9-]{2,20})/i); if(an){ o.supcode=an; o.mfrNo=""; }
@@ -3360,11 +3367,15 @@ function artAsmGpsrName(t){ const L=String(t||"").split("\n").map(x=>x.trim()).f
 // etron nimmt kein WebP/AVIF (Tommy, 28.11.): im Browser in PNG (mit Transparenz) bzw. JPG umwandeln, höchstens 1920 px
 // vb-v311 (Tommy, 08.12.): Typ-Angabe des Servers nicht trauen (Cubegolem: „JPEG“, war keins → etron HTTP 400) → Dateianfang prüfen, sonst umwandeln
 const artImgKind = b64 => { try{ const h=atob(String(b64).slice(0,16)); const c=i=>h.charCodeAt(i); if(c(0)===0xFF&&c(1)===0xD8&&c(2)===0xFF) return "jpeg"; if(c(0)===0x89&&h.slice(1,4)==="PNG") return "png"; return ""; }catch(e){ return ""; } };
-async function artImgConvert(b64, type){ type=String(type||""); ART.imgType=type; if(/^image\/(jpeg|png)$/.test(type)&&artImgKind(b64)) return b64; if(artImgKind(b64)) return b64;
-  try{ const bin=Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0)); const bmp=await createImageBitmap(new Blob([bin],{type:type||"image/webp"}));
-    const k=Math.min(1,1920/Math.max(bmp.width,bmp.height)), cv=document.createElement("canvas"); cv.width=Math.round(bmp.width*k); cv.height=Math.round(bmp.height*k); cv.getContext("2d").drawImage(bmp,0,0,cv.width,cv.height);
-    const out=cv.toDataURL("image/png").split(",")[1]; ART.imgType=type+" → png"; return out; }
-  catch(e){ ART.imgErr=`Bild (${type||"?"}) nicht umwandelbar`; return null; } }
+// vb-v316 (Tommy, 10.12.): Amigo liefert .avif, etron kann nur JPG/PNG → Bildart am Dateianfang erkennen (auch WebP/GIF/AVIF) und in PNG umwandeln
+const artImgSniff = b64 => { try{ const h=atob(String(b64).slice(0,24)); if(h.slice(0,4)==="RIFF"&&h.slice(8,12)==="WEBP") return "image/webp"; if(h.slice(0,4)==="GIF8") return "image/gif"; if(h.slice(4,8)==="ftyp"&&/^avi[fs]$/.test(h.slice(8,12))) return "image/avif"; return ""; }catch(e){ return ""; } };
+async function artImgDecode(blob){ try{ return await createImageBitmap(blob); }catch(e){ /* zweiter Weg: über ein Bild-Element */ }
+  const u=URL.createObjectURL(blob); try{ const im=new Image(); im.decoding="async"; im.src=u; await im.decode(); if(!im.naturalWidth) throw new Error("leer"); return im; } finally{ setTimeout(()=>URL.revokeObjectURL(u),1000); } }
+async function artImgConvert(b64, type){ type=String(type||""); ART.imgType=type; if(artImgKind(b64)) return b64; const typ=artImgSniff(b64)||(/^image\//.test(type)?type:"image/webp"), nm=typ.replace(/^image\//,"");
+  try{ const bin=Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0)); const bmp=await artImgDecode(new Blob([bin],{type:typ})); const W=bmp.width||bmp.naturalWidth, H=bmp.height||bmp.naturalHeight;
+    const k=Math.min(1,1920/Math.max(W,H)), cv=document.createElement("canvas"); cv.width=Math.round(W*k); cv.height=Math.round(H*k); const g=cv.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,cv.width,cv.height); g.drawImage(bmp,0,0,cv.width,cv.height);
+    const out=cv.toDataURL("image/png").split(",")[1]; if(!artImgKind(out)) throw new Error("leer"); ART.imgType=nm+" → png"; return out; }
+  catch(e){ ART.imgErr=`Bild (${nm||"?"}) nicht in JPG/PNG umwandelbar`; dlog("WARN",ART.imgErr); return null; } }
 async function artImage(url){ ART.imgErr=""; if(!url) return null; { const dm=String(url).match(/^data:(image\/[a-z]+);base64,([A-Za-z0-9+/=]+)$/); if(dm) return await artImgConvert(dm[2],dm[1]); } /* eigenes Bild (Tommy, 30.11.) */ if(/^gwimg:/.test(url)) return artGwImage(url.slice(6)); let host=""; try{ host=new URL(url).host; }catch(e){}
   try{ let r=await extSend({type:"img",url}); if(!r?.b64&&/heomedia\.com\/img\/[a-z]+\/x_/i.test(url)) r=await extSend({type:"img",url:url.replace(/\/x_/,"/d_")}); if(r?.b64) return await artImgConvert(r.b64, r.type); ART.imgErr=`Bild von ${host} nicht ladbar: ${r?.error||"?"}`; }catch(e){ ART.imgErr=`Bild von ${host} nicht ladbar`; } dlog("WARN",ART.imgErr); return null; }
 
@@ -3394,10 +3405,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(4[3-9]|[5-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(4[6-9]|[5-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire-, Asmodee- und Burst-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.43 (jetzt: ${esc(ext)}; neu: Produkt- und Webshop-Kategorie direkt im Prüffeld wählen, ohne beide kein Anlegen). <a href="download/erweiterung-1.43.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire-, Asmodee- und Burst-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.46 (jetzt: ${esc(ext)}; neu: Amigo-Bilder im Format AVIF werden geladen und in PNG umgewandelt, Amigo-Galerie). <a href="download/erweiterung-1.46.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -3697,7 +3708,8 @@ async function artAutoUpdate(url,P,it,put){ const v=P.vals; try{ await put({ok:f
     const pick=new Set((Array.isArray(it.pick)?it.pick:[]).map(String)); const uv={...v,...artUpdNames(v)};
     const img=pick.has("img")&&P.img?await artImage(P.img):null, gallery=pick.has("gal")?await artGalleryB64(v.imgs):[];
     const d=await etronCall("art_update",{...uv,id:P.exist.id,pick:[...pick],hasImg:!!P.img,...(img?{image:img}:{}),...(gallery.length?{gallery}:{})});
-    return put({ok:true,msg:`✓ „${P.exist.name}“ ergänzt: ${d.changes?.join(", ")||"nichts geändert"}${d.skip?.length?` (nicht: ${d.skip.join(" · ")})`:""}.`,link:d.link||""}); }
+    /* vb-v316: Grund nennen statt nur „Bild: nicht ladbar“ */ const sk=(d.skip||[]).map(x=>/^Bild: nicht ladbar$/.test(x)&&ART.imgErr?"Bild: "+ART.imgErr:x);
+    return put({ok:true,msg:`✓ „${P.exist.name}“ ergänzt: ${d.changes?.join(", ")||"nichts geändert"}${sk.length?` (nicht: ${sk.join(" · ")})`:""}.`,link:d.link||""}); }
   catch(e){ return put({ok:false,msg:"Fehler beim Ergänzen: "+String(e.message||e).slice(0,200)}); } }
 async function artAutoCreate(url,P,put){ const {vals,miss}=P; try{
     await put({ok:false,done:false,msg:"lege an"}); const img=P.img?await artImage(P.img):null; const res=await artCreate(vals,img);
@@ -3705,7 +3717,7 @@ async function artAutoCreate(url,P,put){ const {vals,miss}=P; try{
     dlog("INFO",`Direkt angelegt: ID ${res.id}`);
     const vt=vals.vk!=null&&vals.ek!=null?(()=>{ const net=vals.vk/1.2, m=net-vals.ek; return `, Marge ${String(r2(m)).replace(".",",")} € (${Math.round(m/net*100)} %)`; })():"";
     const cn=(ART.lists?.cat||[]).find(x=>String(x.id)===String(vals.categ))?.name||"", pn=String(vals.pub||"").split(",").map(id=>(ART.lists?.pub||[]).find(x=>String(x.id)===id)?.name).filter(Boolean).join(" + ");
-    return put({ok:true,msg:`✓ In etron angelegt: „${vals.name}“ (ID ${res.id}${res.code?", Art.-Nr. "+res.code:""}), VK ${String(vals.vk).replace(".",",")} €${vt}${img?", mit Bild":", ohne Bild"}${cn?", Kategorie "+cn:""}${pn?", Webshop "+pn:", ohne Webshop-Kategorie"}${vals.publish?", veröffentlicht":", nicht veröffentlicht"}${vals.oos?", Verkauf auch wenn nicht vorrätig":""}${miss.length?". Ohne: "+miss.join(", "):""}.${artAttrNote(res)}`,link:res.link||""}); }
+    return put({ok:true,msg:`✓ In etron angelegt: „${vals.name}“ (ID ${res.id}${res.code?", Art.-Nr. "+res.code:""}), VK ${String(vals.vk).replace(".",",")} €${vt}${img?`, mit Bild${res.galN?` + ${res.galN} Galeriebilder`:""}`:P.img?`, ohne Bild (${ART.imgErr||"nicht ladbar"})`:", ohne Bild (keins auf der Seite gefunden)"}${cn?", Kategorie "+cn:""}${pn?", Webshop "+pn:", ohne Webshop-Kategorie"}${vals.publish?", veröffentlicht":", nicht veröffentlicht"}${vals.oos?", Verkauf auch wenn nicht vorrätig":""}${miss.length?". Ohne: "+miss.join(", "):""}.${artAttrNote(res)}`,link:res.link||""}); }
   catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); } }
 // Blackfire-Suche (Erweiterung 1.13): erst EAN, dann Lieferanten-Nr.; Treffer mit passender EAN/Nr. bevorzugen
 async function artBfFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"&&!/^1\.(1[3-9]|[2-9]\d)/.test(ext)) throw new Error("Für die Blackfire-Suche braucht es Erweiterung 1.13.");
