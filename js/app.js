@@ -2985,6 +2985,8 @@ const CG_DE_ID = 18753, CG_DE_NAME = "Cube Golem Deutschland GmbH & Co. KG";
 const isCubeDe = u => /^https:\/\/(www\.)?cubegolem\.de\/product\//i.test(String(u||""));
 function artPickCgDe(){ const all=(ART.lists?.sup||[]).concat(ART.supX||[]); let h=all.find(x=>+x.id===CG_DE_ID)||all.find(x=>/cube\s*golem.*deutschland/i.test(x.name));
   if(!h){ h={id:CG_DE_ID,name:CG_DE_NAME}; ART.supX=(ART.supX||[]).concat([h]); } ART.f.supplier=String(h.id); artDefSave({supplier:ART.f.supplier}); return true; }
+// vb-v317 (Tommy, 10.12.: Rarity Collection V bekam die Display-EAN auch am Booster): Booster-EAN nur, wenn gültig und anders als die Display-EAN, sonst leer
+const artBoosterEan = (b, d) => { b=String(b||"").replace(/\D/g,""); return /^\d{8,14}$/.test(b)&&b!==String(d||"").replace(/\D/g,"")?b:""; };
 // Verpackungseinheit: „Name;Calculation;Qty;EAN;SKU\nBooster";"divided";30;"5010996444950";"";“ (Anführungszeichen im Export unvollständig → selbst zerlegen)
 function cgVe(t){ const L=String(t||"").split(/\r?\n/).map(l=>l.split(";").map(x=>x.replace(/^\s*"+|"+\s*$/g,"").trim())); if(L.length<2||!/^name$/i.test(L[0][0]||"")) return [];
   const h=L[0].map(x=>x.toLowerCase()), ix=n=>h.indexOf(n); return L.slice(1).map(r=>({name:r[ix("name")]||"",calc:(r[ix("calculation")]||"").toLowerCase(),n:parseInt(r[ix("qty")],10)||0,ean:String(r[ix("ean")]||"").replace(/\D/g,""),sku:ix("sku")>=0?String(r[ix("sku")]||"").trim():""})).filter(x=>x.name&&x.n>0); }
@@ -3010,7 +3012,7 @@ function cgParse(rows){ const H=((rows&&rows[0])||[]).map(x=>String(x??"").trim(
     const row={...base,name,supcode:g(r,"sku"),ean:g(r,"ean").replace(/\D/g,""),ek,ekList,disc,img:imgs[0]||"",imgs};
     // Booster-Display: Set aus N Boostern, Booster-Zeile mit eigener EAN aus der Verpackungseinheit (EK/Listenpreis ÷ N)
     if(div&&/booster/i.test(div.name)&&div.n>1){ row.dispN=div.n; out.push(row); const bi=imgs.filter(u=>{ const f=u.split("/").pop(); return /bstr|pck|pack/i.test(f)&&!/dspbx|display/i.test(f); });
-      /* Nummer (Tommy, 08.12.): eigene SKU aus der Verpackungseinheit, sonst dieselbe wie das Display */ out.push({...base,name:artBoosterName(name),supcode:div.sku||g(r,"sku"),ean:div.ean,ek:ek!=null?r2(ek/div.n):null,ekList:ekList!=null?r2(ekList/div.n):null,disc,desc:"",img:bi[0]||"",imgs:bi,boosterOf:name}); continue; } /* Langtext des Displays passt nicht zum Booster → leer lassen */
+      /* Nummer (Tommy, 08.12.): eigene SKU aus der Verpackungseinheit, sonst dieselbe wie das Display */ const bEan=artBoosterEan(div.ean,row.ean); out.push({...base,name:artBoosterName(name),supcode:div.sku||g(r,"sku"),ean:bEan,...(div.ean&&!bEan?{st:`<span class="muted">Booster-EAN aus der Verpackungseinheit (${esc(div.ean)}) ${div.ean===row.ean?"ist die Display-EAN":"ist ungültig"}: leer gelassen</span> `}:{}),ek:ek!=null?r2(ek/div.n):null,ekList:ekList!=null?r2(ekList/div.n):null,disc,desc:"",img:bi[0]||"",imgs:bi,boosterOf:name}); continue; } /* Langtext des Displays passt nicht zum Booster → leer lassen */
     // Decks/Scene Boxes (Tommy, 07.12.): immer Einzelstück (EK ÷ N, Mindestmenge N, ohne EAN) – macht die Liste über „(4 Decks)“/„(4 Boxes)“ im Namen
     if(div&&div.n>1&&artPackN(name)!==div.n) row.st=`<span class="bad">Verpackungseinheit ${esc(div.name)} ÷ ${div.n}, im Namen keine Anzahl erkannt: bitte „(${div.n} Decks)“ o. ä. im Namen ergänzen</span> `;
     // Sprache im Namen („- EN“/„- DE“) gegen Spalte „Sprache“ (Tommy, 07.12.: Langtext muss zur Produktsprache passen)
@@ -3795,7 +3797,7 @@ async function artSetRead(q){ try{ const r=await etronCall("art_bom_ref",{q}); c
   catch(e){ return `<span class="bad">✗ ${esc(e.message||e)}</span>`; } }
 // Booster zum Display anlegen (oder vorhandenen per EAN nehmen) und das Display als Set daraus aufbauen
 async function artBoosterSet(vals, disp, img, o){ const f=ART.f; o=o||{n:f.dispN,name:f.bName,ean:f.bEan,vk:f.bVk}; const n=parseInt(o.n,10); if(!(n>1)) return " Booster nicht angelegt: Anzahl Booster fehlt.";
-  const bv={...vals, imgs:null, name:String(o.name||"").trim()||artBoosterName(vals.name), ean:String(o.ean||"").replace(/\D/g,""), supcode:"", code:"", ekList:null, disc:null,
+  const bv={...vals, imgs:null, name:String(o.name||"").trim()||artBoosterName(vals.name), ean:artBoosterEan(o.ean,vals.ean), supcode:"", code:"", ekList:null, disc:null,
     ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(o.vk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), supplier:"" };
   let bid=o.id||null, msg=o.id?` Booster: ${esc(bv.name)} (ID ${o.id}).`:"";
   try{ if(!bid&&bv.ean){ const [d]=await artDupes([bv]); const h=artHard(d)[0]; if(h){ bid=h.id; msg=` Booster gab es schon (${esc(h.name)}, ID ${h.id}${artLink(h.id)}).`; } }
@@ -4545,6 +4547,10 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
     const cnt={}; for(const r of todo){ const v={...artVals({}),pub:[r.pub,r.pub2].filter(Boolean).join(","),deName:r.deName||"",deField:r.deField||"",categ:r.categ||"",name:r.name,ean:r.ean||"",supcode:r.supcode||"",mfr:r.mfrNo||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,desc:r.desc||""}; 
       r.miss=artMissing(v,!!r.img||r.zimg!=null); if(r.cg&&r.boosterOf) r.miss=r.miss.filter(m=>m!=="Bild"&&m!=="Langtext"&&m!=="EAN"); /* Cubegolem-Booster (Tommy, 08.12.): Bild/Langtext bewusst leer, EAN vergibt etron */ for(const m of r.miss) cnt[m]=(cnt[m]||0)+1; }
     if(Object.keys(cnt).length&&!L.catOk){ L.catOk=true; drawArtList(); return toast(`Achtung, es fehlt: ${Object.entries(cnt).map(([k,n])=>`${k} (${n}×)`).join(", ")}. Details in der Spalte Status. Bitte ergänzen oder noch einmal klicken, um trotzdem anzulegen.`,9000); }
+    // vb-v317: Booster mit der EAN seines Displays → EAN leeren; dieselbe EAN in zwei angehakten Zeilen → nichts anlegen
+    for(const b of todo){ const d=L.rows.find(x=>x!==b&&parseInt(x.dispN,10)>1&&(b.boosterOf===x.name||artIsBoosterOf(b.name,x.name))); if(d&&b.ean&&b.ean===String(d.ean||"")){ b.ean=""; b.st=`<span class="muted">Booster hatte die Display-EAN ${esc(d.ean)}: leer gelassen</span> `; } }
+    { const effEan=r=>!r.ean||artNoEan(r.name)||artVarList(r).length||artPackN(r.name)>1?"":String(r.ean), by={}; for(const r of todo){ const e=effEan(r); if(e) (by[e]=by[e]||[]).push(r); }
+      const dd=Object.entries(by).filter(([,a])=>a.length>1); if(dd.length){ for(const [e,a] of dd) for(const r of a) r.st=`<span class="bad">EAN ${esc(e)} steht in ${a.length} angehakten Zeilen (${a.map(x=>"„"+esc(x.name)+"“").join(", ")}). Bitte bei der falschen Zeile die EAN leeren.</span> `; drawArtList(); return toast(`Nichts angelegt: ${dd.length} EAN(s) stehen in mehreren angehakten Zeilen (siehe Status, rot).`,9000); } }
     L.busy=true; L.stop=false; drawArtList(); let ok=0, bad=0; const isD=r=>parseInt(r.dispN,10)>1; todo.sort((a,b)=>isD(a)-isD(b));
     // Booster-EK/VK aus dem Display ÷ N, wenn beim Booster nichts eingetragen ist (Tommy, 28.11.)
     for(const d of todo.filter(isD)){ const n=parseInt(d.dispN,10), b=L.rows.find(x=>x!==d&&artIsBoosterOf(x.name,d.name)); if(!b) continue; if(b.ek==null&&d.ek!=null) b.ek=r2(d.ek/n); if(b.vk==null&&d.vk!=null) b.vk=vkRound(r2(d.vk/n)); }
@@ -4561,7 +4567,10 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
         if(isD(r)){ const b=L.rows.find(x=>x!==r&&artIsBoosterOf(x.name,r.name)); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
           note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
         r.done=true; r.on=false; r.st=`<span class="ok">✓ angelegt${res.code?" als "+esc(res.code):""}</span>${img?"":` <span class="muted">${r.img?esc(ART.imgErr):"kein Bild gefunden"}</span>`} <a href="${esc(res.link||"")}" target="_blank" rel="noopener">in etron öffnen</a>${note}${artPreBtn(res.id,res.code,r.name,r.vk,r.release)} `; ok++; }
-      catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; bad++; }
+      catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; bad++;
+        // vb-v317: etron hat trotz Fehlermeldung schon angelegt? Dann nicht als „neu“ stehen lassen (sonst entsteht beim nächsten Versuch eine Dublette)
+        if(!r.done&&(r.ean||r.supcode)){ try{ const old=new Set(artHard(r.dup).map(x=>x.id)), [d]=await artDupes([{...r,code:""}]); const h=artHard(d).find(x=>!old.has(x.id)&&norm(x.name)===norm(r.name));
+          if(h){ r.done=true; r.on=false; r.resId=h.id; r.st+=`<span class="bad">etron hat den Artikel trotzdem angelegt: ${esc(h.name)} (ID ${h.id}${h.code?", "+esc(h.code):""})${artLink(h.id,h.product_tmpl_id)}. Bitte in etron prüfen (EAN, Lieferant)${isD(r)?", Set über „Displays als Set nachtragen“ einrichten":""}.</span> `; } }catch(e2){} } }
       drawArtList(); }
     dlog("INFO",`Artikel-Liste: ${ok} in etron angelegt, ${bad} Fehler`); L.busy=false; L.vkOk=false; L.catOk=false; drawArtList(); toast(`${ok} Artikel angelegt${bad?`, ${bad} mit Fehler (siehe Status)`:""}.`,6000); };
 }
