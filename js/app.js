@@ -1872,7 +1872,7 @@ function heoMap(j,nr){ const A=x=>Array.isArray(x)?x:null; const em=j&&j._embedd
   { const r=heoTxt(g(/^(releasedate|release|firstdeliverydate|firstsalesdate|erstverkaufstag|streetdate|launchdate|availablefrom|expecteddeliverydate|deliverydate|eta)$/i)), m=r.match(/\d{4}-\d{2}-\d{2}/), m2=r.match(/\d{1,2}\.\d{1,2}\.\d{4}/); o.release=m?m[0]:m2?isoFix(m2[0]):""; }
   o.desc=heoTxt(g(/^(longdescription|description|descriptions|descriptiontext|longtext|text|beschreibung)$/i)).trim().slice(0,4000);
   { const mk=(Array.isArray(p.manufacturers)&&p.manufacturers.length?heoTxt(p.manufacturers[0].translations||p.manufacturers[0]):heoTxt(g(/^(manufacturer|manufacturername|brand|brandname|hersteller|label)$/i))).trim(); if(mk&&mk.length<60) o.maker=mk; }
-  { const gm=Array.isArray(p.gpsrManufacturers)&&p.gpsrManufacturers[0]; if(gm&&gm.company) o.gpsrName=String(gm.company).trim().slice(0,80); if(gm) o.mfrAddr=artMfrObj(gm); }
+  { const gm=Array.isArray(p.gpsrManufacturers)&&p.gpsrManufacturers[0]; if(gm&&gm.company) o.gpsrName=String(gm.company).trim().slice(0,80); if(gm) o.mfrAddr=artMfrObj(gm); /* EU-Importeur hat Vorrang (Tommy, 10.12.), falls die heo-Schnittstelle einen liefert */ const gi=(Array.isArray(p.gpsrImporters)&&p.gpsrImporters[0])||p.gpsrImporter||(Array.isArray(p.importers)&&p.importers[0])||null; const ia=gi&&artMfrObj(gi); if(ia){ o.mfrAddr=ia; o.gpsrName=ia.name.slice(0,80); } }
   if(p.isEndOfLife===true) o.eol=true; if(p.preorderDeadline) o.preDl=String(p.preorderDeadline).slice(0,10);
   o.pairs=[...(o.staffel?[["Staffel (nur Hinweis)",o.staffel]]:[]),...(o.eol?[["heo","läuft aus (End of Life)"]]:[]),...(o.preDl?[["Vorbestellfrist",o.preDl]]:[]),...(o.eanOld?[["alte EAN (heo-Archiv)",o.eanOld.join(", ")]]:[]),...(o.gpsrName?[["GPSR Hersteller",o.gpsrName]]:[])];
   const im=heoImgs(p); o.img=(im.find(u=>/\/x_/i.test(u))||im[0]||`https://www.heomedia.com/img/nrm/x_${code.toLowerCase()}.jpg`).replace(/(heomedia\.com\/img\/[a-z]+\/)[a-z]_([a-z0-9-]+\.jpg)/i,"$1x_$2"); o.imgCount=im.length;
@@ -3371,7 +3371,7 @@ function artParseAsm(o,T,d){ const a=d.asm||{}, flat=T.replace(/[ \t ]+/g," "),
   const rl=get(/^(release|erscheint|erscheinungs)/)||(flat.match(/Release\s*:?\s*([^\n]{3,30})/i)||[])[1]||""; const rr=artAsmRelease(rl); if(rr) o.release=rr;
   const lang=artAsmLang(get(/^sprache/)); o.lang=lang; if(o.name&&lang&&!/\s-\s(DE|EN|FR)(\/[A-Z]{2})*$/.test(o.name)) o.name=`${o.name.trim()} - ${lang}`;
   const vl=get(/^verlag|^hersteller/); if(vl) o.maker=vl; o.attrs=artAsmAttrs(get); o.board=o.attrs.some(x=>x.a==="Spieleranzahl")||/brettspiel|kartenspiel|familienspiel|kennerspiel|partyspiel/i.test(get(/^produktvariante|^kategorie/)+" "+(a.desc||"").slice(-300));
-  if(a.desc&&a.desc.length>30) o.desc=a.desc; o.gpsr=String(a.gpsr||""); o.gpsrName=artAsmGpsrName(o.gpsr); o.mfrAddr=o.gpsrName?artMfrParse(o.gpsr,o.gpsrName):null;
+  if(a.desc&&a.desc.length>30) o.desc=a.desc; o.gpsr=String(a.gpsr||""); { const G=artGpsrPick(o.gpsr); /* EU-Importeur vor Hersteller (Tommy, 10.12.) */ if(G){ o.gpsrName=G.name.slice(0,80); o.mfrAddr=G; } else { o.gpsrName=artAsmGpsrName(o.gpsr); o.mfrAddr=o.gpsrName?artMfrParse(o.gpsr,o.gpsrName):null; } }
   o.pairs=[...(a.pairs||[]).map(([k,v])=>[String(k),String(v)]),...(o.staffel?[["Staffel",o.staffel]]:[]),...(o.gpsrName?[["GPSR",o.gpsrName]]:[])].slice(0,60);
   // Bild: Galerie-Bild mit „/catalog/product/“ bevorzugen
   const im=(d.imgs||[]).find(x=>x&&/\/catalog\/product\//.test(x.u)&&!/placeholder/i.test(x.u)); if(im) o.img=im.u;
@@ -3681,6 +3681,17 @@ function artMfrParse(txt, nameHint){ let L=String(txt||"").split(/\r?\n/).map(x=
     if(!o.zip&&!o.street&&/\d/.test(x)&&x.length<=80){ o.street=x; continue; }
     if(o.zip&&!o.country&&!/\d/.test(x)&&x.length<=40){ o.country=x; continue; } }
   return o.name&&(o.street||o.city||o.web||o.email)?o:null; }
+// GPSR-Tabelle mit Blöcken „Angaben Hersteller“ / „Angaben EU-Importeur“ (Asmodee): Feld je Zeile („Name<Tab>…“, „Name: …“ oder Wert in der nächsten Zeile).
+// Regel (Tommy, 10.12.): gibt es einen EU-Importeur, ist IMMER er die Verantwortliche Person, sonst der Hersteller
+const ART_GK=[["name",/^(name|firma|firmenname|company)$/i],["street",/^(stra(ß|ss)e(\/postfach)?|postfach|adresse|anschrift|street|address)$/i],["zip",/^(postleitzahl|plz|zip|postal ?code)$/i],["city",/^(ort|stadt|city|town)$/i],["country",/^(land|country)$/i],["web",/^(homepage|website|webseite|internet|url|web)$/i],["email",/^(e-?mail|email)$/i]];
+function artGpsrBlocks(txt){ const L=String(txt||"").split(/\r?\n/).map(x=>x.replace(/\[([^\]]*)\]\([^)]*\)/g,"$1").trim()).filter(Boolean), B={}; let cur=null;
+  for(let i=0;i<L.length;i++){ const x=L[i]; const h=x.match(/^(?:angaben\s+(?:zum\s+|zur\s+|des\s+|der\s+)?)?(eu-?\s?importeur|importeur|einführer|hersteller|inverkehrbringer|verantwortliche person)\s*:?$/i)||x.match(/^angaben\s+(eu-?\s?importeur|importeur|hersteller)/i);
+    if(h){ cur=/import|einführ/i.test(h[1])?"imp":/verantwort|inverkehr/i.test(h[1])?"resp":"mfr"; B[cur]=B[cur]||{}; continue; } if(!cur) continue;
+    const m=x.match(/^([^\t:]{2,30})(?:\t+|:\s*)(.*)$/), key=(m?m[1]:x).trim(), K=ART_GK.find(([,re])=>re.test(key)); if(!K) continue;
+    let v=m?m[2].trim():""; if(!m&&L[i+1]&&!ART_GK.some(([,re])=>re.test(L[i+1]))&&!/^angaben\b/i.test(L[i+1])){ v=L[i+1]; i++; } if(v&&!B[cur][K[0]]) B[cur][K[0]]=v.slice(0,150); }
+  const fix=o=>{ if(!o||!o.name) return null; const r={name:o.name,street:o.street||"",zip:o.zip||"",city:o.city||"",country:o.country||"",web:o.web||"",email:o.email||""}; if(r.web&&!/^https?:\/\//i.test(r.web)) r.web="https://"+r.web.replace(/^\/+/,""); if(!/@/.test(r.email)) r.email=""; return r; };
+  return {imp:fix(B.imp),resp:fix(B.resp),mfr:fix(B.mfr)}; }
+const artGpsrPick = txt => { const G=artGpsrBlocks(txt); return G.imp||G.resp||G.mfr||null; };
 // heo: gpsrManufacturers[0] als Objekt (Feldnamen unbekannt → nach üblichen Namen suchen, auch in address)
 function artMfrObj(gm){ if(!gm||typeof gm!=="object") return null; const E=[...Object.entries(gm),...(gm.address&&typeof gm.address==="object"?Object.entries(gm.address):[])];
   const S=re=>{ for(const [k,v] of E) if(re.test(k)&&v!=null&&typeof v!=="object") return String(v).trim(); return ""; };
