@@ -1347,7 +1347,9 @@ const EW_ACTIONS = {
           if(bad.length){ const l0=lines.find(x=>x.id===t0(bad[0].supplier_id))||lines[0]; opt("opr","Nachbestellregel: Lieferant ersetzen",pn(l0)||"erste Einkaufszeile",b.supName||"Lieferant",{},false,{opr:{ids:bad.map(x=>x.id),sup}}); } } }
       catch(e){ skip.push("Nachbestellregel nicht lesbar ("+String(e.message||e).slice(0,60)+")"); } } }
     const outO=O.map(({w,sel,seller,...o})=>o);
-    if(b.dry) return {changes:O.filter(o=>o.def).map(o=>o.lab),opts:outO,skip,name:ewStr(t.name,120)};
+    /* vb-v319 (Tommy, 10.12.): aktuelle Kategorien/GPSR fürs Prüffeld (vorausgefüllt statt „keine“) */
+    const cur={categ:t0(t.categ_id)||null,categName:Array.isArray(t.categ_id)?ewStr(t.categ_id[1],120):"",pub:fn(M.pub)&&Array.isArray(t[fn(M.pub)])?t[fn(M.pub)].map(x=>Array.isArray(x)?x[0]:x).filter(Boolean).slice(0,6):[],resp:fn(M.resp)&&Array.isArray(t[fn(M.resp)])?{id:t[fn(M.resp)][0],name:ewStr(t[fn(M.resp)][1],120)}:null};
+    if(b.dry) return {changes:O.filter(o=>o.def).map(o=>o.lab),opts:outO,skip,name:ewStr(t.name,120),cur};
     const pick=Array.isArray(b.pick)?new Set(b.pick.map(String)):null; const chosen=O.filter(o=>pick?pick.has(o.k):o.def);
     const v={}, sels=new Map(), ch=[]; let gal=null, opR=null, mainO=null;
     for(const o of chosen){ if(o.img){ if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)){ v.image_1920=b.image; ch.push(o.lab); } else skip.push("Bild: nicht ladbar"); continue; }
@@ -3742,7 +3744,12 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
       if(!/^1\.(4[2-9]|[5-9]\d)/.test(String(S.extOk||""))) return cg?cg.toList(`Gibt es in etron schon: „${h[0].name}“. Was fehlt oder abweicht, zeigt die App mit Haken (Liste geöffnet).`):put({ok:false,msg:`Gibt es in etron schon: „${h[0].name}“ (ID ${h[0].id}, ${h[0].why||"gleiche Nummer/EAN"}). Nichts angelegt.`,link});
       await put({ok:false,done:false,msg:"vergleiche mit etron"}); const uv={...vals,...artUpdNames(vals)}; const d=await etronCall("art_update",{...uv,id:h[0].id,dry:true,hasImg:!!f.img,galN:artGalN(uv)});
       const P={exist:{id:+h[0].id,name:h[0].name},vals,img:f.img||"",miss:[],t:Date.now(),respNew:f.respNew||null}; (ART.autoPend=ART.autoPend||{})[url]=P;
-      return put({ok:false,done:true,preview:{...artAutoPv(vals,f),exists:{id:+h[0].id,name:String(h[0].name||""),why:h[0].why||"",link},opts:(d.opts||[]).map(o=>({k:o.k,lab:o.lab,cur:o.cur,neu:o.neu,def:!!o.def})),skip:(d.skip||[]).slice(0,4)},msg:"Gibt es schon: bitte Abweichungen anhaken und „Übernehmen“ klicken."}); }
+      /* vb-v319 (Tommy, 10.12.): Kategorien/GPSR mit den etron-Werten vorausfüllen; nur leere Felder bekommen den Vorschlag. Abweichungs-Haken dafür entfallen (Änderung über die Auswahl) */
+      const C=d.cur||{}, hasC=!!C.categ, hasP=(C.pub||[]).length>0, hasR=!!(C.resp&&C.resp.id);
+      if(hasR){ P.respNew=null; f.respNew=null; f.respSim=[]; } const pv0=artAutoPv(vals,f); if(hasR&&!pv0.resps.some(x=>+x.id===+C.resp.id)) pv0.resps=[{id:+C.resp.id,name:C.resp.name||"ID "+C.resp.id},...pv0.resps];
+      if(hasC) pv0.categ=String(C.categ); if(hasP){ pv0.pub=String(C.pub[0]); pv0.pub2=C.pub[1]?String(C.pub[1]):""; } if(hasR) pv0.resp=String(C.resp.id);
+      const dropK=k=>(k==="categ"&&hasC)||((k==="pub"||k==="pubx")&&hasP)||(k==="resp"&&hasR);
+      return put({ok:false,done:true,preview:{...pv0,exists:{id:+h[0].id,name:String(h[0].name||""),why:h[0].why||"",link},opts:(d.opts||[]).filter(o=>!dropK(o.k)).map(o=>({k:o.k,lab:o.lab,cur:o.cur,neu:o.neu,def:!!o.def})),skip:(d.skip||[]).filter(x=>!/keine gewählt/.test(x)).slice(0,4)},msg:"Gibt es schon: bitte Abweichungen anhaken und „Übernehmen“ klicken."}); }
     // Prüfung vor dem Anlegen (Tommy, 30.11.): Kategorien auf der Lieferantenseite zeigen, dort korrigieren, dann „Jetzt anlegen“
     const P={vals,img:f.img||"",miss,t:Date.now(),respNew:f.respNew||null}; if(it.confirm||!pvOk){ /* Erweiterung vor 1.25 kann das Prüffeld nicht zeigen: direkt anlegen */ artAutoApply(P,it); const km=pvOk?artCatMiss(P.vals):[]; if(km.length){ (ART.autoPend=ART.autoPend||{})[url]=P; return put({ok:false,msg:`Es fehlt: ${km.join(", ")}. Bitte im Prüffeld wählen und nochmal „In etron anlegen“ klicken.`}); } return await artAutoCreate(url,P,put); }
     (ART.autoPend=ART.autoPend||{})[url]=P;
