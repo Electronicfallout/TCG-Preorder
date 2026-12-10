@@ -116,6 +116,14 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
       let s = ''; for (let i = 0; i < buf.length; i += 32768) s += String.fromCharCode.apply(null, buf.subarray(i, i + 32768)); reply({ b64: btoa(s), type: typ }); })
       .catch((e) => reply({ error: String(e && e.message || e) })); return true;
   }
+  // 1.48: Marktpreise (Siren Games, Fantasywelt) für die App
+  if (msg && msg.type === 'mktfind') { mkRun(msg.ean, msg.sku, !!msg.force).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true; }
+  // 1.48: heo-UVP und Burst-VK von der App für die Asmodee-Seite
+  if (msg && msg.type === 'mkt_put') { if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
+  const P = (x) => x && typeof x === 'object' && Number(x.price) > 0 ? { price: Math.round(Number(x.price) * 100) / 100, nr: String(x.nr || '').slice(0, 40), url: typeof x.url === 'string' && /^https:\/\//.test(x.url) ? x.url.slice(0, 300) : '' } : null;
+  (async () => { const o = (await chrome.storage.local.get('ma')).ma || {}; for (const k of Object.keys(o)) if (Date.now() - (o[k].t || 0) > 3600e3) delete o[k];
+    o[msg.url] = { heo: P(msg.heo), burst: P(msg.burst), heoNote: String(msg.heoNote || '').slice(0, 60), bsNote: String(msg.bsNote || '').slice(0, 60), t: Date.now() }; await chrome.storage.local.set({ ma: o }); reply({ ok: true }); })().catch((e) => reply({ error: String(e) })); return true;
+  }
   // 1.35: heo Retailer-API, nur lesen: Token holen (POST) und Katalog/Verfügbarkeit/Collections (nur GET). Bestellen geht damit nicht.
   const heoTok = typeof msg.url === 'string' && HEO_TOKEN.test(msg.url) && msg.method === 'POST', heoApi = typeof msg.url === 'string' && HEO_API.test(msg.url) && (msg.method || 'GET') === 'GET';
   if (!msg || msg.type !== 'fetch' || typeof msg.url !== 'string' || !(ALLOWED_URL.test(msg.url) || heoTok || heoApi)) { reply({ error: 'Adresse nicht erlaubt' }); return; }
@@ -423,3 +431,77 @@ function extract() {
   out.links = [...document.querySelectorAll('a[href]')].map((a) => ({ u: a.href, t: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80) })).filter((x) => /^https:/.test(x.u) && /product/i.test(x.u)).slice(0, 150);
   return out;
 }
+
+// ===== 1.48: Marktpreise (Tommy, 10.12.): Asmodee nennt keine UVP → Verkaufspreise bei Siren Games und Fantasywelt nur lesend nachschauen =====
+// Suche in einem Hintergrund-Tab (wie bei Asmodee), nacheinander, Treffer nur, wenn EAN oder Artikelnummer auf der Artikelseite stimmt.
+// Zeigt ein Shop eine Bot-Prüfung, wird nur gewartet (wie bei einem normalen Besuch); bleibt sie stehen, gibt es nur den Link. Ergebnis 7 Tage gemerkt.
+const MK_SHOPS = {
+  siren: { name: 'Siren Games', search: (q) => 'https://www.sirengames.at/de/search?page=search&page_action=query&desc=on&sdesc=on&keywords=' + encodeURIComponent(q), host: /(^|\.)sirengames\.at$/, by: ['sku', 'ean'] },
+  fw: { name: 'Fantasywelt', search: (q) => 'https://www.fantasywelt.de/search?sSearch=' + encodeURIComponent(q), host: /(^|\.)fantasywelt\.de$/, by: ['ean', 'sku'] }
+};
+const MK_DAYS = 7;
+let mkQ = Promise.resolve();
+// läuft in der Shop-Seite: Bot-Prüfung, Artikeldaten (JSON-LD/Microdata/Text) oder Trefferliste
+function mkPage(ean, sku) {
+  const T = (e) => (e && (e.innerText || e.textContent) || '').replace(/\s+/g, ' ').trim();
+  const body = document.body ? document.body.innerText || '' : '';
+  if (/just a moment|nur einen moment|attention required/i.test(document.title) || /sicherheitsüberprüfung wird durchgeführt|checking your browser|verify you are human/i.test(body.slice(0, 2000))) return { wall: true };
+  const num = (v) => { if (v == null) return null; if (typeof v === 'number') return v; const s = String(v).replace(/[^\d,.]/g, ''); if (!s) return null; const n = +(/,\d{1,2}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')); return isFinite(n) && n > 0 ? n : null; };
+  let ld = null; const walk = (j) => { if (!j || ld) return; if (Array.isArray(j)) { j.forEach(walk); return; } if (typeof j !== 'object') return; const t = [].concat(j['@type'] || []); if (t.includes('Product')) { ld = j; return; } if (j['@graph']) walk(j['@graph']); };
+  for (const s of document.querySelectorAll('script[type="application/ld+json"]')) { try { walk(JSON.parse(s.textContent)); } catch (e) {} }
+  const md = (p) => { const e = document.querySelector(`[itemprop="${p}"]`); return e ? (e.getAttribute('content') || T(e)) : ''; };
+  const of = ld && [].concat(ld.offers || [])[0];
+  let price = num(of && (of.price != null ? of.price : of.lowPrice)) || num(md('price'));
+  const gtin = String((ld && (ld.gtin13 || ld.gtin || ld.ean || ld.gtin14 || ld.gtin12)) || md('gtin13') || md('gtin') || '').replace(/\D/g, '');
+  const psku = String((ld && (ld.sku || ld.mpn)) || md('sku') || md('productID') || '').trim();
+  const isProduct = !!(ld || document.querySelector('[itemprop="price"],.product--detail-upper,.product-detail,.product-detail-buy'));
+  if (isProduct) {
+    // reduzierter Preis: alter Preis (UVP/statt/durchgestrichen) im ersten Preisblock
+    const box = document.querySelector('.product-price,.product--price,.product-detail-price-container,.price--container,.buybox--inner,.product-detail-buy') || document;
+    let old = null; for (const e of box.querySelectorAll('.price-old,.price--line-through,.price--discount,.list-price,.product-detail-list-price,[class*="pseudo" i],[class*="old-price" i],[class*="strike" i],del,s')) { const v = num((T(e).match(/\d{1,5}(?:\.\d{3})*,\d{2}|\d{1,5}\.\d{2}/) || [])[0]); if (v) { old = v; break; } }
+    if (!price) { const v = num((T(box).match(/\d{1,5}(?:\.\d{3})*,\d{2}/) || [])[0]); if (v) price = v; }
+    const html = document.documentElement.innerHTML;
+    const hasEan = !!ean && (gtin ? gtin.replace(/^0+/, '') === ean.replace(/^0+/, '') : new RegExp('(^|\\D)' + ean + '(\\D|$)').test(html));
+    const hasSku = !!sku && (psku.toUpperCase() === sku.toUpperCase() || new RegExp('(Art\\.?\\s*-?\\s*Nr\\.?|Artikelnummer|SKU|Hersteller-?Nr\\.?|MPN)[^<\\n]{0,20}?\\b' + sku.replace(/[^A-Za-z0-9]/g, '') + '\\b', 'i').test(body));
+    const avail = T(document.querySelector('.product-meta-info,.delivery--information,.product-delivery-information,[itemprop="availability"]')).slice(0, 60);
+    return { product: true, url: location.href.split('#')[0], title: String((ld && ld.name) || T(document.querySelector('h1'))).slice(0, 200), price, old: old && price && old > price + 0.004 ? old : null, hasEan, hasSku, avail, done: document.readyState === 'complete' };
+  }
+  const seen = new Set(), hits = [];
+  const add = (a) => { if (!a || !a.href || !/^https:/.test(a.href)) return; const u = a.href.split('#')[0]; if (seen.has(u) || /[?&](sSearch|keywords|page=search)|\/search\b|\/checkout|\/account|\/note|\/compare|\/widgets\//i.test(u)) return; seen.add(u); hits.push(u); };
+  if (/sirengames/.test(location.host)) [...document.querySelectorAll('a')].filter((a) => /^\s*mehr/i.test(T(a))).forEach(add);
+  else document.querySelectorAll('.product--box a.product--title,.product--box a.product--image,.product-box a.product-name,.product-box a.product-image-link,.product--info a[title]').forEach(add);
+  const none = /keine (artikel|ergebnisse|produkte|treffer)|nichts gefunden|no results|leider (keine|nichts)/i.test(body);
+  return { hits: hits.slice(0, 4), none, done: document.readyState === 'complete' };
+}
+async function mkWait(tabId, ean, sku, maxS) { let last = null;
+  for (let i = 0; i < maxS; i++) { await wait(1000); let res; try { [res] = await chrome.scripting.executeScript({ target: { tabId }, func: mkPage, args: [ean || '', sku || ''] }); } catch (e) { continue; }
+    const o = res && res.result; if (!o) continue; last = o; if (o.wall) continue; if (o.product && (o.done || o.price)) return o; if (!o.product && o.done && (o.hits.length || o.none || i >= 6)) return o; }
+  return last || { err: 'Zeitüberschreitung' }; }
+async function mkShop(key, ean, sku) { const S = MK_SHOPS[key]; const qs = S.by.map((b) => b === 'ean' ? ean : sku).filter((q) => q && String(q).length >= 4);
+  if (!qs.length) return { none: true, search: '' }; const search = S.search(qs[0]);
+  const tab = await chrome.tabs.create({ url: search, active: false });
+  try { let wall = false;
+    for (const q of qs) { if (q !== qs[0]) await chrome.tabs.update(tab.id, { url: S.search(q) }); const o = await mkWait(tab.id, ean, sku, 25);
+      if (o.wall) { wall = true; break; } if (o.err) continue;
+      const cands = o.product ? [o] : [];
+      for (const u of (o.hits || []).slice(0, 3)) { await chrome.tabs.update(tab.id, { url: u }); const p = await mkWait(tab.id, ean, sku, 20); if (p.wall) { wall = true; break; } if (p.product) { cands.push(p); if (p.hasEan || p.hasSku) break; } }
+      const hit = cands.find((p) => p.hasEan || p.hasSku);
+      if (hit) return { url: hit.url, title: hit.title, price: hit.price, old: hit.old, avail: hit.avail, by: hit.hasEan ? 'EAN' : 'Art.-Nr.', search };
+      if (wall) break; }
+    return wall ? { wall: true, search } : { none: true, search };
+  } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} } }
+async function mkFind(ean, sku, force) { ean = String(ean || '').replace(/\D/g, '').slice(0, 14); sku = String(sku || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 30); if (!ean && !sku) return { error: 'EAN oder Artikelnummer fehlt' };
+  const k = ean + '|' + sku.toUpperCase(), o = (await chrome.storage.local.get('mk')).mk || {}; for (const x of Object.keys(o)) if (Date.now() - (o[x].t || 0) > MK_DAYS * 86400e3) delete o[x];
+  if (!force && o[k] && Object.keys(MK_SHOPS).every((s) => o[k][s] && !o[k][s].err)) return { ...o[k], cached: true };
+  const r = { t: Date.now() }; for (const s of Object.keys(MK_SHOPS)) { try { r[s] = await mkShop(s, ean, sku); } catch (e) { r[s] = { err: String(e && e.message || e).slice(0, 160), search: MK_SHOPS[s].search(ean || sku) }; } }
+  const o2 = (await chrome.storage.local.get('mk')).mk || {}; o2[k] = r; const ks = Object.keys(o2); if (ks.length > 3000) for (const x of ks.sort((a, b) => o2[a].t - o2[b].t).slice(0, ks.length - 3000)) delete o2[x]; await chrome.storage.local.set({ mk: o2 }); return r; }
+const mkRun = (ean, sku, force) => { const p = mkQ.then(() => mkFind(ean, sku, force)); mkQ = p.catch(() => {}); return p; };
+// von der Asmodee-Seite (content.js): Shops direkt, heo-UVP und Burst-VK rechnet die App (Warteschlange, Modus „mkt“, Antwort über mkt_put)
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || sender.id !== chrome.runtime.id) return;
+  if (msg.type === 'mkt_req') { mkRun(msg.ean, msg.sku, !!msg.force).then(reply, (e) => reply({ error: String(e && e.message || e) }));
+    if (typeof msg.url === 'string' && PRODUCT_URL.test(msg.url)) (async () => { const q = (await chrome.storage.local.get('q')).q || []; if (!q.some((x) => x.url === msg.url && x.mode === 'mkt')) q.push({ url: msg.url, mode: 'mkt', ean: String(msg.ean || '').replace(/\D/g, '').slice(0, 14), sku: String(msg.sku || '').slice(0, 30), name: String(msg.name || '').slice(0, 200), t: Date.now() }); await chrome.storage.local.set({ q: q.slice(-200) });
+      const tabs = await chrome.tabs.query({ url: APP_URL + '*' }); const t = tabs[0]; if (t) { try { await chrome.scripting.executeScript({ target: { tabId: t.id }, world: 'MAIN', func: () => { if (window.vbExtKick) window.vbExtKick(); } }); } catch (e) {} } })().catch(() => {});
+    return true; }
+  if (msg.type === 'mkt_get' && typeof msg.url === 'string') { chrome.storage.local.get('ma').then((o) => reply(((o.ma || {})[msg.url]) || null), () => reply(null)); return true; }
+});

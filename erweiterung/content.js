@@ -150,6 +150,29 @@
       if (Date.now() - t0 > 180000) { btn.disabled = false; btn.textContent = old; note('Keine Rückmeldung von der App. Ist die App „TCG Vorbestellungen“ in Chrome offen?', false); return; }
       setTimeout(tick, 1500); });
     setTimeout(tick, 1500); };
+  // 1.48: EAN und SKU der Asmodee-Seite (Reiter „Weitere Informationen“)
+  const asmIds = () => { const g = (re) => { for (const td of document.querySelectorAll('td[data-th],th+td')) { const k = td.getAttribute('data-th') || ((td.previousElementSibling || {}).textContent || ''); if (re.test(k.trim())) return (td.textContent || '').trim(); } return ''; };
+    const t = document.body.innerText || ''; const ean = (g(/^(ean|gtin|barcode)/i) || (t.match(/\bEAN\s*:?\s*(\d{8,14})\b/i) || [])[1] || '').replace(/\D/g, '');
+    const sku = (g(/^(sku|artikelnummer)/i) || ((document.querySelector('[itemprop="sku"]') || {}).textContent) || (t.match(/\bSKU#?\s*:?\s*([A-Z0-9][A-Z0-9._-]{2,})/i) || [])[1] || '').trim().split(/\s/)[0]; return { ean, sku }; };
+  const half = (x) => Math.ceil(Math.round(x * 100) / 50 - 1e-9) / 2;
+  const mkLine = (mk, inp, out) => { const t = (tag, txt, css) => { const e = document.createElement(tag); if (txt) e.textContent = txt; if (css) e.style.cssText = css; return e; };
+    const go = t('a', 'Marktpreise zeigen', 'color:#1a5fb4;cursor:pointer;text-decoration:underline'); mk.appendChild(go);
+    const chip = (lab, x, extra) => { const w = t('span', '', 'display:inline-block;margin-right:8px'); w.appendChild(t('span', lab + ' ', 'color:#555'));
+      if (x && x.price) { const b = t('a', fmt(x.price) + ' €', 'color:#1a7f37;font-weight:600;cursor:pointer'); b.title = 'Klick: als VK übernehmen (' + fmt(half(x.price)) + ' €)'; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); inp.value = fmt(half(x.price)); marge(inp, out); }; w.appendChild(b);
+        if (x.old) w.appendChild(t('span', ' statt ' + fmt(x.old) + ' €', 'color:#888;text-decoration:line-through'));
+        if (x.url) { const l = t('a', ' ↗', 'color:#888;text-decoration:none'); l.href = x.url; l.target = '_blank'; l.rel = 'noopener'; l.title = 'Seite öffnen'; w.appendChild(l); } }
+      else { const l = t(extra && extra.search ? 'a' : 'span', extra && extra.txt || '–', 'color:#888'); if (extra && extra.search) { l.href = extra.search; l.target = '_blank'; l.rel = 'noopener'; } w.appendChild(l); }
+      return w; };
+    const shopTxt = (x) => !x ? { txt: '…' } : x.wall ? { txt: 'Bot-Prüfung, selbst ansehen', search: x.search } : x.err ? { txt: 'Fehler', search: x.search } : { txt: 'nicht gefunden', search: x.search };
+    const run = (force) => { const id = asmIds(); if (!id.ean && !id.sku) { mk.textContent = 'Marktpreise: keine EAN/SKU auf der Seite gefunden (Reiter „Weitere Informationen“).'; return; }
+      mk.textContent = '… suche Marktpreise (Siren Games, Fantasywelt, heo, Burst)'; let shops = null, app = null; const url = location.href.split('#')[0];
+      const draw = () => { mk.textContent = ''; mk.appendChild(t('span', 'Vergleich: ', 'font-weight:600'));
+        mk.appendChild(chip('heo-UVP', app && app.heo, { txt: app ? app.heoNote || 'keine' : '…' })); mk.appendChild(chip('Burst', app && app.burst, { txt: app ? app.bsNote || 'keine' : '…' }));
+        mk.appendChild(chip('Siren', shops && shops.siren && shops.siren.price ? shops.siren : null, shopTxt(shops && shops.siren))); mk.appendChild(chip('Fantasywelt', shops && shops.fw && shops.fw.price ? shops.fw : null, shopTxt(shops && shops.fw)));
+        const r = t('a', '↻', 'color:#888;cursor:pointer;margin-left:2px'); r.title = 'neu suchen (sonst 7 Tage gemerkt)'; r.onclick = (e) => { e.preventDefault(); run(true); }; mk.appendChild(r); };
+      chrome.runtime.sendMessage({ type: 'mkt_req', url, ean: id.ean, sku: id.sku, name: name(), force: !!force }, (r) => { shops = chrome.runtime.lastError || !r ? { siren: { err: 'keine Antwort' }, fw: { err: 'keine Antwort' } } : r.error ? { siren: { err: r.error }, fw: { err: r.error } } : r; draw(); });
+      const t0 = Date.now(), tick = () => chrome.runtime.sendMessage({ type: 'mkt_get', url }, (r) => { if (!chrome.runtime.lastError && r && r.t >= t0 - 1000) { app = r; draw(); return; } if (Date.now() - t0 > 20000) { app = { heoNote: 'App nicht offen', bsNote: 'App nicht offen' }; draw(); return; } setTimeout(tick, 1500); }); setTimeout(tick, 1200); draw(); };
+    go.onclick = (e) => { e.preventDefault(); e.stopPropagation(); run(false); }; };
   const show = () => {
     if (document.hidden) return; // Hintergrund-Tabs (Auslesen durch die App) bekommen keine Knöpfe
     // Asmodee: .html sind auch Kategorieseiten → nur mit „SKU#“ und Warenkorb-Knopf
@@ -168,6 +191,8 @@
     const out = document.createElement('div'); out.style.cssText = 'font-size:12px;margin-top:3px;white-space:nowrap';
     inp.addEventListener('input', () => marge(inp, out)); inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); box.querySelectorAll('button')[1].click(); } }); inp.addEventListener('keyup', (e) => e.stopPropagation());
     vb.appendChild(inp); vb.appendChild(out);
+    // 1.48 (Tommy, 10.12.): Asmodee nennt keine UVP → Vergleichspreise (heo-UVP, Burst, Siren Games, Fantasywelt); Klick übernimmt den Preis, aufgerundet auf ,50 bzw. ganze Euro
+    if (/asmodee\.de$/.test(location.host)) { const mk = document.createElement('div'); mk.style.cssText = 'font-size:12px;margin-top:4px;max-width:340px;white-space:normal;line-height:1.5'; vb.appendChild(mk); mkLine(mk, inp, out); }
     box.appendChild(vb); setTimeout(() => marge(inp, out), 300);
     box.appendChild(mk('Zur Liste', 'list', '#555'));
     box.appendChild(mk('In etron anlegen', 'one', '#1a7f37'));
