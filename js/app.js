@@ -965,6 +965,9 @@ async function extQueuePoll1(){ // Schalter „Direkt anlegen“ an die Erweiter
   // Vorschlag Webshop-Kategorie für die Auswahl am Knopf
   for(const x of it.filter(x=>x.mode==="guess")){ try{ if(!ART.lists||ART.lists.err) await artLoadLists(); await extSend({type:"guess_put",url:x.url,pub:artPubGuess(x.url,x.name)||""}); if(EXTQ.pubs!==ART.lists?.pub) EXTQ.pubs=null; }catch(e){} }
   it=it.filter(x=>x.mode!=="guess"); if(!it.length) return;
+  // vb-v320: Marktpreise für die Asmodee-Seite (Erweiterung 1.48): heo-UVP und Burst-VK
+  for(const x of it.filter(x=>x.mode==="mkt")){ try{ await extSend({type:"mkt_put",url:x.url,...await mktApp(x.ean,x.sku)}); }catch(e){} }
+  it=it.filter(x=>x.mode!=="mkt"); if(!it.length) return;
   for(const x of it.filter(x=>x.mode==="auto")) await artAutoRun(x);
   it=it.filter(x=>x.mode!=="auto"); if(!it.length) return;
   // Cubegolem.de (Erweiterung 1.37, Tommy 07.12.): der Knopf schickt den CSV-Export des Artikels mit → in die Cubegolem.de-Liste, dort Abgleich und Vorschau wie bei der Datei
@@ -3414,10 +3417,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(4[6-9]|[5-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(4[8-9]|[5-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire-, Asmodee- und Burst-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.46 (jetzt: ${esc(ext)}; neu: Amigo-Bilder im Format AVIF werden geladen und in PNG umgewandelt, Amigo-Galerie; Galerie-Bilder im Prüffeld sehen und mit ✕ herausnehmen; Burst nimmt nur noch die Bilder des Artikels). <a href="download/erweiterung-1.46.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire-, Asmodee- und Burst-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.48 (jetzt: ${esc(ext)}; neu: Marktpreise für Asmodee-Spiele von Siren Games und Fantasywelt, nur lesend; vorher: Amigo-Bilder AVIF, Galerie-Bilder im Prüffeld). <a href="download/erweiterung-1.48.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -3453,6 +3456,7 @@ function renderArtikel(pid){ pid=pid||null;
       <label>EAN / Barcode<input data-af="ean" value="${v("ean")}" inputmode="numeric"></label>
       <label>Lieferanten-Art.-Nr.<input data-af="supcode" value="${v("supcode")}"></label>
       <label>Verkaufspreis (brutto) <span id="art-marge" class="muted">${artMargeTxt(f)}</span><input data-af="vk" value="${v("vk")}" placeholder="z. B. 14,99"></label>
+      <div class="wide" id="art-mktbox">${mktFormHtml()}</div>
       <label>Einkaufspreis (Liste)<input data-af="ekList" value="${v("ekList")}" placeholder="z. B. 10,66"></label>
       <label>Rabatt %<input data-af="disc" value="${v("disc")}" placeholder="z. B. 10"></label>
       <label>Einkaufspreis netto<input data-af="ek" value="${v("ek")}" placeholder="wird berechnet"></label>
@@ -4019,7 +4023,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
       const bad=gw.rows.filter(r=>r.vk==null||r.ek==null); artPickSup(/games\s*workshop/i); artListSet(artGwListRows(gw.rows),"Games Workshop","eingefügte Zeilen"); $("#art-paste").value="";
       toast(`${gw.rows.length} GW-Zeile(n) übernommen${bad.length?`, bei ${bad.length} fehlt EK oder VK`:""}. Jetzt „Mit etron abgleichen“, dann „Ausgewählte anlegen“.`,7000); return; }
     const x=artTextRows(t); const cg=x?null:cgParse(parseCsv(t)), bs=x||cg?null:bsParse(parseCsv(t)); if(x) artListSet(x.rows,x.kind,"eingefügter Text"); else if(bs) bsOpen(bs,"eingefügter Text"); else if(cg) cgLoad(cg.rows,"eingefügter Text",!!ART.L?.cg); else artListLoad(parseCsv(t),"eingefügter Text"); $("#art-paste").value=""; };
-  bindArtList(); bindGw(); bindAp(); bindBs(); }
+  bindArtList(); bindGw(); bindAp(); bindBs(); bindMkt(); }
 
 // ---- Liste / Bestellung
 const ART_COLS = [["name","Name"],["supcode","Lieferanten-Art.-Nr."],["ean","EAN"],["ek","Einkaufspreis"],["vk","Verkaufspreis"],["qty","Menge"],["release","Release"]];
@@ -4371,6 +4375,37 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
     G.busy=false; G.st=`<span class="ok">✓ ${ok} Artikel in etron aktualisiert.</span>`; dlog("INFO",`GW-Preisabgleich: ${ok} Artikel aktualisiert`); draw();
     try{ G.xl=await gwExport(todo,G.stop); }catch(e){ G.xl={err:String(e.message||e)}; } draw(); };
 }
+// ===== Marktpreise (Tommy, 10.12., vb-v320): Asmodee nennt keine UVP → Vergleich heo-UVP, Burst-VK, Siren Games, Fantasywelt (Erweiterung 1.48, nur lesend). VK wählt Tommy per Klick, aufgerundet auf ,50 / ganze Euro =====
+const MKT = { res:{}, busy:false };
+const mktExtOk = () => /^1\.(4[8-9]|[5-9]\d)/.test(String(S.extOk||""));
+// heo: Suche per EAN (Feldname der Abfrage unbekannt → nacheinander versuchen, funktionierende Form merken)
+const MK_HEOQ = ["barcodes.barcode==","barcode==","ean==","barcodes=="];
+async function mktHeo(ean){ if(!ean) return {note:"keine EAN"}; let P=null; try{ P=heoProf(await heoCfg()); }catch(e){} if(!P||!S.extOk) return {note:"heo nicht eingerichtet"};
+  const qs=[store("vb.heoeanq"),...MK_HEOQ].filter((x,i,a)=>x&&a.indexOf(x)===i); let err="";
+  for(const q of qs){ let j; try{ j=await heoGet(P,"/catalog/products?query="+encodeURIComponent(q+ean)); }catch(e){ err=String(e.message||e); if(/Shop-IP|403|Anmeldung/i.test(err)) return {note:/403|Shop-IP/.test(err)?"nur im Shop":"heo-Fehler"}; continue; }
+    const L=Array.isArray(j)?j:Array.isArray(j?.content)?j.content:[]; const ok=L.map(x=>heoMap({content:[x]},"")).filter(Boolean).find(o=>o.ean===ean||(o.eanOld||[]).includes(ean));
+    /* Abfrage wirkt, wenn sie den Artikel findet oder nichts liefert (ohne Filter käme der ganze Katalog) */ if(ok||!L.length) store("vb.heoeanq",q); if(ok) return ok.vk>0?{price:ok.vk,nr:ok.supcode,url:ok.url}:{note:"ohne UVP"}; if(!L.length) return {note:"nicht bei heo"}; }
+  return {note:err?"heo-Fehler":"nicht bei heo"}; }
+// Burst: aus der geladenen Artikelliste (empfohlener/gebundener VK, deutscher Preis)
+function mktBurst(ean, sku){ const B=ART.BS; if(!B) return {note:"Liste nicht geladen"}; const ie=B.H.indexOf("ean/isbn"), ia=B.H.indexOf("artikelnummer"), iv=B.H.indexOf("empfohlener verkaufspreis");
+  const r=B.raw.find(r=>ean&&String(r[ie]||"").replace(/\D/g,"")===ean)||B.raw.find(r=>sku&&String(r[ia]||"").trim().toUpperCase()===String(sku).toUpperCase()); if(!r) return {note:"nicht bei Burst"};
+  const v=priceOf(String(r[iv]??"")); return v>0?{price:v,nr:String(r[ia]||"")}:{note:"ohne VK"}; }
+async function mktApp(ean, sku){ ean=String(ean||"").replace(/\D/g,""); const h=await mktHeo(ean).catch(()=>({note:"heo-Fehler"})), b=mktBurst(ean,sku);
+  return {heo:h.price?h:null, burst:b.price?b:null, heoNote:h.note||"", bsNote:b.note||""}; }
+async function mktAll(ean, sku, force){ ean=String(ean||"").replace(/\D/g,""); sku=String(sku||"").trim(); const k=ean+"|"+sku.toUpperCase();
+  const [a,sh]=await Promise.all([mktApp(ean,sku), mktExtOk()?extSend({type:"mktfind",ean,sku,force:!!force}).catch(e=>({error:String(e.message||e)})):Promise.resolve({error:"Erweiterung 1.48 nötig"})]);
+  return MKT.res[k]={...a,shops:sh,t:Date.now()}; }
+const mktKey = (ean, sku) => String(ean||"").replace(/\D/g,"")+"|"+String(sku||"").trim().toUpperCase();
+// Anzeige: Preise als Knöpfe (data-mkp = Preis, data-mkt = Ziel), reduzierte Preise mit altem Preis daneben
+function mktHtml(R, tgt){ if(!R) return ""; const eur=x=>x.toFixed(2).replace(".",","), sh=R.shops||{};
+  const chip=(lab,x,txt,link)=>`<span style="margin-right:10px;white-space:nowrap"><span class="muted">${lab}</span> ${x&&x.price?`<button type="button" class="sm" data-mkp="${x.price}" data-mkt="${esc(tgt)}" title="Als VK übernehmen: ${eur(vkHalfUp(x.price))} €">${eur(x.price)} €</button>${x.old?` <s class="muted">${eur(x.old)} €</s>`:""}${x.url?` <a href="${esc(x.url)}" target="_blank" rel="noopener" title="Seite öffnen">↗</a>`:""}`:link?`<a href="${esc(link)}" target="_blank" rel="noopener" class="muted">${esc(txt)}</a>`:`<span class="muted">${esc(txt||"–")}</span>`}</span>`;
+  const st=x=>!x?"–":x.wall?"Bot-Prüfung, selbst ansehen":x.err?"Fehler":"nicht gefunden";
+  return `<span>${chip("heo-UVP",R.heo,R.heoNote||"keine")}${chip("Burst",R.burst,R.bsNote||"keine")}${sh.error?`<span class="bad">${esc(sh.error)}</span>`:chip("Siren",sh.siren?.price?sh.siren:null,st(sh.siren),sh.siren?.search)+chip("Fantasywelt",sh.fw?.price?sh.fw:null,st(sh.fw),sh.fw?.search)}</span>`; }
+// Formular „Ein Artikel“: Knopf neben dem VK
+function mktFormHtml(){ const f=ART.f||{}, R=MKT.res[mktKey(f.ean,f.supcode)]; return `<div class="wide row" style="gap:8px;flex-wrap:wrap;align-items:center"><button type="button" class="sm" id="art-mkt" ${MKT.busy?"disabled":""} title="heo-UVP, Burst, Siren Games und Fantasywelt per EAN/Art.-Nr. nachschauen (nur lesend); Klick auf einen Preis übernimmt ihn als VK, aufgerundet auf ,50 €">${MKT.busy?"… suche Marktpreise":"Marktpreise"}</button>${R?mktHtml(R,"form"):'<span class="muted">Vergleichspreise (heo-UVP, Burst, Siren Games, Fantasywelt)</span>'}</div>`; }
+function bindMkt(){ const b=$("#art-mkt"); if(b) b.onclick=async()=>{ const f=ART.f||{}; if(!f.ean&&!f.supcode) return toast("Bitte zuerst EAN oder Lieferanten-Art.-Nr. eintragen."); MKT.busy=true; const box=$("#art-mktbox"); if(box) box.innerHTML=mktFormHtml();
+    try{ await mktAll(f.ean,f.supcode,MKT.res[mktKey(f.ean,f.supcode)]!=null); }catch(e){ toast(String(e.message||e),6000); } MKT.busy=false; const b2=$("#art-mktbox"); if(b2){ b2.innerHTML=mktFormHtml(); bindMkt(); } };
+  app.querySelectorAll('[data-mkt="form"]').forEach(x=>x.onclick=()=>{ const v=vkHalfUp(+x.dataset.mkp), t=String(v.toFixed(2)).replace(".",","); ART.f.vk=t; const i=app.querySelector('#art-f [data-af="vk"]'); if(i){ i.value=t; i.dispatchEvent(new Event("input",{bubbles:true})); } toast(`VK ${t} € übernommen.`); }); }
 // ===== Asmodee-Preisliste (Tommy, 30.11.): lagernde Artikel abgleichen, EK = Listenpreis − Rabatt, VK um dieselben % erhöhen, auf 0,50 € aufrunden, nie senken =====
 function artApParse(rows){ for(let h=0;h<Math.min(rows.length,15);h++){ const H=(rows[h]||[]).map(x=>String(x??"").trim()), f=re=>H.findIndex(x=>re.test(x));
     const iS=f(/^artikel-?nr/i), iE=f(/^ean$/i), iOld=f(/^bis\s/i), iNew=f(/^ab\s/i); if(iS<0||iE<0||iOld<0||iNew<0) continue; const iN=f(/artikelname|bezeichnung/i), iV=f(/^verlag/i);
@@ -4382,11 +4417,12 @@ const vkHalfUp = x => Math.ceil(Math.round(x*100)/50-1e-9)/2;
 function artApCalc(){ const P=ART.AP; if(!P||!P.items) return []; const bySku=new Map(), byEan=new Map(); for(const r of P.rows){ bySku.set(r.sku.toUpperCase(),r); if(r.ean) byEan.set(r.ean,r); }
   return P.items.map(it=>{ const r=(it.line&&bySku.get(it.line.code.toUpperCase()))||(it.herst&&bySku.get(it.herst.toUpperCase()))||(it.ean&&byEan.get(it.ean))||(it.xbc||[]).map(e=>byEan.get(e)).find(Boolean)||null; if(!r) return null;
     const disc=it.line&&it.line.disc!=null?it.line.disc:11, ek=Math.round(r.neu*(1-disc/100)*100)/100, done=it.line?Math.abs(it.line.price-r.neu)<0.005:true; /* ohne Asmodee-Einkaufszeile nichts ändern (Tommy 08.12.: nur die Einkaufszeile des bearbeiteten Lieferanten; Kostenpreis nie) */ const oldEk=it.line?Math.round(it.line.price*(100-disc))/100:null;
-    const f=r.old>0?r.neu/r.old:1, vk=done||f<=1||!(it.vk>0)?it.vk:Math.max(it.vk,vkHalfUp(it.vk*f)); const ch=!done&&(Math.abs(vk-it.vk)>=0.005||Math.abs(it.line.price-r.neu)>=0.005);
+    const f=r.old>0?r.neu/r.old:1, vk0=done||f<=1||!(it.vk>0)?it.vk:Math.max(it.vk,vkHalfUp(it.vk*f)), ov=P.vkOv?.[String(it.id)], vk=ov!=null?ov:vk0; /* vb-v320: per Klick auf einen Marktpreis gewählter VK (Tommy) */
+    const ch=ov!=null?Math.abs(ov-(it.vk||0))>=0.005||(!done&&Math.abs(it.line.price-r.neu)>=0.005):!done&&(Math.abs(vk-it.vk)>=0.005||Math.abs(it.line.price-r.neu)>=0.005);
     const net=vk/1.2, m=net-ek, key=String(it.id);
     // Neue EAN (neue Verpackung) bzw. neue Asmodee-Artikelnummer (Tommy, 08.12.): nur mit eigenem Haken übernehmen
     const eanChg=!!(it.ean&&r.ean&&it.ean!==r.ean&&!(it.xbc||[]).includes(r.ean)), codeChg=!!(it.line&&it.line.code&&r.sku&&it.line.code.toUpperCase()!==r.sku.toUpperCase()), fix=(eanChg&&!!P.eanOn?.[key])||(codeChg&&!!P.codeOn?.[key]);
-    return {it,r,disc,ek,oldEk,vk,f,done,ch,eanChg,codeChg,fix,marge:net>0?Math.round(m/net*100):null,key}; }).filter(Boolean).sort((a,b)=>a.it.name.localeCompare(b.it.name,"de")); }
+    return {it,r,disc,ek,oldEk,vk,vk0,ov,f,done,ch,eanChg,codeChg,fix,marge:net>0?Math.round(m/net*100):null,key}; }).filter(Boolean).sort((a,b)=>a.it.name.localeCompare(b.it.name,"de")); }
 const apTodo = () => { const P=ART.AP; return artApCalc().filter(e=>(P.all||e.it.qty>0)&&((e.ch&&P.off?.[e.key]!==true)||e.fix)); };
 // Blätter vorab bauen (vor dem Nachführen der Werte), Speichern danach mit paExport
 function apSheets(todo,okSet,errs,stop){ const P=ART.AP; todo=todo||[]; okSet=okSet||new Set(); errs=errs||{}; const C=artApCalc();
@@ -4408,17 +4444,25 @@ function apGoneHtml(){ const P=ART.AP; const L=(P.other||[]).filter(o=>o.id); if
 function artApHtml(){ const P=ART.AP; if(!P) return ""; const busy=!!P.busy, C=artApCalc(), V=C.filter(e=>P.all||e.it.qty>0), todo=apTodo(), eur=x=>x==null?"–":x.toFixed(2).replace(".",",");
   return `<div class="card"><h2>Asmodee-Preisliste</h2><p class="muted">${esc(P.src)}: ${P.rows.length} Artikel (${esc(P.colOld)} → ${esc(P.colNew)}). EK = neuer Listenpreis − Rabatt der Einkaufszeile (sonst 11 %), geändert wird nur die Asmodee-Einkaufszeile; der Kostenpreis (Mischpreis) bleibt unverändert. VK steigt um dieselben % wie der Listenpreis, aufgerundet auf 0,50 €, wird nie gesenkt. Schon angepasste Artikel (Listenpreis in etron = neuer Preis) bleiben unverändert.</p>
     <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><button type="button" class="pri" id="ap-chk" ${busy?"disabled":""}>Mit etron abgleichen</button><label class="row" style="gap:6px"><input type="checkbox" id="ap-all" ${P.all?"checked":""}> auch Artikel ohne Bestand</label>
-      ${P.items?`<button type="button" id="ap-go" ${busy||!todo.length?"disabled":""}>${todo.length} Artikel in etron ändern</button>`:""}${busy?`<button type="button" id="ap-stop">Anhalten</button>`:""}<button type="button" class="sm" id="ap-x" ${busy?"disabled":""}>Liste schließen</button></div>
+      ${P.items?`<button type="button" id="ap-go" ${busy||!todo.length?"disabled":""}>${todo.length} Artikel in etron ändern</button>`:""}${busy?`<button type="button" id="ap-stop">Anhalten</button>`:""}${P.items?(P.mkBusy?`<button type="button" id="ap-mkstop">Marktpreise anhalten</button>`:`<button type="button" id="ap-mk" ${busy?"disabled":""} title="heo-UVP, Burst, Siren Games und Fantasywelt für die angezeigten Artikel nachschauen, nacheinander (nur lesend). Klick auf einen Preis setzt ihn als neuen VK, aufgerundet auf ,50 €.">Marktpreise holen (${V.filter(e=>!MKT.res[mktKey(e.it.ean||e.r.ean,e.r.sku)]).length})</button>`):""}<button type="button" class="sm" id="ap-x" ${busy?"disabled":""}>Liste schließen</button></div>${P.mkSt?`<p>${P.mkSt}</p>`:""}
     ${P.st?`<p>${P.st}</p>`:""}${paStatusHtml(P.xl,"ap-xl")}${P.items&&!busy?`<p><button type="button" class="sm" id="ap-xlnow" title="Speichert den aktuellen Stand als Excel in der Dropbox, ohne etwas in etron zu ändern">Änderungsliste jetzt als Excel archivieren</button></p>`:""}
     ${P.items?`<p class="muted">${V.length} Artikel${P.all?"":" mit Bestand"} gefunden, davon ${V.filter(e=>e.done).length} schon aktuell${C.length-V.length?`, ${C.length-V.length} ohne Bestand ausgeblendet`:""}.</p>
-    <div class="tablebox scroll" style="max-height:65vh"><table><thead><tr><th></th><th>Artikel</th><th>SKU</th><th>Bestand</th><th>Listenpreis</th><th>EK alt → neu</th><th>VK alt → neu</th><th>Marge</th></tr></thead><tbody>
+    <div class="tablebox scroll" style="max-height:65vh"><table><thead><tr><th></th><th>Artikel</th><th>SKU</th><th>Bestand</th><th>Listenpreis</th><th>EK alt → neu</th><th>VK alt → neu</th><th>Marge</th><th>Marktpreise <span class="muted">(Klick = neuer VK)</span></th></tr></thead><tbody>
       ${V.map(e=>`<tr${e.ch||e.eanChg||e.codeChg?"":' class="dim"'}><td>${e.ch&&!e.ok?`<input type="checkbox" data-apon="${e.key}" ${P.off?.[e.key]?"":"checked"}>`:e.ok?'<span class="ok">✓</span>':""}</td><td>${esc(e.it.name)}${artLink(e.it.id)}${e.err?` <span class="bad">${esc(e.err)}</span>`:""}${e.codeChg?`<br><label class="row" style="gap:4px;display:inline-flex"><input type="checkbox" data-apcode="${e.key}" ${P.codeOn?.[e.key]?"checked":""}> SKU <span class="mono">${esc(e.it.line.code)}</span> → <b class="mono">${esc(e.r.sku)}</b> übernehmen</label>`:""}${e.eanChg?`<br><label class="row" style="gap:4px;display:inline-flex"><input type="checkbox" data-apean="${e.key}" ${P.eanOn?.[e.key]?"checked":""}> EAN <span class="mono">${esc(e.it.ean)}</span> → <b class="mono">${esc(e.r.ean)}</b> übernehmen <span class="muted">${P.xbc?`(alte EAN bleibt unter „${esc(P.xbc)}“)`:"(alte EAN kommt in die interne Notiz)"}</span></label>`:""}</td><td class="mono">${esc(e.r.sku)}</td><td>${e.it.qty}</td>
         <td>${eur(e.r.old)} → ${eur(e.r.neu)} <span class="muted">${e.f!==1?(e.f>1?"+":"")+String(Math.round((e.f-1)*1000)/10).replace(".",",")+" %":""}</span>${e.done?' <span class="ok">schon aktuell</span>':""}</td>
-        <td>${e.it.line?`${eur(e.oldEk)} → <b>${eur(e.ek)}</b> <span class="muted">(−${String(e.disc).replace(".",",")} %)</span>`:'<span class="bad">keine Asmodee-Einkaufszeile (nur über EAN gefunden): wird nicht geändert</span>'} <span class="muted" title="Kostenpreis (Durchschnitt) in etron, wird nicht geändert">Mischpreis ${eur(e.it.ek)}</span></td><td>${eur(e.it.vk)} → <b>${eur(e.vk)}</b></td><td>${e.marge!=null?`<span class="${e.marge<20?"bad":""}">${e.marge} %</span>`:"–"}</td></tr>`).join("")}</tbody></table></div>
+        <td>${e.it.line?`${eur(e.oldEk)} → <b>${eur(e.ek)}</b> <span class="muted">(−${String(e.disc).replace(".",",")} %)</span>`:'<span class="bad">keine Asmodee-Einkaufszeile (nur über EAN gefunden): wird nicht geändert</span>'} <span class="muted" title="Kostenpreis (Durchschnitt) in etron, wird nicht geändert">Mischpreis ${eur(e.it.ek)}</span></td><td>${eur(e.it.vk)} → <b>${eur(e.vk)}</b>${e.ov!=null?` <span class="muted" title="per Klick auf einen Marktpreis gewählt">(Markt)</span> <button type="button" class="sm" data-apov="${e.key}" title="eigene Wahl zurücknehmen">↺</button>`:""}</td><td>${e.marge!=null?`<span class="${e.marge<20?"bad":""}">${e.marge} %</span>`:"–"}</td><td style="font-size:12px">${(()=>{ const R=MKT.res[mktKey(e.it.ean||e.r.ean,e.r.sku)]; return R?mktHtml(R,"ap:"+e.key):'<span class="muted">–</span>'; })()}</td></tr>`).join("")}</tbody></table></div>
     ${apGoneHtml()}
     ${P.newRows?.length?`<details><summary>Neu im Sortiment: ${P.newRows.length} Zeilen der Preisliste haben in etron keinen Artikel</summary><p class="muted">${P.newRows.slice(0,400).map(r=>esc(r.name)+` (<span class="mono">${esc(r.sku)}</span>)`).join(" · ")}${P.newRows.length>400?" …":""}</p></details>`:P.unmatched?`<p class="muted">${P.unmatched} Zeilen der Preisliste haben in etron keinen Artikel (nicht angelegt).</p>`:""}`:""}</div>`; }
 function bindAp(){ const P=ART.AP; if(!P) return; const draw=()=>{ const el=$("#art-ap"); if(el){ el.innerHTML=artApHtml(); bindAp(); } };
-  const x=$("#ap-x"); if(x) x.onclick=()=>{ ART.AP=null; draw(); }; { const xb=$("#ap-xl"); if(xb) xb.onclick=()=>{ if(P.xl?.blob) paDownload(P.xl.blob,P.xl.fn); }; } const a=$("#ap-all"); if(a) a.onchange=()=>{ P.all=a.checked; draw(); }; const st=$("#ap-stop"); if(st) st.onclick=()=>{ P.stop=true; };
+  const x=$("#ap-x"); if(x) x.onclick=()=>{ ART.AP=null; draw(); };
+  /* vb-v320: Marktpreise (Tommy, 10.12.): nacheinander für die angezeigten Artikel; Klick auf einen Preis = neuer VK (aufgerundet auf ,50 €) */
+  app.querySelectorAll('[data-mkt^="ap:"]').forEach(b=>b.onclick=()=>{ const k=b.dataset.mkt.slice(3); (P.vkOv=P.vkOv||{})[k]=vkHalfUp(+b.dataset.mkp); if(P.off) P.off[k]=false; P.sure=false; draw(); });
+  app.querySelectorAll("[data-apov]").forEach(b=>b.onclick=()=>{ if(P.vkOv) delete P.vkOv[b.dataset.apov]; P.sure=false; draw(); });
+  { const ms=$("#ap-mkstop"); if(ms) ms.onclick=()=>{ P.mkStop=true; ms.disabled=true; }; }
+  { const mb=$("#ap-mk"); if(mb) mb.onclick=async()=>{ if(!mktExtOk()) toast("Für Siren Games und Fantasywelt braucht es Erweiterung 1.48 (Link oben bei etron-Artikel anlegen). heo und Burst kommen trotzdem.",8000);
+      const L=artApCalc().filter(e=>(P.all||e.it.qty>0)&&!MKT.res[mktKey(e.it.ean||e.r.ean,e.r.sku)]); P.mkBusy=true; P.mkStop=false; let n=0;
+      for(const e of L){ if(P.mkStop) break; P.mkSt=`… Marktpreise ${n+1} von ${L.length}: ${esc(e.it.name)}`; draw(); try{ await mktAll(e.it.ean||e.r.ean,e.r.sku); }catch(err){} n++; }
+      P.mkBusy=false; P.mkSt=`<span class="ok">✓ Marktpreise für ${n} Artikel geholt${P.mkStop?" (angehalten)":""}.</span> Siren/Fantasywelt werden 7 Tage gemerkt.`; draw(); }; } { const xb=$("#ap-xl"); if(xb) xb.onclick=()=>{ if(P.xl?.blob) paDownload(P.xl.blob,P.xl.fn); }; } const a=$("#ap-all"); if(a) a.onchange=()=>{ P.all=a.checked; draw(); }; const st=$("#ap-stop"); if(st) st.onclick=()=>{ P.stop=true; };
   app.querySelectorAll("[data-apon]").forEach(c=>c.onchange=()=>{ (P.off=P.off||{})[c.dataset.apon]=!c.checked; P.sure=false; const g=$("#ap-go"); if(g) g.textContent=`${apTodo().length} Artikel in etron ändern`; });
   app.querySelectorAll("[data-apean]").forEach(c=>c.onchange=()=>{ (P.eanOn=P.eanOn||{})[c.dataset.apean]=c.checked; P.sure=false; draw(); });
   app.querySelectorAll("[data-apcode]").forEach(c=>c.onchange=()=>{ (P.codeOn=P.codeOn||{})[c.dataset.apcode]=c.checked; P.sure=false; draw(); });
