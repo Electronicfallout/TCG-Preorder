@@ -3394,10 +3394,10 @@ function renderArtikel(pid){ pid=pid||null;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
-  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(4[2-9]|[5-9]\d)/.test(ext);
+  const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(4[3-9]|[5-9]\d)/.test(ext);
   app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
-  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire-, Asmodee- und Burst-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.42 (jetzt: ${esc(ext)}; neu: Knöpfe „In etron anlegen“/„Zur Liste“ auf Burst-Produktseiten). <a href="download/erweiterung-1.42.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
+  ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire-, Asmodee- und Burst-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.43 (jetzt: ${esc(ext)}; neu: Produkt- und Webshop-Kategorie direkt im Prüffeld wählen, ohne beide kein Anlegen). <a href="download/erweiterung-1.43.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
   ${(()=>{ const nm=(L,id)=>(L||[]).find(x=>String(x.id)===String(id))?.name||""; const sn=nm((ART.lists?.sup||[]).concat(ART.supX||[]),f.supplier), cn=f.categ==="auto"?"Kategorie automatisch":nm(Ls.cat,f.categ)||"Kategorie Standard", tn=nm(Ls.tax,f.tax), ty={product:"Lagerartikel",consu:"Verbrauchsartikel",service:"Dienstleistung"}[f.type||"product"];
     const open=store("vb.artsetopen")!=="0"||!f.supplier||!f.tax; const sum=[sn||"kein Lieferant",cn,tn.replace(/^UST_\d+\s*/,"")||"Steuer Standard",ty,f.publish?"veröffentlichen":""].filter(Boolean).map(esc).join(" · ");
@@ -3642,7 +3642,9 @@ const artAutoOn = () => store("vb.autocreate")==="1";
 async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({type:"result_put",url,...o}).catch(()=>{});
   const open=async msg=>{ ART.pendUrl=url; ART.pendVk=it.vk||null; await put({ok:false,msg,open:true}); if(location.hash!=="#etartikel") location.hash="#etartikel"; else render(); };
   if(!etronOn()) return put({ok:false,msg:"etron-Verbindung in der App nicht bereit (Erweiterung/Zugang prüfen)."});
-  if(it.confirm){ const P=ART.autoPend?.[url]; if(P&&Date.now()-P.t<3600e3){ delete ART.autoPend[url]; artAutoApply(P,it); return P.exist?artAutoUpdate(url,P,it,put):artAutoCreate(url,P,put); } }
+  if(it.confirm){ const P=ART.autoPend?.[url]; if(P&&Date.now()-P.t<3600e3){ artAutoApply(P,it);
+      /* vb-v313 (Tommy, 10.12.): neu anlegen erst, wenn Produktkategorie und Webshop-Kategorie gewählt sind */ if(!P.exist){ const km=artCatMiss(P.vals); if(km.length) return put({ok:false,msg:`Es fehlt: ${km.join(", ")}. Bitte im Prüffeld wählen und nochmal „In etron anlegen“ klicken.`}); }
+      delete ART.autoPend[url]; return P.exist?artAutoUpdate(url,P,it,put):artAutoCreate(url,P,put); } }
   // Cubegolem.de: Daten aus dem CSV-Export statt von der Seite. Displays und Artikel, die es schon gibt, gehen in die Liste der App (Abgleich mit Haken)
   // Burst (Erweiterung 1.41): Daten der Produktseite im Format der Burst-Artikelliste, gleiche Behandlung
   let cg=null; const bsx=typeof it.bcsv==="string"&&it.bcsv; if((typeof it.csv==="string"&&it.csv)||bsx){ if(bsx&&(!ART.lists||ART.lists.err)) await artLoadLists();
@@ -3666,7 +3668,9 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
     const vals=artVals(f); if(cg?.r?.tax) vals.tax=cg.r.tax; /* Burst: Buch → 10 % */
     if(dn){ const n=dn; Object.assign(vals,{name:artBoosterName(vals.name), ean:"", ekList:vals.ekList!=null?r2(vals.ekList/n):null, ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(f.bVk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), minQty:n}); }
     const miss=artMissing(vals,!!f.img).filter(m=>!(dn&&m==="EAN")); const hard=miss.filter(m=>["Name","Verkaufspreis","Einkaufspreis","Produktkategorie","Lieferant","Lieferanten-Nr.","Steuer"].includes(m));
-    if(hard.length) return cg?cg.toList(`Es fehlt: ${hard.join(", ")}. Bitte in der App ergänzen (Liste geöffnet).`):open(`Es fehlt: ${hard.join(", ")}. App mit den gelesenen Daten geöffnet.`);
+    /* vb-v313 (Tommy, 10.12.): fehlt nur die Produktkategorie, wird sie im Prüffeld auf der Lieferantenseite gewählt (Erweiterung ab 1.25), statt in die App/Liste zu springen */
+    const pvOk=/^1\.(2[5-9]|[3-9]\d)/.test(String(S.extOk||"")), hard2=pvOk?hard.filter(m=>m!=="Produktkategorie"):hard;
+    if(hard2.length) return cg?cg.toList(`Es fehlt: ${hard.join(", ")}. Bitte in der App ergänzen (Liste geöffnet).`):open(`Es fehlt: ${hard.join(", ")}. App mit den gelesenen Daten geöffnet.`);
     if(vals.vk!=null&&vals.ek!=null&&vals.vk/1.2<vals.ek) return (cg?cg.toList:open)(`VK ${String(vals.vk).replace(".",",")} € liegt unter dem EK ${String(vals.ek).replace(".",",")} € (netto). Bitte in der App prüfen, App geöffnet.`);
     await put({ok:false,done:false,msg:"prüfe Dubletten"}); const [dp]=await artDupes([vals]); const h=artHard(dp);
     // Gibt es schon (Tommy, 08.12.): auf der Händlerseite zeigen, was fehlt/abweicht (Haken), Kategorie/Webshop/GPSR änderbar, „Übernehmen“ – ohne in die App zu springen
@@ -3676,11 +3680,13 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
       const P={exist:{id:+h[0].id,name:h[0].name},vals,img:f.img||"",miss:[],t:Date.now()}; (ART.autoPend=ART.autoPend||{})[url]=P;
       return put({ok:false,done:true,preview:{...artAutoPv(vals,f),exists:{id:+h[0].id,name:String(h[0].name||""),why:h[0].why||"",link},opts:(d.opts||[]).map(o=>({k:o.k,lab:o.lab,cur:o.cur,neu:o.neu,def:!!o.def})),skip:(d.skip||[]).slice(0,4)},msg:"Gibt es schon: bitte Abweichungen anhaken und „Übernehmen“ klicken."}); }
     // Prüfung vor dem Anlegen (Tommy, 30.11.): Kategorien auf der Lieferantenseite zeigen, dort korrigieren, dann „Jetzt anlegen“
-    const P={vals,img:f.img||"",miss,t:Date.now()}; if(it.confirm||!/^1\.(2[5-9]|[3-9]\d)/.test(String(S.extOk||""))){ /* Erweiterung vor 1.25 kann das Prüffeld nicht zeigen: direkt anlegen */ artAutoApply(P,it); return await artAutoCreate(url,P,put); }
+    const P={vals,img:f.img||"",miss,t:Date.now()}; if(it.confirm||!pvOk){ /* Erweiterung vor 1.25 kann das Prüffeld nicht zeigen: direkt anlegen */ artAutoApply(P,it); const km=pvOk?artCatMiss(P.vals):[]; if(km.length){ (ART.autoPend=ART.autoPend||{})[url]=P; return put({ok:false,msg:`Es fehlt: ${km.join(", ")}. Bitte im Prüffeld wählen und nochmal „In etron anlegen“ klicken.`}); } return await artAutoCreate(url,P,put); }
     (ART.autoPend=ART.autoPend||{})[url]=P;
     return put({ok:false,done:true,preview:{...artAutoPv(vals,f),miss:miss.slice(0,8)},msg:"Bitte Kategorien prüfen und dann „Jetzt anlegen“ klicken."}); }
   catch(e){ return put({ok:false,msg:"Fehler: "+String(e.message||e).slice(0,200)+" Bitte in etron prüfen, ob der Artikel trotzdem angelegt wurde."}); }
   finally{ ART.f=saved; } }
+// Pflicht-Kategorien beim Neuanlegen von der Lieferantenseite (vb-v313): Produktkategorie, Webshop-Kategorie (wenn das Feld in etron zugeordnet ist)
+const artCatMiss = v => [!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Webshop-Kategorie"].filter(Boolean);
 // Daten fürs Prüffeld; GPSR-Auswahl (Tommy, 08.12.): bisher verwendete Verantwortliche (vb.respmap) + Vorschlag
 const artAutoPv = (vals,f) => { const R=new Map(); for(const v of Object.values(artRespMap())) if(v&&v.id) R.set(+v.id,String(v.name||"ID "+v.id)); if(vals.resp) R.set(+vals.resp,String(vals.respName||f.respName||R.get(+vals.resp)||"ID "+vals.resp));
   return {name:vals.name,categ:String(vals.categ||""),pub:String(f.pub||""),pub2:String(f.pub2||""),publish:!!vals.publish,oos:!!vals.oos,oosOk:betaOk()&&!!artMap().oos,vk:vals.vk,ek:vals.ek,img:!!f.img,imgUrl:/^https:\/\//.test(String(f.img||""))?f.img:"",resp:String(vals.resp||""),maker:String(f.maker||""),resps:[...R].map(([id,name])=>({id,name})).sort((a,b)=>a.name.localeCompare(b.name,"de")).slice(0,150)}; };
