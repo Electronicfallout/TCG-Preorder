@@ -1838,8 +1838,8 @@ async function heoGet(P,path){ for(let a=0;a<2;a++){ const t=await heoToken(P,a>
   throw new Error("heo-API: Anmeldung abgelaufen"); }
 // Werte suchen, ohne das genaue Antwortformat zu kennen: Schlüssel in der Breite suchen (oben zuerst)
 function heoFind(o,re,max){ const q=[[o,0]]; while(q.length){ const [x,d]=q.shift(); if(!x||typeof x!=="object"||d>(max??4)) continue; for(const [k,v] of Object.entries(x)){ if(re.test(k)&&v!=null&&v!==""&&!(Array.isArray(v)&&!v.length)) return v; } for(const v of Object.values(x)) if(v&&typeof v==="object") q.push([v,d+1]); } return null; }
-function heoTxt(v){ if(v==null) return ""; if(typeof v!=="object") return String(v); if(Array.isArray(v)){ const L=v.find(x=>x&&/^de/i.test(String(x.language||x.lang||x.locale||x.languageCode||"")))||v.find(x=>x&&/^en/i.test(String(x.language||x.lang||x.locale||x.languageCode||"")))||v[0]; return heoTxt(L); }
-  for(const k of ["de","DE","de_DE","de-DE","deu","en","EN","en_GB","en_US","value","text","name","label","title","description"]) if(v[k]!=null&&v[k]!=="") return heoTxt(v[k]); return ""; }
+function heoTxt(v){ if(v==null) return ""; if(typeof v!=="object") return String(v); if(Array.isArray(v)){ const lg=x=>String(x&&(x.langIso2||x.language||x.lang||x.locale||x.languageCode)||""); const L=v.find(x=>/^de/i.test(lg(x)))||v.find(x=>/^en/i.test(lg(x)))||v[0]; return heoTxt(L); }
+  for(const k of ["de","DE","de_DE","de-DE","deu","en","EN","en_GB","en_US","translation","translations","value","text","name","label","title","description"]) if(v[k]!=null&&v[k]!=="") return heoTxt(v[k]); return ""; }
 function heoNum(v){ if(v==null) return null; if(typeof v==="number") return v; if(typeof v==="object"){ for(const k of ["amount","value","net","price","gross"]) if(v[k]!=null) return heoNum(v[k]); return null; } return priceOf(String(v)); }
 // Aufbau der Antwort (nur Feldnamen und Typen, keine Werte) für die Diagnose
 function heoShape(x,d=0){ if(x===null) return "null"; if(Array.isArray(x)) return `[${x.length}]`+(x.length&&d<5?" "+heoShape(x[0],d+1):""); if(typeof x!=="object") return typeof x; if(d>=5) return "{…}"; return "{"+Object.keys(x).slice(0,40).map(k=>k+": "+heoShape(x[k],d+1)).join(", ")+"}"; }
@@ -1850,13 +1850,22 @@ function heoMap(j,nr){ const A=x=>Array.isArray(x)?x:null; const em=j&&j._embedd
   const g=(re,m)=>heoFind(p,re,m), code=String(heoTxt(g(/^productnumber$/i,1))||nr).toUpperCase();
   const o={pairs:[],src:"api",supcode:code,url:HEO_URL(code)};
   o.name=heoTxt(g(/^(productname|name|title|designation|bezeichnung|artikelbezeichnung)$/i)).trim().slice(0,200);
-  { let e=g(/^(eans?|gtins?|ean13|barcodes?)$/i); if(Array.isArray(e)) e=e[0]; o.ean=(String(heoTxt(e)).match(/\d{8,14}/)||[""])[0]; }
+  // vb-v318 (Tommy, 10.12.): echter heo-Aufbau: name/description [{langIso2,translation}], barcodes [{type,barcode}], prices{basePricePerUnit,suggestedRetailPricePerUnit{amount}}, manufacturers [{translations}]
+  const hb=Array.isArray(p.barcodes)?p.barcodes.filter(b=>b&&b.barcode):null, hpr=p.prices&&typeof p.prices==="object"?p.prices:null;
+  if(hb&&hb.length){ const b=hb.find(x=>/ean.?13|gtin.?13/i.test(String(x.type||"")))||hb.find(x=>/^\d{13}$/.test(String(x.barcode)))||hb[0]; o.ean=(String(b.barcode).match(/\d{8,14}/)||[""])[0];
+    const old=(Array.isArray(p.barcodesArchive)?p.barcodesArchive:[]).map(x=>String(x&&typeof x==="object"?x.barcode||"":x||"").match(/\d{8,14}/)?.[0]).filter(x=>x&&x!==o.ean); if(old.length) o.eanOld=[...new Set(old)]; }
+  else { let e=g(/^(eans?|gtins?|ean13|barcodes?)$/i); if(Array.isArray(e)) e=e[0]; if(e&&typeof e==="object"&&e.barcode!=null) e=e.barcode; o.ean=(String(heoTxt(e)).match(/\d{8,14}/)||[""])[0]; }
   o.mfrNo=heoTxt(g(/^(manufacturer(product|article)?(number|no|code)|mpn|herstellernummer|herstellerartikelnummer)$/i)).trim().slice(0,60);
   const ek=heoNum(g(/^(price|purchaseprice|netprice|yourprice|dealerprice|retailerprice|customerprice|discountedprice|netpurchaseprice)$/i)), bl=heoNum(g(/^(baseprice|listprice|regularprice|basepurchaseprice)$/i)), vk=heoNum(g(/^(rrp|srp|uvp|msrp|recommendedretailprice|suggestedretailprice|retailprice|consumerprice|endcustomerprice|recommendedprice)$/i));
-  if(bl!=null&&bl>0){ o.ekList=bl; if(ek!=null&&ek<bl){ o.ekNet=ek; const d=(1-ek/bl)*100; o.disc=Math.abs(d-Math.round(d))<0.3?Math.round(d):Math.round(d*10)/10; } } else if(ek!=null) o.ek=ek; if(vk!=null&&vk>0) o.vk=vk;
+  if(hpr){ const be=heoNum(hpr.basePricePerUnit), sr=heoNum(hpr.suggestedRetailPricePerUnit); if(be!=null&&be>0){ o.ek=be; delete o.ekList; delete o.ekNet; } if(sr!=null&&sr>0) o.vk=sr;
+    const sd=Array.isArray(hpr.scaledDiscounts)?hpr.scaledDiscounts:[]; if(sd.length) o.staffel=sd.slice(0,6).map(x=>{ const q=x&&(x.quantity??x.minQuantity??x.fromQuantity), a=heoNum(x&&(x.pricePerUnit??x.price??x.amount)), pc=x&&(x.discountPercentage??x.percentage??x.discount); return [q!=null?`ab ${q} Stk.`:"",a!=null?String(a).replace(".",",")+" €":"",pc!=null&&typeof pc!=="object"?pc+" %":""].filter(Boolean).join(" ")||JSON.stringify(x).slice(0,60); }).join(" · "); }
+  else if(bl!=null&&bl>0){ o.ekList=bl; if(ek!=null&&ek<bl){ o.ekNet=ek; const d=(1-ek/bl)*100; o.disc=Math.abs(d-Math.round(d))<0.3?Math.round(d):Math.round(d*10)/10; } } else if(ek!=null) o.ek=ek; if(vk!=null&&vk>0) o.vk=vk;
   { const r=heoTxt(g(/^(releasedate|release|firstdeliverydate|firstsalesdate|erstverkaufstag|streetdate|launchdate|availablefrom|expecteddeliverydate|deliverydate|eta)$/i)), m=r.match(/\d{4}-\d{2}-\d{2}/), m2=r.match(/\d{1,2}\.\d{1,2}\.\d{4}/); o.release=m?m[0]:m2?isoFix(m2[0]):""; }
   o.desc=heoTxt(g(/^(longdescription|description|descriptions|descriptiontext|longtext|text|beschreibung)$/i)).trim().slice(0,4000);
-  { const mk=heoTxt(g(/^(manufacturer|manufacturername|brand|brandname|hersteller|label)$/i)).trim(); if(mk&&mk.length<60) o.maker=mk; }
+  { const mk=(Array.isArray(p.manufacturers)&&p.manufacturers.length?heoTxt(p.manufacturers[0].translations||p.manufacturers[0]):heoTxt(g(/^(manufacturer|manufacturername|brand|brandname|hersteller|label)$/i))).trim(); if(mk&&mk.length<60) o.maker=mk; }
+  { const gm=Array.isArray(p.gpsrManufacturers)&&p.gpsrManufacturers[0]; if(gm&&gm.company) o.gpsrName=String(gm.company).trim().slice(0,80); }
+  if(p.isEndOfLife===true) o.eol=true; if(p.preorderDeadline) o.preDl=String(p.preorderDeadline).slice(0,10);
+  o.pairs=[...(o.staffel?[["Staffel (nur Hinweis)",o.staffel]]:[]),...(o.eol?[["heo","läuft aus (End of Life)"]]:[]),...(o.preDl?[["Vorbestellfrist",o.preDl]]:[]),...(o.eanOld?[["alte EAN (heo-Archiv)",o.eanOld.join(", ")]]:[]),...(o.gpsrName?[["GPSR Hersteller",o.gpsrName]]:[])];
   const im=heoImgs(p); o.img=(im.find(u=>/\/x_/i.test(u))||im[0]||`https://www.heomedia.com/img/nrm/x_${code.toLowerCase()}.jpg`).replace(/(heomedia\.com\/img\/[a-z]+\/)[a-z]_([a-z0-9-]+\.jpg)/i,"$1x_$2"); o.imgCount=im.length;
   return o; }
 async function heoProduct(nr){ const P=heoProf(await heoCfg()); if(!P) throw new Error("Kein heo-Zugang gespeichert (Einstellungen → heo-Schnittstelle)."); nr=String(nr||"").trim().toUpperCase(); if(!/^[A-Z0-9][A-Z0-9.\-\/]{2,}$/.test(nr)) throw new Error("Bitte eine heo-Artikelnummer angeben.");
