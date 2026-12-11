@@ -1,0 +1,379 @@
+// Cardmarket (Tommy, 11.12.): Hersteller-Link prüfen/vorschlagen und Preisabgleich gegen gewerbliche Händler aus AT/DE.
+// - Die Sync-Software (anderer Programmierer, Haupt-Kassen-PC) sucht das Cardmarket-Produkt über den exakten Namen im
+//   etron-Feld „Hersteller-Link“ (Sealed mit „;DE“/„;EN“). Die Cardmarket-API sucht ohne Spielangabe nur in Magic.
+// - Cardmarket-API (Dedicated App „Horn of Greed“, geteilt mit der Sync-Software): NUR LESEN (Spiele, Produktsuche, Angebote).
+//   Auf Cardmarket wird nie etwas angelegt oder geändert. Preise ändert nur etron (die Sync-Software überträgt sie).
+// - Zugang liegt in der Dropbox (cardmarket-zugang.json), nie im Code. Anfragen laufen über die Chrome-Erweiterung (ab 1.49).
+// - Es werden keine Kundendaten gelesen: nur Artikel, Bestände, Preise und ausgelieferte Mengen.
+
+export const CM_FILE = "cardmarket-zugang.json";
+const API = "https://api.cardmarket.com/ws/v2.0/output.json/";
+const LANG = { EN: 1, FR: 2, DE: 3, ES: 4, IT: 5, JP: 7 };
+const LANG_NAME = { 1: "Englisch", 2: "Französisch", 3: "Deutsch", 4: "Spanisch", 5: "Italienisch", 7: "Japanisch" };
+const COUNTRIES = [[1, "AT"], [7, "DE"]];
+
+// ---------- reine Helfer (ohne etron/Cardmarket testbar)
+// „Aetherdrift Play Booster Box;EN“ → { name, lang: "EN", idLanguage: 1 }
+export function parseCmName(v) {
+  const s = String(v ?? "").trim(); const m = s.match(/^(.*?)\s*;\s*([A-Za-z]{2})\s*$/);
+  if (m && LANG[m[2].toUpperCase()]) return { name: m[1].trim(), lang: m[2].toUpperCase(), idLanguage: LANG[m[2].toUpperCase()] };
+  return { name: s, lang: "", idLanguage: 0 };
+}
+// Was steht im Feld? leer / Link / Name
+export function linkKind(v) { const s = String(v ?? "").trim(); if (!s) return "leer"; if (/^(https?:\/\/|www\.)/i.test(s)) return "link"; return "name"; }
+// VK auf ,50 bzw. ganze Euro abrunden (Tommy 09.12.: keine ,99-Preise)
+export const floorHalf = p => p < 1 ? Math.round(p * 100) / 100 : Math.floor(p * 2 + 1e-9) / 2;
+// Angebote → günstigster Preis je Händler, aufsteigend; eigene Angebote zählen nicht
+export function competitors(articles, ownUser) {
+  const best = new Map(); const own = String(ownUser || "").toLowerCase();
+  for (const a of articles || []) {
+    const u = a && a.seller || {}; const name = String(u.username || ""); const price = +a.price;
+    if (!name || !(price > 0)) continue; if (own && name.toLowerCase() === own) continue;
+    if (!(+u.isCommercial >= 1)) continue; // Private zählen nicht (Tommy)
+    const prev = best.get(name); if (!prev || price < prev.price) best.set(name, { seller: name, price, country: String(u.address?.country || u.country || ""), power: +u.isCommercial === 2 });
+  }
+  return [...best.values()].sort((a, b) => a.price - b.price || a.seller.localeCompare(b.seller));
+}
+// Rang unseres VK unter den Händlern, Vorschlag für Top 3, Warnung unter EK
+export function priceVerdict(vk, comp, ekGross) {
+  const n = comp.length; const out = { n, top: comp.slice(0, 3), rank: null, status: "", proposal: null, underEk: false, diff: null };
+  if (!(vk > 0)) { out.status = "kein VK"; return out; }
+  out.rank = 1 + comp.filter(c => c.price < vk - 1e-9).length;
+  if (!n) { out.status = "keine Konkurrenz"; return out; }
+  const p1 = comp[0].price, p3 = comp[Math.min(2, n - 1)].price;
+  if (out.rank > 3) { out.status = "zu teuer"; out.proposal = floorHalf(p3); out.diff = +(vk - p3).toFixed(2); }
+  else if (vk < p1 * 0.9 && p1 - vk >= 1) { out.status = "zu günstig"; const up = floorHalf(p1 - 0.01); out.proposal = up > vk ? up : null; out.diff = +(vk - p1).toFixed(2); }
+  else out.status = "passt";
+  if (out.proposal != null && ekGross > 0 && out.proposal < ekGross - 1e-9) out.underEk = true;
+  return out;
+}
+// Überbestand (Tommy 11.12.): Absatz der letzten 3 Monate unter dem Quartalsschnitt der letzten 12 Monate
+// (bei jüngeren Artikeln seit dem ersten Verkauf). Lagernd ohne Verkauf in 12 Monaten = Überbestand.
+export function overstock(qty, sales, now = Date.now(), created) {
+  const D = 864e5, y = now - 365 * D, q = now - 91 * D; let s12 = 0, s3 = 0, first = null;
+  for (const s of sales || []) { const t = +new Date(s.date); if (!(t >= y)) continue; s12 += s.qty; if (t >= q) s3 += s.qty; if (first == null || t < first) first = t; }
+  if (!(qty > 0)) return { over: false, s3, s12, avgQ: 0 };
+  const young = created && now - +new Date(created) < 91 * D;
+  if (s12 <= 0) return young ? { over: false, s3, s12, avgQ: 0, young: true } : { over: true, s3, s12, avgQ: 0, none: true };
+  const months = Math.min(12, Math.max(3, (now - first) / (30.4 * D))); const avgQ = s12 / (months / 3);
+  return { over: s3 < avgQ - 1e-9, s3, s12, avgQ: +avgQ.toFixed(1) };
+}
+
+// ---------- OAuth 1.0 (HMAC-SHA1) für die Cardmarket-API
+const pct = s => encodeURIComponent(String(s)).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+export async function oauthHeader(K, url, nonce, ts) {
+  const u = new URL(url), base = u.origin + u.pathname;
+  const oa = { oauth_consumer_key: K.appToken, oauth_token: K.accessToken, oauth_nonce: nonce || [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join(""),
+    oauth_timestamp: String(ts || Math.floor(Date.now() / 1000)), oauth_signature_method: "HMAC-SHA1", oauth_version: "1.0" };
+  const ps = [...Object.entries(oa), ...[...u.searchParams.entries()]].map(([k, v]) => [pct(k), pct(v)]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+  const baseStr = "GET&" + pct(base) + "&" + pct(ps.map(([k, v]) => k + "=" + v).join("&"));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pct(K.appSecret) + "&" + pct(K.accessSecret || "")), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const sig = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(baseStr)))));
+  return { header: 'OAuth realm="' + base + '", ' + Object.entries({ ...oa, oauth_signature: sig }).map(([k, v]) => k + '="' + pct(v) + '"').join(", "), baseStr };
+}
+
+// ---------- Zustand der Seite (nur im Speicher; Produkt-IDs der Cardmarket-Suche im localStorage)
+const C = { tab: "link", busy: "", err: "", key: null, keyErr: "", own: "", games: null, field: null, rows: null, neg: [], loadErr: "", q: "",
+  only: "todo", pOnly: "all", sales: null, salesErr: "", sugg: {}, price: {}, stop: false, calls: 0, edit: {}, lang: {}, vkIn: {}, confirm: null, halt: false, keyBusy: false, trunc: false };
+const PID_KEY = "vb.cm.pid";
+const pidCache = () => { try { return JSON.parse(localStorage.getItem(PID_KEY) || "{}"); } catch (e) { return {}; } };
+const pidSave = (k, v) => { try { const o = pidCache(); o[k] = v; localStorage.setItem(PID_KEY, JSON.stringify(o)); } catch (e) {} };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// „12,50“, „12.50“, „1.250,00“, „1,250.00“ → Zahl
+export function parsePrice(t) { let s = String(t || "").replace(/[€\s]/g, ""); if (!s) return NaN;
+  if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else if (s.includes(",")) s = s.replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  const n = parseFloat(s); return isFinite(n) ? Math.round(n * 100) / 100 : NaN; }
+const eur = v => v == null || isNaN(v) ? "–" : (+v).toFixed(2).replace(".", ",") + " €";
+
+async function cmKey(X, force) {
+  if (C.key && !force) return C.key;
+  const r = await X.readFile(CM_FILE); const d = r && r.data;
+  if (!d || !d.appToken || !d.appSecret || !d.accessToken || d.accessSecret == null) { C.key = null; throw new Error(`Kein Cardmarket-Zugang: Datei „${CM_FILE}“ fehlt in der Dropbox oder ist unvollständig.`); }
+  C.key = { appToken: String(d.appToken).trim(), appSecret: String(d.appSecret).trim(), accessToken: String(d.accessToken).trim(), accessSecret: String(d.accessSecret).trim() };
+  return C.key;
+}
+async function cmGet(X, path, params) {
+  const K = await cmKey(X);
+  const qs = params ? Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => pct(k) + "=" + pct(v)).join("&") : "";
+  const url = API + path + (qs ? "?" + qs : "");
+  for (let a = 0; a < 3; a++) {
+    const { header } = await oauthHeader(K, url); C.calls++;
+    let r; try { r = await X.extSend({ type: "fetch", url, method: "GET", headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
+    if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? "Die Chrome-Erweiterung ist zu alt (ab 1.49 nötig)." : r.error);
+    if (r.status === 204) return null;
+    if (r.status === 429 || r.status >= 500) { await sleep(1500 * (a + 1)); continue; }
+    if (r.status === 401) C.halt = true;
+    if (r.status === 401) throw new Error("Cardmarket lehnt den Zugang ab (HTTP 401). Bitte die vier Werte in " + CM_FILE + " prüfen.");
+    if (r.status >= 300) throw new Error(`Cardmarket HTTP ${r.status}: ${String(r.text || "").slice(0, 160)}`);
+    try { return JSON.parse(r.text); } catch (e) { throw new Error("Cardmarket: unerwartete Antwort"); }
+  }
+  C.halt = true; throw new Error("Cardmarket antwortet gerade nicht (zu viele Anfragen?). Bitte später nochmal.");
+}
+const arr = (j, k) => { const v = j && j[k]; return Array.isArray(v) ? v : v ? [v] : []; };
+async function games(X) { if (C.games) return C.games; const g = arr(await cmGet(X, "games"), "game").map(x => ({ id: +x.idGame, name: String(x.name || x.abbreviation || x.idGame) }));
+  g.sort((a, b) => (a.id === 1 ? -1 : b.id === 1 ? 1 : a.id - b.id)); C.games = g; return g; }
+async function ownUser(X) { if (C.own) return C.own; try { const j = await cmGet(X, "account"); C.own = String(j?.account?.username || ""); } catch (e) { X.dlog("WARN", "Cardmarket: eigenes Konto nicht lesbar: " + (e.message || e)); } return C.own; }
+// exakter Name: in welchen Spielen gibt es ihn? (Magic zuerst; mit all=false Abbruch beim ersten Treffer)
+async function findExact(X, name, all) {
+  const out = [];
+  for (const g of await games(X)) {
+    const j = await cmGet(X, "products/find", { search: name, exact: "true", idGame: g.id, idLanguage: 1, start: 0, maxResults: 10 });
+    for (const p of arr(j, "product")) out.push({ id: +p.idProduct, name: String(p.enName || ""), game: String(p.gameName || g.name), gid: g.id, cat: String(p.categoryName || ""), exp: String(p.expansionName || ""), web: String(p.website || "") });
+    if (out.length && !all) break;
+  }
+  return out;
+}
+async function findLoose(X, q, gids) {
+  const out = [];
+  for (const g of (await games(X)).filter(g => !gids || gids.includes(g.id))) {
+    const j = await cmGet(X, "products/find", { search: q, exact: "false", idGame: g.id, idLanguage: 1, start: 0, maxResults: 15 });
+    for (const p of arr(j, "product")) out.push({ id: +p.idProduct, name: String(p.enName || ""), game: String(p.gameName || g.name), gid: g.id, cat: String(p.categoryName || ""), exp: String(p.expansionName || ""), web: String(p.website || "") });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+// Treffer 30 Tage, „nicht gefunden“ 1 Tag merken (spart Anfragen). Mehrere Produkte mit gleichem Namen im selben Spiel = mehrdeutig.
+async function productId(X, name) {
+  const c = pidCache()[name], age = c ? Date.now() - (c.t || 0) : Infinity;
+  if (c && c.id && age < 30 * 864e5) return c; if (c && c.none && age < 864e5) return null; if (c && c.amb && age < 864e5) return c;
+  const hits = await findExact(X, name, false); return pidFromHits(name, hits);
+}
+function pidFromHits(name, hits) {
+  if (!hits.length) { pidSave(name, { none: true, t: Date.now() }); return null; }
+  const pick = hits.filter(h => h.gid === (hits.find(h => h.gid === 1) || hits[0]).gid);
+  const ids = [...new Set(pick.map(h => h.id))];
+  const v = ids.length > 1 ? { amb: ids.length, game: pick[0].game, gid: pick[0].gid, t: Date.now() } : { id: pick[0].id, game: pick[0].game, gid: pick[0].gid, web: pick[0].web, t: Date.now() };
+  pidSave(name, v); return v;
+}
+
+// ---------- etron
+// Feld „Hersteller-Link“ am Artikel (Name je nach etron-Modul) per fields_get finden
+async function linkField(X, c) {
+  if (C.field) return C.field;
+  const fg = await X.ewCall(c, "POST", "/call/product.template/fields_get", null, { args: [], kwargs: { attributes: ["string", "type"] } }); const F = (fg?.result ?? fg) || {};
+  const ok = k => F[k] && /^(char|text)$/.test(F[k].type);
+  const exact = Object.keys(F).filter(k => ok(k) && /^\s*hersteller-?\s?link\s*$/i.test(String(F[k].string || "")));
+  const loose = Object.keys(F).filter(k => ok(k) && /hersteller.?(link|url)|herstellerlink|manufacturer.*(link|url)/i.test(String(F[k].string || "")));
+  let k = exact.length === 1 ? exact[0] : null;
+  if (!k && exact.length > 1) throw new Error("Mehrere etron-Felder heißen „Hersteller-Link“: " + exact.join(", "));
+  if (!k && ok("manufacturer_purl")) k = "manufacturer_purl";
+  if (!k && loose.length === 1) k = loose[0];
+  if (!k && loose.length > 1) throw new Error("Feld „Hersteller-Link“ nicht eindeutig: " + loose.join(", "));
+  if (!k) throw new Error("Das etron-Feld „Hersteller-Link“ wurde nicht gefunden.");
+  C.field = { name: k, label: String(F[k].string || k) }; return C.field;
+}
+async function loadRows(X) {
+  const c = await X.ewCfg(); const f = await linkField(X, c);
+  const F = ["id", "product_tmpl_id", "name", "default_code", "qty_available", "list_price", "standard_price", "taxes_id", "create_date", f.name];
+  const rows = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", ">", 0], ["type", "=", "product"]], fields: F, limit: 8000 }));
+  const neg = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", "<", 0], ["type", "=", "product"]], fields: ["id", "name", "qty_available", f.name], limit: 500 }));
+  const taxIds = [...new Set(rows.flatMap(r => r.taxes_id || []))]; const tax = new Map();
+  if (taxIds.length) for (const t of X.ewList(await X.ewCall(c, "GET", "/search_read/account.tax", { domain: [["id", "in", taxIds]], fields: ["id", "amount", "price_include"], limit: 200 }))) tax.set(+t.id, t);
+  C.rows = rows.map(r => { const v = r[f.name] === false ? "" : String(r[f.name] ?? "").trim(); const t = (r.taxes_id || []).map(i => tax.get(+i)).find(Boolean);
+    // VK in etron ist brutto (Steuer „im Preis inbegriffen“). Bei Steuer exkl. ist list_price netto → Vergleich mit Brutto, VK setzen gesperrt.
+    const vat = t ? (+t.amount || 0) / 100 : 0.2, net = !!t && t.price_include === false, lp = +r.list_price || 0;
+    return { id: +r.id, tmpl: Array.isArray(r.product_tmpl_id) ? +r.product_tmpl_id[0] : +r.product_tmpl_id, name: String(r.name || ""), code: r.default_code || "", qty: +r.qty_available || 0,
+      vk: net ? Math.round(lp * (1 + vat) * 100) / 100 : lp, net, noTax: !t, ek: +r.standard_price || 0, vat, created: r.create_date ? String(r.create_date).replace(" ", "T") + "Z" : "", link: v, kind: linkKind(v) }; });
+  C.trunc = rows.length >= 8000;
+  try { localStorage.removeItem(PID_KEY); } catch (e) {}
+  C.neg = neg.map(r => ({ id: +r.id, name: String(r.name || ""), qty: +r.qty_available || 0, link: r[f.name] === false ? "" : String(r[f.name] ?? "") }));
+}
+// ausgelieferte Mengen der letzten 12 Monate (Kasse, Webshop, Cardmarket, Aufträge – alles, was an Kunden ging, minus Retouren)
+async function loadSales(X, ids) {
+  const c = await X.ewCfg(); const since = new Date(Date.now() - 366 * 864e5).toISOString().slice(0, 10) + " 00:00:00"; const by = new Map(ids.map(i => [i, []]));
+  for (let i = 0; i < ids.length; i += 200) { const part = ids.slice(i, i + 200);
+    for (const [dir, d] of [[1, ["location_dest_id.usage", "=", "customer"]], [-1, ["location_id.usage", "=", "customer"]]]) {
+      const mv = X.ewList(await X.ewCall(c, "GET", "/search_read/stock.move", { domain: ["&", "&", "&", ["product_id", "in", part], ["state", "=", "done"], ["date", ">=", since], d], fields: ["product_id", "quantity_done", "product_qty", "date"], limit: 50000 }));
+      for (const m of mv) { const pid = Array.isArray(m.product_id) ? +m.product_id[0] : +m.product_id; const L = by.get(pid); const qd = m.quantity_done != null && m.quantity_done !== false ? +m.quantity_done : +m.product_qty; if (L) L.push({ date: String(m.date).replace(" ", "T") + "Z", qty: dir * (qd || 0) }); }
+    }
+    C.busy = `Verkäufe lesen … ${Math.min(i + 200, ids.length)}/${ids.length}`; X.rerender();
+  }
+  return by;
+}
+
+// ---------- Seite
+export function renderCardmarket(app, X) {
+  const { esc } = X;
+  if (!X.etronOn()) { app.innerHTML = `<div class="panel"><h1>Cardmarket</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; X.extCheck().then(v => v && X.rerender()); return; }
+  const ext = X.extVer(), extOld = ext && ext !== "true" && !/^1\.(49|[5-9]\d)|^[2-9]\./.test(ext);
+  if (C.key === null && !C.keyErr && !C.keyBusy) { C.keyBusy = true; cmKey(X).then(() => { C.keyBusy = false; }, e => { C.keyBusy = false; C.keyErr = e.message || String(e); X.rerender(); }); }
+  const boss = X.isBoss();
+  const rows = C.rows || []; const q = C.q.trim().toLowerCase();
+  const match = r => !q || r.name.toLowerCase().includes(q) || r.link.toLowerCase().includes(q) || String(r.code).toLowerCase().includes(q);
+  const st = r => C.sugg[r.id]?.check;
+  const todo = r => r.kind !== "name" || (st(r) && st(r).state !== "magic");
+  const L = rows.filter(r => (C.only === "all" || todo(r)) && match(r)).sort((a, b) => (a.kind === "name") - (b.kind === "name") || b.qty - a.qty);
+  const P = rows.filter(r => r.kind === "name" && match(r)).filter(r => C.pOnly === "all" || (C.pOnly === "over" && C.sales && C.sales.get(r.id)?.over) || (C.pOnly === "bad" && /zu teuer|zu günstig/.test(C.price[r.id]?.v?.status || "")))
+    .sort((a, b) => b.qty * b.vk - a.qty * a.vk);
+  const nTodo = rows.filter(todo).length;
+  const head = `<h1>Cardmarket</h1><p class="sub">Hersteller-Link für die Cardmarket-Synchronisation prüfen und Preise mit gewerblichen Händlern aus Österreich und Deutschland vergleichen. Die App liest bei Cardmarket nur, Preise ändert nur etron.</p>
+    ${extOld ? `<div class="note bad">Für diese Seite braucht die Chrome-Erweiterung Version 1.49 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.49.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
+    ${C.keyErr ? `<div class="note bad">${esc(C.keyErr)} <details><summary>So legst du die Datei an</summary><p>Im Dropbox-Ordner der App eine Datei <span class="mono">${CM_FILE}</span> mit diesem Inhalt anlegen (Werte aus Cardmarket → Konto → API-Einstellungen, App „Horn of Greed“):</p><pre class="mono">{
+  "appToken": "…",
+  "appSecret": "…",
+  "accessToken": "…",
+  "accessSecret": "…"
+}</pre><p class="muted">Die Werte nie in einen Chat oder ins Repository kopieren.</p><button class="sm" id="cm-key">Erneut prüfen</button></details></div>` : ""}
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0"><button class="sm ${C.tab === "link" ? "pri" : ""}" data-cmtab="link">Hersteller-Link${C.rows ? ` (${nTodo})` : ""}</button><button class="sm ${C.tab === "price" ? "pri" : ""}" data-cmtab="price">Preisabgleich</button><button class="sm ${C.tab === "neg" ? "pri" : ""}" data-cmtab="neg">Negativer Bestand${C.rows ? ` (${C.neg.length})` : ""}</button>
+      <button class="sm" id="cm-load" ${C.busy ? "disabled" : ""}>${C.rows ? "↻ Neu aus etron laden" : "Artikel aus etron laden"}</button>
+      <input id="cm-q" placeholder="Suchen (Name, Hersteller-Link, Art.-Nr.)" value="${esc(C.q)}" style="min-width:260px">
+      ${C.busy ? `<span class="muted">${esc(C.busy)}</span> <button class="sm" id="cm-stop">Stopp</button>` : ""}</div>
+    ${C.err ? `<div class="note bad">${esc(C.err)}</div>` : ""}${C.loadErr ? `<div class="note bad">${esc(C.loadErr)}</div>` : ""}
+    ${C.trunc ? `<div class="note bad">Mehr als 8000 lagernde Artikel: die Liste ist unvollständig.</div>` : ""}${C.field ? `<p class="muted" style="font-size:.85em">etron-Feld: „${esc(C.field.label)}“ (<span class="mono">${esc(C.field.name)}</span>) · ${rows.length} lagernde Artikel · Cardmarket-Anfragen in dieser Sitzung: ${C.calls}</p>` : ""}`;
+  let body = "";
+  if (!C.rows) body = `<p class="muted">Lädt alle lagernden Artikel (Bestand &gt; 0) mit Hersteller-Link, VK und EK aus etron.</p>`;
+  else if (C.tab === "link") body = `<div class="note">Die Sync-Software findet ein Produkt nur, wenn der Name exakt dem Cardmarket-Namen entspricht. Die Cardmarket-Suche ohne Spielangabe sucht nur im Magic-Katalog: Produkte, die es nur bei Yu-Gi-Oh, Pokémon, FaB usw. gibt (z. B. „60 Small Dragon Shield …“), findet sie vermutlich nicht. Mit „Prüfen“ siehst du, wo Cardmarket den Namen kennt.<br>Auf jeder Cardmarket-Produktseite gibt es außerdem unten rechts den Knopf „📋 Name kopieren“ (Erweiterung 1.49).</div>
+    <div class="row" style="gap:8px;margin:6px 0"><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="todo" ${C.only === "todo" ? "checked" : ""}> nur zu erledigen (leer, Link, nicht gefunden)</label><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="all" ${C.only === "all" ? "checked" : ""}> alle lagernden</label>
+      <button class="sm" id="cm-chkall" ${C.busy ? "disabled" : ""}>Alle eingetragenen Namen prüfen (${rows.filter(r => r.kind === "name" && !st(r) && match(r)).length})</button></div>
+    <div class="tablebox"><table><thead><tr><th>Artikel</th><th>Bestand</th><th>Hersteller-Link</th><th>Cardmarket</th></tr></thead><tbody>${L.slice(0, 300).map(r => linkRow(r, X)).join("") || `<tr><td colspan="4" class="muted">Nichts zu erledigen.</td></tr>`}</tbody></table></div>${L.length > 300 ? `<p class="muted">${L.length - 300} weitere, bitte Suche nutzen.</p>` : ""}`;
+  else if (C.tab === "neg") body = `<p>Diese Artikel haben in etron einen negativen Bestand. Die Sync-Software stellt sie nicht ein; bitte den Bestand in etron korrigieren.</p><div class="tablebox"><table><thead><tr><th>Artikel</th><th>Bestand</th><th>Hersteller-Link</th></tr></thead><tbody>${C.neg.filter(r => !q || r.name.toLowerCase().includes(q)).map(r => `<tr><td>${esc(r.name)}</td><td class="bad">${r.qty}</td><td class="muted">${esc(r.link || "–")}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Keine.</td></tr>`}</tbody></table></div>`;
+  else body = `<div class="note">Verglichen wird mit <b>gewerblichen Händlern aus Österreich und Deutschland</b> (Private zählen nicht), bei „;DE“/„;EN“ nur Angebote in dieser Sprache, ohne Versandkosten. Ziel: unter den Top 3. Der Vorschlag ist auf ,50 bzw. ganze Euro abgerundet. EK wird mit MwSt. verglichen.${boss ? "" : " Preise in etron ändern kann nur Tommy (angemeldet mit PIN)."}</div>
+    <div class="row" style="gap:8px;margin:6px 0;flex-wrap:wrap"><label class="row" style="gap:4px"><input type="radio" name="cm-pon" value="all" ${C.pOnly === "all" ? "checked" : ""}> alle mit Namen (${rows.filter(r => r.kind === "name").length})</label>
+      <label class="row" style="gap:4px"><input type="radio" name="cm-pon" value="over" ${C.pOnly === "over" ? "checked" : ""} ${C.sales ? "" : "disabled"}> nur Überbestand${C.sales ? ` (${rows.filter(r => r.kind === "name" && C.sales.get(r.id)?.over).length})` : ""}</label>
+      <label class="row" style="gap:4px"><input type="radio" name="cm-pon" value="bad" ${C.pOnly === "bad" ? "checked" : ""}> nur zu teuer / zu günstig</label>
+      <button class="sm" id="cm-sales" ${C.busy ? "disabled" : ""}>${C.sales ? "↻ Verkäufe neu lesen" : "Verkäufe lesen (für Überbestand)"}</button>
+      <button class="sm pri" id="cm-pall" ${C.busy ? "disabled" : ""}>Preise der Liste prüfen (${P.filter(r => !C.price[r.id]).length})</button></div>
+    ${C.salesErr ? `<div class="note bad">${esc(C.salesErr)}</div>` : ""}
+    <p class="muted" style="font-size:.85em">Überbestand = in den letzten 3 Monaten weniger verkauft als im Schnitt pro Quartal der letzten 12 Monate (bei jüngeren Artikeln seit dem ersten Verkauf), oder lagernd ohne Verkauf in 12 Monaten.</p>
+    <div class="tablebox"><table><thead><tr><th>Artikel</th><th>Bestand</th><th>Verkauft 3 / 12 Mon.</th><th>EK</th><th>Unser VK</th><th>Top 3 (AT/DE)</th><th>Rang</th><th>Vorschlag</th></tr></thead><tbody>${P.slice(0, 300).map(r => priceRow(r, X, boss)).join("") || `<tr><td colspan="8" class="muted">Keine Artikel.</td></tr>`}</tbody></table></div>${P.length > 300 ? `<p class="muted">${P.length - 300} weitere, bitte Suche oder Filter nutzen.</p>` : ""}`;
+  app.innerHTML = `<div class="panel">${head}${body}</div>`;
+  bind(app, X);
+}
+
+function chkHtml(r, X) {
+  const s = X.esc, c = C.sugg[r.id]?.check; if (!c) return "";
+  if (c.state === "err") return `<span class="bad">${s(c.msg)}</span>`;
+  if (c.state === "magic") return `<span class="ok">✓ Magic</span>${c.games.length > 1 ? ` <span class="muted">(auch ${s(c.games.filter(g => g !== "Magic").join(", "))})</span>` : ""}`;
+  if (c.state === "amb") return `<span class="bad">mehrdeutig: ${c.n} Produkte mit diesem Namen</span>`;
+  if (c.state === "other") return `<span class="bad">nicht in Magic, aber bei ${s(c.games.join(", "))}</span> <span class="muted">– die Sync-Software sucht vermutlich nur in Magic</span>`;
+  return `<span class="bad">nicht gefunden</span>`;
+}
+function linkRow(r, X) {
+  const s = X.esc, g = C.sugg[r.id] || {}, cur = C.edit[r.id] ?? (r.kind === "name" ? r.link : ""), p = parseCmName(cur), lang = C.lang[r.id] ?? p.lang;
+  const sug = (g.hits || []).slice(0, 12).map((h, i) => `<button type="button" class="sm" data-cmpick="${r.id}:${i}" title="${s(h.cat + (h.exp ? " · " + h.exp : ""))}">${s(h.name)} <span class="muted">${s(h.game)}${h.cat ? " · " + s(h.cat) : ""}</span></button>`).join(" ");
+  return `<tr><td>${s(r.name)}${r.code ? ` <span class="muted mono">${s(r.code)}</span>` : ""}</td><td>${r.qty}</td>
+    <td>${r.kind === "leer" ? `<span class="bad">leer</span>` : r.kind === "link" ? `<span class="bad">Link statt Name:</span> <span class="muted" style="word-break:break-all">${s(r.link.slice(0, 90))}</span>` : s(r.link)} ${chkHtml(r, X)}</td>
+    <td style="min-width:340px"><div class="row" style="gap:4px;flex-wrap:wrap"><input id="cm-in-${r.id}" data-cmin="${r.id}" value="${s(p.name)}" placeholder="Cardmarket-Name" style="min-width:240px">
+      <select data-cmlang="${r.id}"><option value="">ohne Sprache</option>${["DE", "EN", "FR", "IT", "ES", "JP"].map(l => `<option ${lang === l ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button class="sm" data-cmsug="${r.id}" ${C.busy ? "disabled" : ""}>Vorschläge</button>${r.kind === "name" ? ` <button class="sm" data-cmchk="${r.id}" ${C.busy ? "disabled" : ""}>Prüfen</button>` : ""}
+      <a class="sm" target="_blank" rel="noopener" href="https://www.cardmarket.com/en/Magic/Products/Search?searchString=${encodeURIComponent(p.name || r.name)}">🔎 Cardmarket</a>
+      <button class="sm pri" data-cmsave="${r.id}">In etron speichern</button></div>
+      ${g.busy ? `<div class="muted">${s(g.busy)}</div>` : ""}${g.err ? `<div class="bad">${s(g.err)}</div>` : ""}${g.saved ? `<div class="ok">✓ gespeichert</div>` : ""}${g.hits && !g.hits.length ? `<div class="muted">Keine Vorschläge gefunden.</div>` : ""}${sug ? `<div style="margin-top:4px">${sug}</div>` : ""}</td></tr>`;
+}
+function priceRow(r, X, boss) {
+  const s = X.esc, x = C.price[r.id] || {}, v = x.v, sa = C.sales && C.sales.get(r.id), ekG = r.ek * (1 + r.vat), p = parseCmName(r.link);
+  const cls = v ? (v.status === "zu teuer" ? "bad" : v.status === "zu günstig" ? "" : "ok") : "";
+  const conf = C.confirm && C.confirm.id === r.id;
+  return `<tr><td>${s(r.name)}<div class="muted" style="font-size:.85em">${s(p.name)}${p.lang ? " · " + s(LANG_NAME[p.idLanguage] || p.lang) : " · alle Sprachen"}${r.net ? ` · <span class="bad">VK in etron netto, hier brutto gerechnet</span>` : ""}${x.web ? ` · <a target="_blank" rel="noopener" href="https://www.cardmarket.com${s(x.web)}">Cardmarket ↗</a>` : ""}${x.game && x.game !== "Magic" ? ` · ${s(x.game)}` : ""}</div></td>
+    <td>${r.qty}</td><td>${sa ? `${sa.s3} / ${sa.s12}${sa.over ? ` <span class="pill s-Warteliste" title="Schnitt pro Quartal: ${sa.avgQ}">Überbestand</span>` : ""}` : `<span class="muted">–</span>`}</td>
+    <td>${r.ek > 0 ? eur(r.ek) + ` <span class="muted" style="font-size:.8em">(${eur(ekG)} brutto)</span>` : "–"}</td><td><b>${eur(r.vk)}</b></td>
+    <td>${x.busy ? `<span class="muted">${s(x.busy)}</span>` : x.err ? `<span class="bad">${s(x.err)}</span>` : v ? (v.top.length ? v.top.map(c => `${eur(c.price)} <span class="muted" style="font-size:.8em">${s(c.seller)}${c.country ? " " + s(c.country) : ""}</span>`).join("<br>") : `<span class="muted">keine Händler</span>`) : `<button class="sm" data-cmp="${r.id}" ${C.busy ? "disabled" : ""}>Prüfen</button>`}</td>
+    <td>${v && v.rank ? `<span class="${cls}">${v.rank}. von ${v.n + 1}</span><br><span class="${cls}" style="font-size:.85em">${s(v.status)}${v.diff ? ` (${v.diff > 0 ? "+" : ""}${eur(v.diff)})` : ""}</span>` : v ? `<span class="muted">${s(v.status)}</span>` : ""}</td>
+    <td>${v && v.proposal != null ? `<b>${eur(v.proposal)}</b>${v.underEk ? `<div class="bad" style="font-size:.85em">⚠ ${eur(ekG - v.proposal)} unter EK (brutto)</div>` : ""}
+      ${boss && (r.net || r.noTax) ? `<div class="muted" style="font-size:.85em">VK setzen hier gesperrt: ${r.net ? "Steuer im Artikel ist „exkl.“ (VK netto)" : "keine Steuer im Artikel"}. Bitte in etron prüfen.</div>`
+        : boss && Math.abs(v.proposal - r.vk) > 0.004 ? (conf ? `<div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap"><span class="${C.confirm.price < ekG - 1e-9 ? "bad" : ""}" style="font-size:.85em">VK ${eur(r.vk)} → ${eur(C.confirm.price)}${C.confirm.price < ekG - 1e-9 ? ` (${eur(ekG - C.confirm.price)} unter EK!)` : ""}?</span><input id="cm-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN" style="width:70px"><button class="sm pri" data-cmvkok="${r.id}">Ja, setzen</button><button class="sm" data-cmvkno="1">Abbrechen</button></div>`
+        : `<div class="row" style="gap:4px;margin-top:4px"><input id="cm-vk-${r.id}" data-cmvkin="${r.id}" value="${s(C.vkIn[r.id] ?? v.proposal.toFixed(2).replace(".", ","))}" style="width:70px"><button class="sm" data-cmvk="${r.id}">etron-VK setzen</button></div>`) : ""}` : x.set ? `<span class="ok">✓ VK ${eur(x.set)} gesetzt</span>` : ""}</td></tr>`;
+}
+
+async function checkName(X, r) {
+  const g = C.sugg[r.id] = { ...(C.sugg[r.id] || {}), busy: "prüfe …", err: "" }; X.rerender();
+  // Magic zuerst, beim ersten Spiel mit Treffer aufhören (spart Anfragen; der Zugang ist mit der Sync-Software geteilt)
+  try { const { name } = parseCmName(r.link); const hits = await findExact(X, name, false); const gs = [...new Set(hits.map(h => h.game))];
+    g.check = !hits.length ? { state: "none" } : hits.some(h => h.gid === 1) ? { state: "magic", games: gs } : { state: "other", games: gs };
+    const v = pidFromHits(name, hits); if (v && v.amb) g.check = { state: "amb", n: v.amb, games: gs };
+  } catch (e) { g.check = { state: "err", msg: e.message || String(e) }; }
+  g.busy = ""; X.rerender();
+}
+const searchTerm = n => String(n || "").replace(/^\s*\[[^\]]*\]\s*/, "").replace(/\s*[-–(]\s*(EN|DE|ENG|GER|DEU|JP|FR|IT|ES)\s*\)?\s*$/i, "").replace(/\b(MTG|Magic:? the Gathering|Pokémon TCG|Pokemon TCG)\b\s*[-–:|]?/gi, "").replace(/\s+/g, " ").trim();
+async function suggest(X, r) {
+  const g = C.sugg[r.id] = { ...(C.sugg[r.id] || {}), busy: "suche bei Cardmarket …", err: "", hits: null, saved: false }; X.rerender();
+  try { const typed = parseCmName(C.edit[r.id] ?? "").name; let q = typed || searchTerm(r.name); let hits = await findLoose(X, q);
+    if (!hits.length) { const short = q.split(" ").slice(0, 4).join(" "); if (short !== q) hits = await findLoose(X, short); }
+    hits.sort((a, b) => (a.gid === 1 ? 0 : 1) - (b.gid === 1 ? 0 : 1)); g.hits = hits;
+  } catch (e) { g.err = e.message || String(e); }
+  g.busy = ""; X.rerender();
+}
+async function saveLink(X, r, app) {
+  const g = C.sugg[r.id] = { ...(C.sugg[r.id] || {}), err: "", saved: false };
+  const name = String(app.querySelector(`[data-cmin="${r.id}"]`)?.value || "").replace(/\s+/g, " ").trim(), lang = app.querySelector(`[data-cmlang="${r.id}"]`)?.value || "";
+  if (!name) { g.err = "Bitte einen Cardmarket-Namen eintragen."; X.rerender(); return; }
+  if (/^(https?:\/\/|www\.)/i.test(name)) { g.err = "Bitte den Namen eintragen, keinen Link."; X.rerender(); return; }
+  const val = name + (lang ? ";" + lang : "");
+  try { const c = await X.ewCfg(); const f = await linkField(X, c);
+    await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: [r.tmpl], args: [{ [f.name]: val }], kwargs: {} });
+    X.dlog("INFO", `Cardmarket: Hersteller-Link gesetzt, Vorlage ${r.tmpl}: ${val}`);
+    r.link = val; r.kind = linkKind(val); delete C.edit[r.id]; delete C.lang[r.id]; delete C.price[r.id]; g.saved = true; g.check = null; g.hits = null; X.toast("Hersteller-Link gespeichert");
+  } catch (e) { g.err = e.message || String(e); }
+  X.rerender();
+}
+async function checkPrice(X, r) {
+  const x = C.price[r.id] = { busy: "lese Angebote …" }; X.rerender();
+  try { const p = parseCmName(r.link); const pid = await productId(X, p.name);
+    if (!pid) { x.err = "Produkt auf Cardmarket nicht gefunden (Name prüfen)"; return; }
+    if (pid.amb) { x.err = `Mehrdeutig: ${pid.amb} Produkte mit diesem Namen bei ${pid.game}. Kein Vergleich.`; return; }
+    x.web = /^\/[A-Za-z]/.test(pid.web || "") ? pid.web : ""; x.game = pid.game; const own = await ownUser(X); const all = [];
+    for (const [cid] of COUNTRIES) { let start = 0;
+      for (let page = 0; page < 3; page++) { const j = await cmGet(X, "articles/" + pid.id, { userType: "commercial", sellerCountry: cid, idLanguage: p.idLanguage || undefined, start, maxResults: 100 });
+        const a = arr(j, "article"); all.push(...a); if (a.length < 100) break; start += 100; } }
+    x.v = priceVerdict(r.vk, competitors(all, own), r.ek * (1 + r.vat));
+  } catch (e) { x.err = e.message || String(e); }
+  finally { x.busy = ""; X.rerender(); }
+}
+async function setVk(X, r, price) {
+  const x = C.price[r.id] || (C.price[r.id] = {}); C.confirm = null;
+  if (!X.isBoss()) { X.toast("Nur Tommy (mit PIN angemeldet) kann Preise ändern."); X.rerender(); return; }
+  if (r.net || r.noTax) { X.toast("VK setzen gesperrt: Steuer im Artikel prüfen."); X.rerender(); return; }
+  try { const c = await X.ewCfg();
+    const t = X.ewList(await X.ewCall(c, "GET", "/search_read/product.template", { domain: [["id", "=", r.tmpl]], fields: ["id", "list_price"], limit: 1 }))[0];
+    if (!t) throw new Error("Artikel in etron nicht gefunden");
+    const old = +t.list_price || 0; if (Math.abs(old - r.vk) > 0.004) { r.vk = old; throw new Error(`Der VK wurde inzwischen in etron geändert (jetzt ${eur(old)}). Bitte neu prüfen.`); }
+    await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: [r.tmpl], args: [{ list_price: price }], kwargs: {} });
+    const who = X.staffName(); const ek = r.ek * (1 + r.vat), top = (x.v?.top || []).map(c => eur(c.price)).join(" / ");
+    try { await X.ewCall(c, "POST", "/call/product.template/message_post", null, { ids: [r.tmpl], args: [], kwargs: { body: `VK geändert von ${eur(old)} auf ${eur(price)} (Cardmarket-Preisabgleich${top ? ", Top 3 AT/DE: " + top : ""}${price < ek ? ", unter EK" : ""})${who ? " – " + who : ""}`, message_type: "comment", subtype_xmlid: "mail.mt_note" } }); }
+    catch (e) { X.dlog("WARN", "Cardmarket: Notiz zum VK nicht gespeichert: " + (e.message || e)); }
+    X.dlog("INFO", `Cardmarket: VK Vorlage ${r.tmpl} ${old} → ${price}`);
+    r.vk = price; x.set = price; x.v = null; X.toast("VK in etron gesetzt. Die Sync-Software überträgt ihn zu Cardmarket.");
+  } catch (e) { x.err = e.message || String(e); }
+  X.rerender();
+}
+async function runAll(X, list, fn, label) {
+  C.stop = false; C.halt = false; C.err = "";
+  for (let i = 0; i < list.length; i++) { if (C.stop || !X.isPage()) break; if (C.halt) { C.err = "Abgebrochen: Cardmarket lehnt weitere Anfragen ab (Zugang oder Limit). Der Zugang ist mit der Sync-Software geteilt, bitte später nochmal."; break; } C.busy = `${label} ${i + 1}/${list.length}`; X.rerender(); await fn(list[i]); await sleep(250); }
+  C.busy = ""; X.rerender();
+}
+
+function bind(app, X) {
+  const q = s => app.querySelector(s), all = s => app.querySelectorAll(s), row = id => (C.rows || []).find(r => r.id === +id);
+  app.querySelectorAll("[data-cmtab]").forEach(b => b.onclick = () => { C.tab = b.dataset.cmtab; X.rerender(); });
+  const qi = q("#cm-q"); if (qi) qi.oninput = () => { C.q = qi.value; clearTimeout(C.qt); C.qt = setTimeout(() => { X.rerender(); const el = document.getElementById("cm-q"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); };
+  const ld = q("#cm-load"); if (ld) ld.onclick = async () => { C.busy = "Artikel aus etron laden …"; C.loadErr = ""; X.rerender();
+    try { await loadRows(X); C.sales = null; C.price = {}; } catch (e) { C.loadErr = e.message || String(e); } C.busy = ""; X.rerender(); };
+  const sp = q("#cm-stop"); if (sp) sp.onclick = () => { C.stop = true; };
+  const kb = q("#cm-key"); if (kb) kb.onclick = () => { C.keyErr = ""; C.key = null; cmKey(X, true).then(() => X.rerender(), e => { C.keyErr = e.message || String(e); X.rerender(); }); };
+  all('input[name="cm-only"]').forEach(i => i.onchange = () => { C.only = i.value; X.rerender(); });
+  all('input[name="cm-pon"]').forEach(i => i.onchange = () => { C.pOnly = i.value; X.rerender(); });
+  all("[data-cmin]").forEach(i => i.oninput = () => { C.edit[i.dataset.cmin] = i.value; });
+  all("[data-cmlang]").forEach(i => i.onchange = () => { C.lang[i.dataset.cmlang] = i.value; });
+  all("[data-cmvkin]").forEach(i => i.oninput = () => { C.vkIn[i.dataset.cmvkin] = i.value; });
+  all("[data-cmsug]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmsug); if (r) suggest(X, r); });
+  all("[data-cmchk]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmchk); if (r) checkName(X, r); });
+  all("[data-cmsave]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmsave); if (r) saveLink(X, r, app); });
+  all("[data-cmpick]").forEach(b => b.onclick = () => { const [id, i] = b.dataset.cmpick.split(":"); const h = C.sugg[id]?.hits?.[+i]; if (!h) return; C.edit[id] = h.name; const el = q(`[data-cmin="${id}"]`); if (el) el.value = h.name;
+    if (h.gid !== 1) X.toast(`Achtung: „${h.game}“-Produkt. Die Sync-Software findet vermutlich nur Magic-Produkte.`); });
+  const ca = q("#cm-chkall"); if (ca) ca.onclick = () => { const list = (C.rows || []).filter(r => r.kind === "name" && !C.sugg[r.id]?.check && (!C.q || r.name.toLowerCase().includes(C.q.toLowerCase()) || r.link.toLowerCase().includes(C.q.toLowerCase())));
+    runAll(X, list, r => checkName(X, r), "Namen prüfen"); };
+  all("[data-cmp]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmp); if (r) checkPrice(X, r); });
+  const pa = q("#cm-pall"); if (pa) pa.onclick = () => { const vis = [...all("[data-cmp]")].map(b => row(b.dataset.cmp)).filter(Boolean); runAll(X, vis, r => checkPrice(X, r), "Preise prüfen"); };
+  const sl = q("#cm-sales"); if (sl) sl.onclick = async () => { C.busy = "Verkäufe lesen …"; C.salesErr = ""; X.rerender();
+    try { const rs = (C.rows || []).filter(r => r.kind === "name"); const by = await loadSales(X, rs.map(r => r.id)); const m = new Map(); for (const r of rs) m.set(r.id, overstock(r.qty, by.get(r.id), Date.now(), r.created)); C.sales = m; }
+    catch (e) { C.salesErr = "Verkäufe nicht lesbar: " + (e.message || e); } C.busy = ""; X.rerender(); };
+  all("[data-cmvk]").forEach(b => b.onclick = () => { const id = +b.dataset.cmvk, r = row(id); const raw = String(q(`[data-cmvkin="${id}"]`)?.value || "").trim(); const p = parsePrice(raw);
+    if (!r || !(p > 0)) { X.toast("Bitte einen gültigen Preis eintragen."); return; }
+    if (p > Math.max(r.vk * 3, r.vk + 50) || p < r.vk / 3) { X.toast(`${eur(p)} weicht sehr stark vom jetzigen VK ab, bitte prüfen.`); return; } C.confirm = { id, price: p }; X.rerender(); });
+  all("[data-cmvkno]").forEach(b => b.onclick = () => { C.confirm = null; X.rerender(); });
+  // PIN bei jeder Preisänderung erneut abfragen (PC kann dauerhaft angemeldet sein)
+  all("[data-cmvkok]").forEach(b => b.onclick = async () => { const r = row(b.dataset.cmvkok); if (!r || !C.confirm) return;
+    if (!(await X.checkPin(String(q("#cm-pin")?.value || "").trim()))) { X.toast("PIN falsch."); const el = q("#cm-pin"); if (el) { el.value = ""; el.focus(); } return; }
+    setVk(X, r, C.confirm.price); });
+}
