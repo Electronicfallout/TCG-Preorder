@@ -94,54 +94,76 @@ async function cmKey(X, force) {
   C.key = { appToken: String(d.appToken).trim(), appSecret: String(d.appSecret).trim(), accessToken: String(d.accessToken).trim(), accessSecret: String(d.accessSecret).trim() };
   return C.key;
 }
-async function cmGet(X, path, params) {
+// Alle Anfragen nacheinander (auch Einzelklicks), mit kleiner Pause: Cardmarket erlaubt nur eine Marktplatz-Anfrage gleichzeitig
+let CMQ = Promise.resolve();
+function cmGet(X, path, params) { const p = CMQ.then(() => cmGetRaw(X, path, params)); CMQ = p.then(() => sleep(300), () => sleep(300)); return p; }
+async function cmGetRaw(X, path, params) {
   const K = await cmKey(X);
+  // Cardmarket: höchstens 100 Einträge pro Anfrage (Tommy, 11.12.)
+  if (params && params.maxResults != null) params = { ...params, maxResults: Math.min(100, +params.maxResults || 100) };
   const qs = params ? Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => pct(k) + "=" + pct(v)).join("&") : "";
   const url = API + path + (qs ? "?" + qs : "");
-  for (let a = 0; a < 3; a++) {
-    const { header } = await oauthHeader(K, url); C.calls++;
+  // Cardmarket erlaubt pro Konto nur EINE Marktplatz-Anfrage gleichzeitig (sonst 429) und 30.000 am Tag; den Zugang nutzt auch die
+  // Sync-Software. Deshalb bei 429/503 länger warten (2, 4, 8, 16 s) und erst dann aufgeben.
+  let last = 0;
+  for (let a = 0; a < 5; a++) {
+    const { header } = await oauthHeader(K, url); C.calls++; countCall();
     let r; try { r = await X.extSend({ type: "fetch", url, method: "GET", headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
     if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? "Die Chrome-Erweiterung ist zu alt (ab 1.50 nötig)." : r.error);
     if (r.status === 204) return null;
-    if (r.status === 429 || r.status >= 500) { await sleep(1500 * (a + 1)); continue; }
+    if (r.status === 429 || r.status >= 500) { last = r.status; if (a < 4) { await sleep(2000 * 2 ** a); if (C.stop || !X.isPage()) break; } continue; }
     if (r.status === 401) C.halt = true;
     if (r.status === 401) throw new Error("Cardmarket lehnt den Zugang ab (HTTP 401). Bitte die vier Werte in " + CM_FILE + " prüfen.");
     if (r.status >= 300) throw new Error(`Cardmarket HTTP ${r.status}: ${String(r.text || "").slice(0, 160)}`);
     try { return JSON.parse(r.text); } catch (e) { throw new Error("Cardmarket: unerwartete Antwort"); }
   }
-  C.halt = true; throw new Error("Cardmarket antwortet gerade nicht (zu viele Anfragen?). Bitte später nochmal.");
+  C.halt = true; throw new Error(`Cardmarket antwortet gerade nicht (HTTP ${last}${last === 429 ? ": zu viele Anfragen, vermutlich fragt die Sync-Software gerade gleichzeitig oder das Tageslimit ist erreicht" : last === 503 ? ": Server ausgelastet" : ""}). Bitte später nochmal.`);
 }
+// Tageszähler der App-Anfragen (Cardmarket-Limit 30.000 Marktplatz-Anfragen/Tag, geteilt mit der Sync-Software)
+const CNT_KEY = "vb.cm.cnt"; const dayKey = () => new Date().toLocaleDateString("sv-SE");
+function callsToday() { try { const o = JSON.parse(localStorage.getItem(CNT_KEY) || "{}"); return o.d === dayKey() ? +o.n || 0 : 0; } catch (e) { return 0; } }
+function countCall() { try { localStorage.setItem(CNT_KEY, JSON.stringify({ d: dayKey(), n: callsToday() + 1 })); } catch (e) {} }
+// Spiel aus dem etron-Artikelnamen erkennen, damit nicht in allen Spielen gesucht werden muss
+// Kürzel nur in Großbuchstaben (sonst „Op Art“, „Fab Four“ …), ausgeschriebene Namen ohne Groß/klein
+const AB = "(?=[-–:|\\s\\]\\d]|$)";
+const GAME_HINTS = [[new RegExp("^\\s*\\[?PKM" + AB), /^\s*pok[eé]mon\b/i, /pok[eé]mon/i], [new RegExp("^\\s*\\[?MTG" + AB), /^\s*magic\b/i, /^magic/i], [new RegExp("^\\s*\\[?OP(CG)?" + AB), /^\s*one ?piece\b/i, /one ?piece/i],
+  [new RegExp("^\\s*\\[?YGO" + AB), /^\s*yu-?gi-?oh/i, /yu-?gi-?oh/i], [new RegExp("^\\s*\\[?FAB" + AB), /^\s*flesh and blood\b/i, /flesh/i], [new RegExp("^\\s*\\[?LOR" + AB), /^\s*(disney )?lorcana\b/i, /lorcana/i],
+  [new RegExp("^\\s*\\[?SWU" + AB), /^\s*star wars\b/i, /star ?wars/i], [new RegExp("^\\s*\\[?DBS" + AB), /^\s*dragon ?ball\b/i, /dragon ?ball/i], [new RegExp("^\\s*\\[?RB" + AB), /^\s*riftbound\b/i, /riftbound/i], [/^(?!)/, /^\s*digimon\b/i, /digimon/i]];
+export function gameHint(n) { const t = String(n || ""); for (const [a, b, g] of GAME_HINTS) if (a.test(t) || b.test(t)) return g; return null; }
+// Magic + erkanntes Spiel; alle Spiele nur auf ausdrücklichen Wunsch
+async function gamesFor(X, hintName, all) { const G = await games(X); if (all) return G; const h = gameHint(hintName);
+  return G.filter(g => g.id === 1 || (h && h.test(g.name))); }
 const arr = (j, k) => { const v = j && j[k]; return Array.isArray(v) ? v : v ? [v] : []; };
-async function games(X) { if (C.games) return C.games; const g = arr(await cmGet(X, "games"), "game").map(x => ({ id: +x.idGame, name: String(x.name || x.abbreviation || x.idGame) }));
-  g.sort((a, b) => (a.id === 1 ? -1 : b.id === 1 ? 1 : a.id - b.id)); C.games = g; return g; }
+async function games(X) { if (C.games) return C.games; if (!C.gamesP) C.gamesP = (async () => { const g = arr(await cmGet(X, "games"), "game").map(x => ({ id: +x.idGame, name: String(x.name || x.abbreviation || x.idGame) }));
+  g.sort((a, b) => (a.id === 1 ? -1 : b.id === 1 ? 1 : a.id - b.id)); C.games = g; return g; })().finally(() => { C.gamesP = null; }); return C.gamesP; }
 async function ownUser(X) { if (C.own) return C.own; try { const j = await cmGet(X, "account"); C.own = String(j?.account?.username || ""); } catch (e) { X.dlog("WARN", "Cardmarket: eigenes Konto nicht lesbar: " + (e.message || e)); } return C.own; }
 // exakter Name: in welchen Spielen gibt es ihn? (Magic zuerst; mit all=false Abbruch beim ersten Treffer)
-async function findExact(X, name, all) {
+async function findExact(X, name, all, hintName, allGames) {
   const out = [];
-  for (const g of await games(X)) {
+  for (const g of await gamesFor(X, hintName, allGames)) {
     const j = await cmGet(X, "products/find", { search: name, exact: "true", idGame: g.id, idLanguage: 1, start: 0, maxResults: 10 });
     for (const p of arr(j, "product")) out.push({ id: +p.idProduct, name: String(p.enName || ""), game: String(p.gameName || g.name), gid: g.id, cat: String(p.categoryName || ""), exp: String(p.expansionName || ""), web: String(p.website || "") });
     if (out.length && !all) break;
   }
   return out;
 }
-async function findLoose(X, q, gids) {
+async function findLoose(X, q, hintName, allGames, lang) {
   const out = [];
-  for (const g of (await games(X)).filter(g => !gids || gids.includes(g.id))) {
-    const j = await cmGet(X, "products/find", { search: q, exact: "false", idGame: g.id, idLanguage: 1, start: 0, maxResults: 15 });
+  for (const g of await gamesFor(X, hintName, allGames)) {
+    const j = await cmGet(X, "products/find", { search: q, exact: "false", idGame: g.id, idLanguage: lang || 1, start: 0, maxResults: 15 });
     for (const p of arr(j, "product")) out.push({ id: +p.idProduct, name: String(p.enName || ""), game: String(p.gameName || g.name), gid: g.id, cat: String(p.categoryName || ""), exp: String(p.expansionName || ""), web: String(p.website || "") });
     if (out.length >= 40) break;
   }
   return out;
 }
 // Treffer 30 Tage, „nicht gefunden“ 1 Tag merken (spart Anfragen). Mehrere Produkte mit gleichem Namen im selben Spiel = mehrdeutig.
-async function productId(X, name) {
+async function productId(X, name, hintName) {
   const c = pidCache()[name], age = c ? Date.now() - (c.t || 0) : Infinity;
   if (c && c.id && age < 30 * 864e5) return c; if (c && c.none && age < 864e5) return null; if (c && c.amb && age < 864e5) return c;
-  const hits = await findExact(X, name, false); return pidFromHits(name, hits);
+  const hits = await findExact(X, name, false, gameHint(hintName) ? hintName : name); return pidFromHits(name, hits);
 }
 function pidFromHits(name, hits) {
-  if (!hits.length) { pidSave(name, { none: true, t: Date.now() }); return null; }
+  if (!hits.length) return null; // „nicht gefunden“ nicht merken: die Suche war evtl. auf Magic + ein Spiel beschränkt
   const pick = hits.filter(h => h.gid === (hits.find(h => h.gid === 1) || hits[0]).gid);
   const ids = [...new Set(pick.map(h => h.id))];
   const v = ids.length > 1 ? { amb: ids.length, game: pick[0].game, gid: pick[0].gid, t: Date.now() } : { id: pick[0].id, game: pick[0].game, gid: pick[0].gid, web: pick[0].web, t: Date.now() };
@@ -221,10 +243,10 @@ export function renderCardmarket(app, X) {
       <input id="cm-q" placeholder="Suchen (Name, Hersteller-Link, Art.-Nr.)" value="${esc(C.q)}" style="min-width:260px">
       ${C.busy ? `<span class="muted">${esc(C.busy)}</span> <button class="sm" id="cm-stop">Stopp</button>` : ""}</div>
     ${C.err ? `<div class="note bad">${esc(C.err)}</div>` : ""}${C.loadErr ? `<div class="note bad">${esc(C.loadErr)}</div>` : ""}
-    ${C.trunc ? `<div class="note bad">Mehr als 8000 lagernde Artikel: die Liste ist unvollständig.</div>` : ""}${C.field ? `<p class="muted" style="font-size:.85em">etron-Feld: „${esc(C.field.label)}“ (<span class="mono">${esc(C.field.name)}</span>) · ${rows.length} lagernde Artikel · Cardmarket-Anfragen in dieser Sitzung: ${C.calls}</p>` : ""}`;
+    ${C.trunc ? `<div class="note bad">Mehr als 8000 lagernde Artikel: die Liste ist unvollständig.</div>` : ""}${C.field ? `<p class="muted" style="font-size:.85em">etron-Feld: „${esc(C.field.label)}“ (<span class="mono">${esc(C.field.name)}</span>) · ${rows.length} lagernde Artikel · Cardmarket-Anfragen in dieser Sitzung: ${C.calls}, heute von der App: ${callsToday()} (Limit 30.000/Tag, geteilt mit der Sync-Software)</p>` : ""}`;
   let body = "";
   if (!C.rows) body = `<p class="muted">Lädt alle lagernden Artikel (Bestand &gt; 0) mit Hersteller-Link, VK und EK aus etron.</p>`;
-  else if (C.tab === "link") body = `<div class="note">Die Sync-Software findet ein Produkt nur, wenn der Name exakt dem Cardmarket-Namen entspricht. Die Cardmarket-Suche ohne Spielangabe sucht nur im Magic-Katalog: Produkte, die es nur bei Yu-Gi-Oh, Pokémon, FaB usw. gibt (z. B. „60 Small Dragon Shield …“), findet sie vermutlich nicht. Mit „Prüfen“ siehst du, wo Cardmarket den Namen kennt.<br>Auf jeder Cardmarket-Produktseite gibt es außerdem unten rechts den Knopf „📋 Name kopieren“ (Erweiterung 1.49).</div>
+  else if (C.tab === "link") body = `<div class="note">Die Sync-Software findet ein Produkt nur, wenn der Name exakt dem Cardmarket-Namen entspricht. Die Cardmarket-Suche ohne Spielangabe sucht nur im Magic-Katalog: Produkte, die es nur bei Yu-Gi-Oh, Pokémon, FaB usw. gibt (z. B. „60 Small Dragon Shield …“), findet sie vermutlich nicht. Mit „Prüfen“ siehst du, ob Cardmarket den Namen in Magic (bzw. im Spiel aus dem Artikelnamen) kennt; „in allen Spielen prüfen“ sucht überall.<br>Auf jeder Cardmarket-Produktseite gibt es außerdem unten rechts den Knopf „📋 Name kopieren“ (Erweiterung 1.49).</div>
     <div class="row" style="gap:8px;margin:6px 0"><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="todo" ${C.only === "todo" ? "checked" : ""}> nur zu erledigen (leer, Link, nicht gefunden)</label><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="all" ${C.only === "all" ? "checked" : ""}> alle lagernden</label>
       <button class="sm" id="cm-chkall" ${C.busy ? "disabled" : ""}>Alle eingetragenen Namen prüfen (${rows.filter(r => r.kind === "name" && !st(r) && match(r)).length})</button></div>
     <div class="tablebox"><table><thead><tr><th>Artikel</th><th>Bestand</th><th>Hersteller-Link</th><th>Cardmarket</th></tr></thead><tbody>${L.slice(0, 300).map(r => linkRow(r, X)).join("") || `<tr><td colspan="4" class="muted">Nichts zu erledigen.</td></tr>`}</tbody></table></div>${L.length > 300 ? `<p class="muted">${L.length - 300} weitere, bitte Suche nutzen.</p>` : ""}`;
@@ -248,7 +270,7 @@ function chkHtml(r, X) {
   if (c.state === "magic") return `<span class="ok">✓ Magic</span>${c.games.length > 1 ? ` <span class="muted">(auch ${s(c.games.filter(g => g !== "Magic").join(", "))})</span>` : ""}`;
   if (c.state === "amb") return `<span class="bad">mehrdeutig: ${c.n} Produkte mit diesem Namen</span>`;
   if (c.state === "other") return `<span class="bad">nicht in Magic, aber bei ${s(c.games.join(", "))}</span> <span class="muted">– die Sync-Software sucht vermutlich nur in Magic</span>`;
-  return `<span class="bad">nicht gefunden</span>`;
+  return c.all ? `<span class="bad">in keinem Spiel gefunden</span>` : `<span class="bad">nicht in Magic${gameHint(r.name) || gameHint(r.link) ? " und im Spiel aus dem Namen" : ""} gefunden</span> <button class="sm" data-cmchkall="${r.id}" ${C.busy ? "disabled" : ""} title="bis zu ca. 20 Anfragen">in allen Spielen prüfen</button> <span class="muted">– die Sync-Software sucht vermutlich nur in Magic</span>`;
 }
 function linkRow(r, X) {
   const s = X.esc, g = C.sugg[r.id] || {}, cur = C.edit[r.id] ?? (r.kind === "name" ? r.link : ""), p = parseCmName(cur), lang = C.lang[r.id] ?? p.lang;
@@ -257,7 +279,7 @@ function linkRow(r, X) {
     <td>${r.kind === "leer" ? `<span class="bad">leer</span>` : r.kind === "link" ? `<span class="bad">Link statt Name:</span> <span class="muted" style="word-break:break-all">${s(r.link.slice(0, 90))}</span>` : s(r.link)} ${chkHtml(r, X)}</td>
     <td style="min-width:340px"><div class="row" style="gap:4px;flex-wrap:wrap"><input id="cm-in-${r.id}" data-cmin="${r.id}" value="${s(p.name)}" placeholder="Cardmarket-Name" style="min-width:240px">
       <select data-cmlang="${r.id}"><option value="">ohne Sprache</option>${["DE", "EN", "FR", "IT", "ES", "JP"].map(l => `<option ${lang === l ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <button class="sm" data-cmsug="${r.id}" ${C.busy ? "disabled" : ""}>Vorschläge</button>${r.kind === "name" ? ` <button class="sm" data-cmchk="${r.id}" ${C.busy ? "disabled" : ""}>Prüfen</button>` : ""}
+      <button class="sm" data-cmsug="${r.id}" ${C.busy ? "disabled" : ""}>Vorschläge</button><button class="sm" data-cmsugall="${r.id}" ${C.busy ? "disabled" : ""} title="Sucht in allen Spielen: bis zu ca. 20 Anfragen">… in allen Spielen</button>${r.kind === "name" ? ` <button class="sm" data-cmchk="${r.id}" ${C.busy ? "disabled" : ""}>Prüfen</button>` : ""}
       <a class="sm" target="_blank" rel="noopener" href="https://www.cardmarket.com/en/Magic/Products/Search?searchString=${encodeURIComponent(p.name || r.name)}">🔎 Cardmarket</a>
       <button class="sm pri" data-cmsave="${r.id}">In etron speichern</button></div>
       ${g.busy ? `<div class="muted">${s(g.busy)}</div>` : ""}${g.err ? `<div class="bad">${s(g.err)}</div>` : ""}${g.saved ? `<div class="ok">✓ gespeichert</div>` : ""}${g.hits && !g.hits.length ? `<div class="muted">Keine Vorschläge gefunden.</div>` : ""}${sug ? `<div style="margin-top:4px">${sug}</div>` : ""}</td></tr>`;
@@ -280,17 +302,21 @@ function priceRow(r, X, boss) {
 async function checkName(X, r) {
   const g = C.sugg[r.id] = { ...(C.sugg[r.id] || {}), busy: "prüfe …", err: "" }; X.rerender();
   // Magic zuerst, beim ersten Spiel mit Treffer aufhören (spart Anfragen; der Zugang ist mit der Sync-Software geteilt)
-  try { const { name } = parseCmName(r.link); const hits = await findExact(X, name, false); const gs = [...new Set(hits.map(h => h.game))];
-    g.check = !hits.length ? { state: "none" } : hits.some(h => h.gid === 1) ? { state: "magic", games: gs } : { state: "other", games: gs };
+  try { const { name } = parseCmName(r.link); const allG = !!r.chkAll; r.chkAll = false; const hits = await findExact(X, name, false, gameHint(r.name) ? r.name : name, allG); const gs = [...new Set(hits.map(h => h.game))];
+    g.check = !hits.length ? { state: "none", all: allG } : hits.some(h => h.gid === 1) ? { state: "magic", games: gs } : { state: "other", games: gs };
     const v = pidFromHits(name, hits); if (v && v.amb) g.check = { state: "amb", n: v.amb, games: gs };
   } catch (e) { g.check = { state: "err", msg: e.message || String(e) }; }
   g.busy = ""; X.rerender();
 }
-const searchTerm = n => String(n || "").replace(/^\s*\[[^\]]*\]\s*/, "").replace(/\s*[-–(]\s*(EN|DE|ENG|GER|DEU|JP|FR|IT|ES)\s*\)?\s*$/i, "").replace(/\b(MTG|Magic:? the Gathering|Pokémon TCG|Pokemon TCG)\b\s*[-–:|]?/gi, "").replace(/\s+/g, " ").trim();
+export const searchTerm = n => String(n || "").replace(/^\s*\[[^\]]*\]\s*/, "").replace(/^\s*(PKM|MTG|OPCG|OP|YGO|FAB|LOR|SWU|DBS|RB)(?=[-–:|\s\d]|$)\s*[-–:|]?\s*([A-Z]{0,4}-?\d{1,3}(\.\d)?[a-z]?\b\s*[-–:|]?\s*)?/, "").replace(/\s*[-–(]\s*(EN|DE|ENG|GER|DEU|JP|FR|IT|ES)\s*\)?\s*$/i, "").replace(/\b(MTG|Magic:? the Gathering|Pokémon TCG|Pokemon TCG)\b\s*[-–:|]?/gi, "").replace(/\s+/g, " ").trim();
 async function suggest(X, r) {
   const g = C.sugg[r.id] = { ...(C.sugg[r.id] || {}), busy: "suche bei Cardmarket …", err: "", hits: null, saved: false }; X.rerender();
-  try { const typed = parseCmName(C.edit[r.id] ?? "").name; let q = typed || searchTerm(r.name); let hits = await findLoose(X, q);
-    if (!hits.length) { const short = q.split(" ").slice(0, 4).join(" "); if (short !== q) hits = await findLoose(X, short); }
+  // nur Magic + das am Namen erkannte Spiel (spart Anfragen); „in allen Spielen“ auf Knopfdruck. Deutscher etron-Name → auch deutsch suchen.
+  const allG = !!r.allG; r.allG = false;
+  try { const typed = parseCmName(C.edit[r.id] ?? "").name; let q = typed || searchTerm(r.name); const de = !typed && /[-–(]\s*(DE|GER|DEU)\s*\)?\s*$/i.test(r.name);
+    let hits = await findLoose(X, q, r.name, allG);
+    if (!hits.length && de) hits = await findLoose(X, q, r.name, allG, 3);
+    if (!hits.length) { const short = q.split(" ").slice(0, 3).join(" "); if (short !== q) { hits = await findLoose(X, short, r.name, allG, 1); if (!hits.length && de) hits = await findLoose(X, short, r.name, allG, 3); } }
     hits.sort((a, b) => (a.gid === 1 ? 0 : 1) - (b.gid === 1 ? 0 : 1)); g.hits = hits;
   } catch (e) { g.err = e.message || String(e); }
   g.busy = ""; X.rerender();
@@ -310,7 +336,7 @@ async function saveLink(X, r, app) {
 }
 async function checkPrice(X, r) {
   const x = C.price[r.id] = { busy: "lese Angebote …" }; X.rerender();
-  try { const p = parseCmName(r.link); const pid = await productId(X, p.name);
+  try { const p = parseCmName(r.link); const pid = await productId(X, p.name, r.name);
     if (!pid) { x.err = "Produkt auf Cardmarket nicht gefunden (Name prüfen)"; return; }
     if (pid.amb) { x.err = `Mehrdeutig: ${pid.amb} Produkte mit diesem Namen bei ${pid.game}. Kein Vergleich.`; return; }
     x.web = /^\/[A-Za-z]/.test(pid.web || "") ? pid.web : ""; x.game = pid.game; const own = await ownUser(X); const all = [];
@@ -340,7 +366,7 @@ async function setVk(X, r, price) {
 }
 async function runAll(X, list, fn, label) {
   C.stop = false; C.halt = false; C.err = "";
-  for (let i = 0; i < list.length; i++) { if (C.stop || !X.isPage()) break; if (C.halt) { C.err = "Abgebrochen: Cardmarket lehnt weitere Anfragen ab (Zugang oder Limit). Der Zugang ist mit der Sync-Software geteilt, bitte später nochmal."; break; } C.busy = `${label} ${i + 1}/${list.length}`; X.rerender(); await fn(list[i]); await sleep(250); }
+  for (let i = 0; i < list.length; i++) { if (C.stop || !X.isPage()) break; if (C.halt) { C.err = "Abgebrochen: Cardmarket lehnt weitere Anfragen ab (Zugang oder Limit). Der Zugang ist mit der Sync-Software geteilt, bitte später nochmal."; break; } C.busy = `${label} ${i + 1}/${list.length}`; X.rerender(); await fn(list[i]); if (i < list.length - 1) await sleep(2000); }
   C.busy = ""; X.rerender();
 }
 
@@ -358,6 +384,8 @@ function bind(app, X) {
   all("[data-cmlang]").forEach(i => i.onchange = () => { C.lang[i.dataset.cmlang] = i.value; });
   all("[data-cmvkin]").forEach(i => i.oninput = () => { C.vkIn[i.dataset.cmvkin] = i.value; });
   all("[data-cmsug]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmsug); if (r) suggest(X, r); });
+  all("[data-cmchkall]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmchkall); if (r) { r.chkAll = true; checkName(X, r); } });
+  all("[data-cmsugall]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmsugall); if (r) { r.allG = true; suggest(X, r); } });
   all("[data-cmchk]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmchk); if (r) checkName(X, r); });
   all("[data-cmsave]").forEach(b => b.onclick = () => { const r = row(b.dataset.cmsave); if (r) saveLink(X, r, app); });
   all("[data-cmpick]").forEach(b => b.onclick = () => { const [id, i] = b.dataset.cmpick.split(":"); const h = C.sugg[id]?.hits?.[+i]; if (!h) return; C.edit[id] = h.name; const el = q(`[data-cmin="${id}"]`); if (el) el.value = h.name;
