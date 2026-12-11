@@ -1253,13 +1253,13 @@ const EW_ACTIONS = {
       try{ const si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_code","in",cc]],fields:["product_code","product_tmpl_id"],limit:400}));
         const tids=[...new Set(si.map(s=>Array.isArray(s.product_tmpl_id)?s.product_tmpl_id[0]:s.product_tmpl_id).filter(Boolean))];
         const pp=tids.length?ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["product_tmpl_id","in",tids]],fields:[...F,"product_tmpl_id"],limit:400})):[];
-        for(const s of si){ const t=Array.isArray(s.product_tmpl_id)?s.product_tmpl_id[0]:s.product_tmpl_id; for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t)) sup.push({supcode:s.product_code,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||""}); } }
+        for(const s of si){ const t=Array.isArray(s.product_tmpl_id)?s.product_tmpl_id[0]:s.product_tmpl_id; for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t)) sup.push({supcode:s.product_code,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||"",active:p.active!==false}); } }
       catch(e){ dlog("WARN","Lieferanten-Nummern in etron nicht lesbar: "+String(e.message||e).slice(0,160)); } }
     const hf=/^[a-z_][a-z0-9_]{1,60}$/.test(String(b.herst||""))?b.herst:"";
     if(hf) for(let i=0;i<codes.length;i+=80){ const cc=codes.slice(i,i+80); try{
         const tt=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,[hf,"in",cc]],fields:["id",hf],limit:400}));
         const pp=tt.length?ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["product_tmpl_id","in",tt.map(t=>t.id)]],fields:[...F,"product_tmpl_id"],limit:400})):[];
-        for(const t of tt) for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t.id)) sup.push({supcode:String(t[hf]||""),herst:true,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||""}); }
+        for(const t of tt) for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t.id)) sup.push({supcode:String(t[hf]||""),herst:true,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||"",active:p.active!==false}); }
       catch(e){ dlog("WARN","Herstellercode in etron nicht lesbar: "+String(e.message||e).slice(0,160)); } }
     for(let i=0;i<eans.length;i+=80) items.push(...ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["barcode","in",eans.slice(i,i+80)]],fields:F,limit:400})));
     // Zusätzliche Barcodes (Tommy, 09.12.): alte EAN einer Neuauflage findet den Artikel trotzdem
@@ -3626,7 +3626,7 @@ function artDispHtml(){ const f=ART.f; if(!f.dispN&&!f.dispAsk) return ""; const
 const artLink = (id,tmpl) => { const t=Array.isArray(tmpl)?tmpl[0]:tmpl; return ART.ebase&&id?` <a href="${esc(ART.ebase)}/web#id=${t>0?+t:+id}&model=product.${t>0?"template":"product"}&view_type=form" target="_blank" rel="noopener">in etron öffnen</a>`:""; };
 const artHard = d => (d||[]).filter(x=>!x.hint), artHint = d => (d||[]).filter(x=>x.hint);
 // Nur Name ähnlich (Tommy, 28.11.: „Sidewinder … Gondor“ ≠ „Art Sleeves … Gondor“): bloß Hinweis, sperrt nichts
-const artHintHtml = d => artHint(d).length?`<span class="muted">ähnlicher Name, bitte selbst prüfen: ${artHint(d).map(x=>`${esc(x.name)} (ID ${x.id})`).join("; ")}</span>`:"";
+const artHintHtml = d => { const A=artHint(d).filter(x=>x.arch), H=artHint(d).filter(x=>!x.arch); return (H.length?`<span class="muted">ähnlicher Name, bitte selbst prüfen: ${H.map(x=>`${esc(x.name)} (ID ${x.id})`).join("; ")}</span>`:"")+(A.length?`${H.length?"<br>":""}<span class="muted">archiviert, zählt nicht (wird neu angelegt): ${A.map(x=>`${esc(x.name)} (ID ${x.id}, ${esc(x.why.replace(/, aber archiviert$/,""))})`).join("; ")}</span>`:""); };
 // Aufräumen (Tommy, 28.11.): Produkte, die die Artikelanlage in der Vorbestellungs-App mit angelegt hat (etron verknüpft, ohne eine einzige Bestellung, heute angelegt)
 function artCleanList(){ const since=Date.now()-3*864e5; const used=new Set(Object.values(S.orders).map(o=>o.productId));
   return Object.values(S.products).filter(p=>p.etronArtId&&!p.cleanKeep&&!used.has(p.id)&&(p.updatedAt||0)>=since&&!/^p\d/.test(p.id)).sort((a,b)=>a.name.localeCompare(b.name,"de")); }
@@ -3655,16 +3655,17 @@ function artUpdHtml(){ const u=ART.upd; if(!u) return ""; const sk=u.skip?.lengt
 const artUpdVals = f => { const v=artPackVals(artVals(f)); return {...v,...artUpdNames(v),...(f.respName?{respName:f.respName}:{})}; };
 
 // Abgleich: interne Referenz, EAN und Lieferanten-Art.-Nr. (Lieferanten-Preisliste in etron)
-async function artDupes(rows){ const up=x=>String(x||"").trim().toUpperCase(); const codes=new Set(), eans=new Set();
+async function artDupes(rows, opt){ const up=x=>String(x||"").trim().toUpperCase(); const codes=new Set(), eans=new Set();
   for(const r of rows){ if(r.code) codes.add(up(r.code)); if(r.supcode) codes.add(up(r.supcode)); if(r.ean) eans.add(String(r.ean)); }
   // vb-v301: etron prüft je Aufruf höchstens 600 Nummern / 300 EANs → lange Listen (640+ Zeilen) in Teilen abfragen, sonst fehlen Dubletten
   const C=[...codes], E=[...eans], items=[], sup=[], seenI=new Set(), seenS=new Set(); for(let k=0;k<Math.max(C.length,E.length);k+=250){ const res=await etronCall("art_dupes",{codes:C.slice(k,k+250),eans:E.slice(k,k+250),herst:artMap().herst||""}); if(res.base) ART.ebase=res.base;
     for(const x of res.items||[]){ if(!seenI.has(x.id)){ seenI.add(x.id); items.push(x); } } for(const x of res.sup||[]){ const key=x.id+"|"+x.supcode+"|"+(x.herst?1:0); if(!seenS.has(key)){ seenS.add(key); sup.push(x); } } }
   const out=rows.map(r=>{ const hit=new Map(); const add=(x,why)=>{ const h=hit.get(x.id)||{...x,why:""}; h.why=h.why?h.why+", "+why:why; hit.set(x.id,h); };
     for(const x of items){ if(r.code&&up(x.code)===up(r.code)) add(x,"Art.-Nr."); else if(r.supcode&&up(x.code)===up(r.supcode)) add(x,"Art.-Nr. = Lief.-Nr."); if(r.ean&&String(x.barcode)===String(r.ean)) add(x,"EAN"); else if(r.ean&&(x.xbc||[]).includes(String(r.ean))) add(x,"EAN (zusätzlicher Barcode)"); }
-    for(const s of sup) if(r.supcode&&up(s.supcode)===up(r.supcode)) add({id:s.id,product_tmpl_id:s.product_tmpl_id,name:s.name,code:s.code||"",barcode:s.barcode||""},s.herst?"Herstellercode":"Lieferanten-Nr.");
+    for(const s of sup) if(r.supcode&&up(s.supcode)===up(r.supcode)) add({id:s.id,product_tmpl_id:s.product_tmpl_id,name:s.name,code:s.code||"",barcode:s.barcode||"",active:s.active},s.herst?"Herstellercode":"Lieferanten-Nr.");
     // Magic (Tommy, 29.11.): Display und Booster haben dieselbe Art.-Nr., die Commander-Decks eines Sets dieselbe SKU → nur Hinweis, keine Dublette
-    return [...hit.values()].map(x=>{ if(/EAN/.test(x.why)) return x;
+    return [...hit.values()].map(x=>{ if(x.active===false&&!opt?.keepArch&&!/EAN/.test(x.why)) return {...x,hint:true,arch:true,why:x.why+", aber archiviert"}; /* vb-v333 (Tommy 11.12., Naruto): archivierte Artikel (Treffer nur über Nummer, nicht EAN) nur als Hinweis, sonst blockieren sie die Neuanlage. GW-Abgleich behält sie (keepArch) */
+      if(/EAN/.test(x.why)) return x;
       // gleiche Nummer, aber andere EAN (z. B. GW: DE- und EN-Ausgabe mit gleichem SS Code, Tommy 29.11.) → nur Hinweis
       if(r.ean&&x.barcode&&String(x.barcode)!==String(r.ean)&&!(r.ssBare!=null&&!r.lang)) return {...x,hint:true,why:x.why+", aber andere EAN (z. B. andere Sprache)"};
       return artSameKind(r.name,x.name)?x:{...x,hint:true,why:x.why+", aber anderes Produkt (Display/Booster bzw. anderes Commander-Deck)"}; }); });
@@ -4489,7 +4490,7 @@ function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#a
     artListSet(artGwListRows(sel),"Games Workshop",G.src);
     artPickSup(/games\s*workshop/i); toast(`${sel.length} Artikel in die Anlage-Liste übernommen (unten). Jetzt „Mit etron abgleichen“, dann anlegen.`,6000); };
   const ck=$("#gw-chk"); if(ck) ck.onclick=async()=>{ G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
-    try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part);
+    try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part,{keepArch:true});
         part.forEach((r,j)=>{ const H=artHard(d[j]), he=H.filter(x=>/EAN/.test(x.why)); let h=[...new Set((he.length?he:H).map(x=>x.id))];
           // gleicher SS Code mit Sprache (DE/EN), aber andere EAN: kein Treffer. Ohne Sprache (z. B. Farben 21-01) zählt der SS Code (Tommy, 29.11.)
           r.eanCand=null; r.linked=false; r.eanOn=false; r.codeOn=false; if(!he.length&&r.lang&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)){ r.eanCand=H.map(x=>({id:x.id,name:x.name,barcode:String(x.barcode||"")})); h=[]; }
@@ -4781,7 +4782,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
       L.checked=false; r.dup=null; drawArtList(); }
     L.busy=false; drawArtList(); toast(`Details für ${ok} Zeilen geholt. Bitte jetzt „Mit etron abgleichen“.`); };
   const chk=$("#artl-chk"); if(chk) chk.onclick=async()=>{ L.busy=true; L.updReady=false; L.rows.forEach(r=>{ if(!r.upDone){ r.upd=null; r.upMsg=""; } }); drawArtList();
-    try{ const d=await artDupes(L.rows); L.rows.forEach((r,i)=>{ if(r.done) return; r.dup=d[i]; if(artHard(d[i]).length) r.on=false; if(/lese|Details|bad/.test(r.st||"")&&!/✓ angelegt/.test(r.st)) r.st=r.st.includes("✓ Details")?r.st:""; }); L.checked=true;
+    try{ const d=await artDupes(L.rows,{keepArch:/^Games Workshop/.test(L.src||"")}); L.rows.forEach((r,i)=>{ if(r.done) return; r.dup=d[i]; if(artHard(d[i]).length) r.on=false; if(/lese|Details|bad/.test(r.st||"")&&!/✓ angelegt/.test(r.st)) r.st=r.st.includes("✓ Details")?r.st:""; }); L.checked=true;
       // gleiche Lief.-Nr./EAN doppelt in der Liste
       const seen=new Map(); L.rows.forEach((r,i)=>{ const k0=r.supcode||r.ean||r.code; if(!k0) return; const k=k0+"|"+norm(r.name).replace(/display/g,"§"); if(seen.has(k)){ r.on=false; r.st='<span class="bad">doppelt in der Liste</span> '; } else seen.set(k,i); });
       if((L.cg||L.bs)&&L.rows.some(r=>artHard(r.dup).length&&!r.upDone&&!r.upd)) setTimeout(()=>{ const b=$("#artl-upd"); if(b&&!b.disabled&&!L.updReady) b.click(); },300);
