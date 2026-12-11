@@ -31,7 +31,8 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 // elig:   veröffentlichte Lagerartikel in den Kategorien, ausverkauft + bestellt      [{id, website_ribbon_id, allow_out_of_stock_order}]
 // marked: alle Artikel, die gerade eines unserer Bänder haben                         [{id, website_ribbon_id, allow_out_of_stock_order, is_preorder_product}]
 // Ergebnis: Liste von Schreibvorgängen { vals, ids, why } plus Zähler
-export function planRibbons(rib, hand, elig, marked) {
+export function planRibbons(rib0, hand, elig, marked, { noUndo = false } = {}) {
+  const rib = { hand: rib0.hand || -1, auto: rib0.auto || -2 }; // Vorschau ohne Bänder: kein Treffer auf „0 = kein Band“
   const ours = new Set([rib.hand, rib.auto].filter(Boolean));
   const eligIds = new Set(elig.map(p => p.id));
   const handIds = new Set(hand.map(p => p.id));
@@ -41,11 +42,18 @@ export function planRibbons(rib, hand, elig, marked) {
   for (const p of hand) { const r = ribOf(p); if (ours.has(r)) continue; if (r) { foreign.add(p.id); continue; } W.setHand.push(p.id); }
   // 2) Ausverkauft + beim Händler bestellt in den Kategorien → „Verkauf fortsetzen“ + Band „bestellt“
   //    (nur wenn „Verkauf fortsetzen“ noch nicht von Hand gesetzt ist; sonst gilt Schritt 1)
-  for (const p of elig) { if (p.allow_out_of_stock_order || p.is_preorder_product || handIds.has(p.id)) continue; const r = ribOf(p); if (r === rib.auto) continue; if (r && !ours.has(r)) { foreign.add(p.id); continue; } W.setAuto.push(p.id); }
+  //    Hat ein Artikel schon unser Band „bestellt“, aber „Verkauf fortsetzen“ fehlt (von Hand weggenommen), wird es wieder gesetzt,
+  //    damit „vorbestellbar“ stimmt (in diesen Kategorien regelt die App das selbst).
+  for (const p of elig) { const r = ribOf(p);
+    if (r === rib.auto) { if (!p.allow_out_of_stock_order) W.setAuto.push(p.id); continue; }
+    if (p.allow_out_of_stock_order || p.is_preorder_product || handIds.has(p.id)) continue;
+    if (r && !ours.has(r)) { foreign.add(p.id); continue; } W.setAuto.push(p.id); }
+  const autoSet = new Set(W.setAuto);
   // 3) Unsere Bänder aufräumen
   for (const p of marked) {
     const r = ribOf(p);
-    if (r === rib.auto && !eligIds.has(p.id)) W.undoAuto.push(p.id); // Ware da oder Bestellung weg → zurück wie vorher
+    if (autoSet.has(p.id)) continue; // bekommt in diesem Lauf schon „bestellt“
+    if (r === rib.auto && !eligIds.has(p.id)) { if (!noUndo) W.undoAuto.push(p.id); } // Ware da oder Bestellung weg → zurück wie vorher
     else if (r === rib.hand && !handIds.has(p.id) && !p.allow_out_of_stock_order && !p.is_preorder_product) W.dropHand.push(p.id); // Haken von Hand entfernt
   }
   const ops = [];
@@ -102,7 +110,10 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
     const elig = cats.length ? await call(X, c, "product.template", { domain: ["&", "&", "&", "&", "&", ...pub, ["type", "=", "product"], ["qty_available", "<=", 0], ["incoming_qty", ">", 0], ["public_categ_ids", "child_of", cats]], fields: F, limit: 5000 }) : [];
     const ourIds = [rib.hand, rib.auto].filter(Boolean);
     const marked = ourIds.length ? await call(X, c, "product.template", { domain: ["&", ["active", "in", [true, false]], ["website_ribbon_id", "in", ourIds]], fields: F, limit: 5000 }) : [];
-    const plan = planRibbons(rib, hand, elig, marked);
+    // Sicherheitsnetz: Liste abgeschnitten oder keine Kategorie gefunden → nichts zurücknehmen (sonst würden alle „bestellt“-Artikel zurückgesetzt)
+    const noUndo = elig.length >= 5000 || (!cats.length && !Array.isArray(cfg.cats));
+    if (noUndo) X.dlog("WARN", `Webshop: Zurücknehmen übersprungen (bestellt ${elig.length}, Kategorien ${cats.length})`);
+    const plan = planRibbons(rib, hand, elig, marked, { noUndo });
     let done = 0, errs = [];
     if (!dry) for (const op of plan.ops) for (const ids of chunks(op.ids, 100)) {
       try { await X.ewCall(c, "POST", "/call/product.template/write", null, { ids, args: [op.vals], kwargs: {} }); done += ids.length; }
