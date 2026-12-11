@@ -1418,7 +1418,7 @@ const EW_ACTIONS = {
     // Verantwortliche Person (GPSR): eigene Auswahl (z. B. Wizards of the Coast), sonst der Lieferant (Tommy, 29.11.)
     if(fn(M.resp)&&(id(b.resp)||id(b.supplier))) v[fn(M.resp)]=id(b.resp)||id(b.supplier);
     // Herstellercode: Herstellernummer, wenn der Lieferant eine angibt (Blackfire, Tommy 29.11.), sonst Lieferanten-Nr.
-    if(fn(M.herst)&&ewStr(b.mfr||b.supcode)) v[fn(M.herst)]=ewStr(b.mfr||b.supcode,60);
+    if(fn(M.herst)&&!b.noHerst&&ewStr(b.mfr||b.supcode)) v[fn(M.herst)]=ewStr(b.mfr||b.supcode,60);
     { const P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); if(P.length&&fn(M.pub)) v[fn(M.pub)]=[[6,0,P]]; }
     if(b.publish&&fn(M.publ)) v[fn(M.publ)]=true;
     if(b.oos&&fn(M.oos)) v[fn(M.oos)]=true;
@@ -3102,7 +3102,7 @@ async function cgWpnVars(L,url){ if(!isWpn(url)) return toast("Bitte einen Link 
   catch(e){ L.wpnSt=` <span class="bad">✗ ${esc(e.message||e)}</span>`; } L.busy=false; drawArtList(); }
 // VK vom Knopf (brutto): einfacher Artikel = VK; Display mit Boostern = VK je Booster; „(4 Decks)“ = VK je Deck (Liste teilt durch 4)
 function cgVkRows(rows, vk){ vk=priceOf(vk); if(vk==null) return rows; const disp=rows.some(r=>r.dispN);
-  return rows.map(r=>r.boosterOf?{...r,vk}:disp?r:artPackN(r.name)>1?(/\((\d+)\s*(decks?|tins?|bundles?|blister)\)/i.test(r.name)?{...r,vk:r2(vk*artPackN(r.name))}:r):{...r,vk}); }
+  return rows.map(r=>r.boosterOf?{...r,vk}:disp?r:artPackN(r.name)>1?(/\((\d+)\s*(decks?|tins?|bundles?|blister)\)/i.test(r.name)||artStarterDeck(r.name)?{...r,vk:r2(vk*artPackN(r.name))}:r):{...r,vk}); }
 function cgLoad(rows, src, add){ artPickCgDe();
   if(add&&ART.L?.cg&&ART.L.rows){ const k=r=>(r.ean||"")+"|"+norm(r.name), have=new Set(ART.L.rows.map(k)); const nw=rows.filter(r=>!have.has(k(r))); ART.L.rows.push(...nw.map(r=>({...r}))); ART.L.checked=false; toast(`${nw.length} Cubegolem.de-Artikel zur Liste hinzugefügt.`,4000); }
   else { artListSet(rows,"Cubegolem.de",src); ART.L.cg=true; toast(`${rows.length} Zeilen von Cubegolem.de gelesen. Lieferant: ${CG_DE_NAME}. Jetzt wird mit etron abgeglichen.`,6000); }
@@ -3593,7 +3593,8 @@ const artVarList = f => String(f.vars||"").split(/\n/).map(x=>x.trim()).filter(B
 const artIsAssorted = n => /\b(assorted|sortiert|mixed|gemischt)\b/i.test(String(n||""));
 // Display aus N verschiedenen Boxen/Decks (Tommy, 30.11.: „Scene Box Display (4 Boxes)“) → Varianten statt Booster-Set
 // Prerelease Packs kommen in 15er-Paketen („Prerelease Pack Display (15 Packs)“, Tommy 30.11.) → nur das einzelne Pack, kein Booster-Set
-const artPackN = n => { const t=String(n||""), m=t.match(/\((\d{1,3})\s*(boxes|box|decks?|tins?|bundles?|kits?|sets?|kisten|packs?)\)/i); return m&&(!/^packs?$/i.test(m[2])||/prerelease/i.test(t))?+m[1]:0; };
+const artPackN = n => { const t=String(n||""), m=t.match(/\((\d{1,3})\s*(boxes|box|decks?|tins?|bundles?|kits?|sets?|kisten|packs?)\)/i); return m&&(!/^packs?$/i.test(m[2])||/prerelease/i.test(t)||artStarterDeck(t))?+m[1]:0; };
+const artStarterDeck = t => /\b(start(?:er)?|beginner'?s?|advanced)[\s-]*decks?\b/i.test(String(t||""))&&!/\bbooster\b/i.test(String(t||"")); /* vb-v332 (Tommy 11.12., Naruto): Starter-/Beginners-Deck-Display (6 Packs) = 6 gleiche Decks → nur Einzeldeck, EK ÷ N, Mindestmenge N, kein Display/Set */
 // Decks aus einem Display (Commander, Scene Box) immer je Deck ein eigener Artikel, Namen Pflicht (Tommy, 07.12.)
 const artNeedVars = r => artPackN(r.name)>1&&/commander|scene\s*box/i.test(String(r.name||""));
 const artVarsBad = r => { if(!artNeedVars(r)) return ""; const n=artPackN(r.name), c=artVarList(r).length; if(c!==n) return `bitte ${n} Deck-Namen im Feld „Varianten“ eintragen (jetzt ${c})`; if(r.varsWpn&&!r.varsOk) return "Deck-Namen von WPN bitte prüfen und „Namen geprüft“ anhaken"; return ""; };
@@ -3936,10 +3937,12 @@ async function artSetRead(q){ try{ const r=await etronCall("art_bom_ref",{q}); c
   catch(e){ return `<span class="bad">✗ ${esc(e.message||e)}</span>`; } }
 // Booster zum Display anlegen (oder vorhandenen per EAN nehmen) und das Display als Set daraus aufbauen
 async function artBoosterSet(vals, disp, img, o){ const f=ART.f; o=o||{n:f.dispN,name:f.bName,ean:f.bEan,vk:f.bVk}; const n=parseInt(o.n,10); if(!(n>1)) return " Booster nicht angelegt: Anzahl Booster fehlt.";
-  const bv={...vals, imgs:null, zgal:null, name:String(o.name||"").trim()||artBoosterName(vals.name), ean:artBoosterEan(o.ean,vals.ean), supcode:"", code:"", ekList:null, disc:null,
-    ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(o.vk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), supplier:"" };
+  const bv={...vals, imgs:null, zgal:null, name:String(o.name||"").trim()||artBoosterName(vals.name), ean:artBoosterEan(o.ean,vals.ean), code:"", mfr:"",
+    /* vb-v332 (Tommy 11.12., Naruto: „Einkauf nicht ausgefüllt“): Einheit bekommt die Einkaufszeile des Displays (gleicher Lieferant + Lieferanten-Nr., Listenpreis ÷ N, gleicher Rabatt, Mindestmenge N); vorher ohne Lieferant und mit dem Herstellercode des Displays */
+    supcode:vals.supcode||"", ekList:vals.ekList!=null?r2(vals.ekList/n):null, disc:vals.disc??null, minQty:n, noHerst:true,
+    ek:vals.ek!=null?r2(vals.ek/n):null, vk:priceOf(o.vk)??(vals.vk!=null?vkRound(r2(vals.vk/n)):null), supplier:vals.supplier||"" };
   let bid=o.id||null, msg=o.id?` Booster: ${esc(bv.name)} (ID ${o.id}).`:"";
-  try{ if(!bid&&bv.ean){ const [d]=await artDupes([bv]); const h=artHard(d)[0]; if(h){ bid=h.id; msg=` Booster gab es schon (${esc(h.name)}, ID ${h.id}${artLink(h.id)}).`; } }
+  try{ if(!bid&&bv.ean){ const [d]=await artDupes([{...bv,supcode:""}]); /* vb-v332: nur über EAN, sonst träfe die Lieferanten-Nr. das eben angelegte Display */ const h=artHard(d)[0]; if(h){ bid=h.id; msg=` Booster gab es schon (${esc(h.name)}, ID ${h.id}${artLink(h.id)}).`; } }
     if(!bid){ const b=await artCreate(bv,null); bid=b.id; msg=` Booster angelegt: <a href="${esc(b.link||"")}" target="_blank" rel="noopener">„${esc(bv.name)}“</a> (ID ${b.id}, EK ${bv.ek??"-"}, VK ${bv.vk??"-"}${bv.ean?", EAN "+bv.ean:", ohne EAN"}).`; } }
   catch(e){ return ` <span class="bad">Booster nicht angelegt: ${esc(e.message||e)}</span>`; }
   let R=artSetRef(), why=""; if(!R?.type||!R.kind){ why=await artSetRead(String(R?.q||"2113000084647")); R=artSetRef(); }
