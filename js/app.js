@@ -6,6 +6,8 @@ import { APP_VERSION } from './version.js';
 import { renderVerkauf } from './verkauf.js';
 import { renderKosten } from './kosten.js';
 import { renderCardmarket } from './cardmarket.js';
+import { norm, lev, similar, telKey } from './namen.js';
+import { renderEtKunden } from './etkunden.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
 import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew } from './webshop.js';
 
@@ -114,23 +116,6 @@ function drawGames(){ const g=$("#games"); const used=new Set(Object.values(S.pr
 drawGames();
 
 // ---------- name matching (Dubletten)
-const norm = s => (s||"").toLowerCase().replace(/ß/g,"ss").normalize("NFKD").replace(/[̀-ͯ]/g,"").replace(/[^a-z ]/g," ").replace(/\s+/g," ").trim();
-function lev(a,b){ if(Math.abs(a.length-b.length)>3) return 9; const d=[...Array(b.length+1).keys()]; for(let i=1;i<=a.length;i++){let p=d[0];d[0]=i;for(let j=1;j<=b.length;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t}} return d[b.length]; }
-function similar(a,b){
-  const na=norm(a), nb=norm(b); if(!na||!nb||na===nb) return na===nb;
-  const sa=na.split(" ").sort().join(" "), sb=nb.split(" ").sort().join(" ");
-  if (sa===sb) return true;
-  // vb-v282 (Tommy, 03.12.): Tippfehler nur bei längeren Namensteilen, max. 1 Buchstabe je Teil. „Max Muster“ ≠ „Mia Muster“.
-  { const x=sa.split(" "), y=sb.split(" "); if (x.length===y.length && x.every((t,i)=>t===y[i] || (t.length>=5 && y[i].length>=5 && lev(t,y[i])<=1))) return true; }
-  const ta=na.split(" "), tb=nb.split(" ");
-  // Doppelnamen: „Max Muster-Beispiel“ ~ „Max Muster“ (alle Teile des kürzeren Namens kommen im längeren vor)
-  const [sh,lo]=ta.length<=tb.length?[ta,tb]:[tb,ta];
-  if (sh.length>1 && sh.every(t=>lo.some(u=>u===t||(t.length>3&&lev(t,u)<=1)))) return true;
-  const lastA=ta[ta.length-1], lastB=tb[tb.length-1];
-  // gleicher Nachname reicht nicht: Vorname muss passen (Kurzform „Alex“/„Alexander“, ab 4 Buchstaben)
-  const fA=ta[0], fB=tb[0], pre=(a,b)=>a.length>=4&&b.startsWith(a);
-  return ta.length>1 && tb.length>1 && (lastA===lastB || fA===fB && lastA.length>=5 && lev(lastA,lastB)<=1) && (fA===fB||pre(fA,fB)||pre(fB,fA));
-}
 const notDupe = (a,b) => (a.notDupes||[]).includes(b.id) || (b.notDupes||[]).includes(a.id);
 const sameEtron = (a,b) => a.etronId && b.etronId && String(a.etronId).trim()===String(b.etronId).trim();
 // Dubletten: ähnlicher Name, gleiche etron-Nr., gleiche Telefonnummer oder gleiche E-Mail (automatisch geprüft)
@@ -396,6 +381,7 @@ function renderNow(){
   else if (h==="verkauf") renderVerkauf(app, VK_CTX);
   else if (h==="kosten") renderKosten(app, KO_CTX);
   else if (h==="cardmarket") renderCardmarket(app, CM_CTX);
+  else if (h==="etkunden") renderEtKunden(app, EK_CTX);
   else if (h==="abholungen") renderAbholungen(app, AB_CTX);
   else if (h==="gw") { ART.tab="gw"; renderArtikel(""); }
   else if (h==="etartikel"||h.startsWith("etartikel-")) { ART.tab=""; renderArtikel(h.slice(10)); }
@@ -944,6 +930,8 @@ const VK_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
 const KO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="kosten") render(); } };
 // Cardmarket (js/cardmarket.js, Tommy 11.12.): Hersteller-Link prüfen, Preisabgleich AT/DE. Cardmarket-API nur lesend; VK setzen nur mit PIN (Tommy).
 const CM_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cardmarket") render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), isBoss:()=>typeof isAdmin==="function"?!!isAdmin():!!staffRec()?.pin, checkPin:async v=>{ const m=staffRec(); return !!(m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); }, isPage:()=>h0()==="cardmarket", staffName:()=>staffName() };
+// Doppelte etron-Kunden (js/etkunden.js, Tommy 11.12.): nur lesen, zusammengeführt wird von Hand in etron.
+const EK_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="etkunden") render(); }, customerUrl:()=>String((S.config?.etron||{}).customerUrl||""), appByEtron:id=>Object.values(S.customers||{}).filter(c=>c&&String(c.etronId||"").trim()===String(id)).map(c=>({id:c.id,name:c.name||"?"})) };
 
 // Abholungen (js/abholung.js): etron-Aufträge mit bereiter Ware, Erinnerung per WhatsApp / E-Mail über etron (Tommy, 03.12.)
 const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:v=>ewList(v), esc:v=>esc(v), toast:(...a)=>toast(...a), dlog:(...a)=>dlog(...a), etronOn:()=>etronOn(), extCheck:()=>extCheck(),
@@ -2436,7 +2424,6 @@ function renderSeries(anyPid){
 }
 
 // ---------- Abgleich: Kunden ohne etron-Nr. in etron suchen. Nichts wird in etron angelegt oder geändert.
-const telKey = t => { let d=String(t||"").replace(/\D/g,""); if(d.startsWith("00")) d=d.slice(2); d=d.replace(/^(43|49|41)/,""); d=d.replace(/^0+/,""); return d.length>=6?d.slice(-9):""; };
 // Cardmarket-Konto erkennen: das Konto mit Kundenreferenz (darüber wird der Cardmarket-Account geprüft), nur wenn genau eines eine hat
 function cetCm(p, cands){ const withRef=cands.filter(x=>x.p.ref&&x.p.ref!==false&&String(x.p.ref).trim()); return withRef.length===1&&withRef[0].p.id===p.id; }
 function cetScore(c, p){ const cf=contactFields(c), tk=telKey(cf.tel), mail=(cf.mail||"").toLowerCase();
