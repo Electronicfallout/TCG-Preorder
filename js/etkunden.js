@@ -85,8 +85,8 @@ async function load(X) {
   if (D.stop) throw new Error("Abgebrochen.");
   D.list = out; D.byId = new Map(out.map(p => [+p.id, p]));
   D.busy = `Suche doppelte Konten unter ${out.length} Kunden …`; X.rerender(); await new Promise(r => setTimeout(r, 30));
-  D.pairs = findPairs(out); D.cnt = null;
-  await counts(X, c); if (D.stop) { D.cnt = null; throw new Error("Abgebrochen."); }
+  D.pairs = findPairs(out); D.cnt = null; D.sel = {};
+  await counts(X, c); D.sel = {}; if (D.stop) { D.cnt = null; throw new Error("Abgebrochen."); }
 }
 // Aufträge, Rechnungen und Kassenbelege je Konto (nur für Konten in Gruppen)
 async function counts(X, c) {
@@ -115,26 +115,38 @@ const today = () => { const d = new Date(); return `${String(d.getDate()).padSta
 const escH = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 async function mergeNow(X, ids, keep) {
   const c = await X.ewCfg(); if (!c) throw new Error("etron-Zugang fehlt.");
-  const src = ids.filter(id => id !== keep), kp = D.byId.get(keep) || {}, keepRefBefore = String(kp.ref || "").trim();
+  const src = ids.filter(id => id !== keep);
+  // frisch aus etron lesen (Referenzen könnten sich seit dem Laden geändert haben), dann erneut prüfen
+  const fresh = new Map(X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [["id", "in", ids]], fields: ["id", "name", "ref"], limit: 10 })).map(p => [+p.id, p]));
+  const gone = ids.filter(id => !fresh.has(id)); if (gone.length) throw new Error(`Konto ${gone.join(", ")} gibt es in etron nicht mehr (schon zusammengeführt?). Bitte „↻ Neu aus etron laden“.`);
+  for (const [id, p] of fresh) D.byId.set(id, { ...(D.byId.get(id) || {}), ...p });
+  const blk = mergeBlock(ids, keep, D.byId); if (blk) throw new Error(blk + " (laut etron)");
+  const kp = D.byId.get(keep) || {}, keepRefBefore = String(kp.ref || "").trim();
+  // Cardmarket-Name der Gruppe (höchstens einer, sonst blockiert) muss danach im Ziel stehen
+  const cmOrig = (ids.map(id => D.byId.get(id)?.ref).find(r => cmRef(r)) || "").trim();
   const names = src.map(id => `${nameOf(D.byId.get(id) || {})} (Nr. ${id}${isOldRef(D.byId.get(id)?.ref) ? ", altes etron" : ""})`);
   X.dlog("INFO", `Doppelte Kunden: führe ${src.join(", ")} in ${keep} zusammen`);
   const wid = idOf(await X.ewCall(c, "POST", "/create/base.partner.merge.automatic.wizard", null, { values: { partner_ids: [[6, 0, ids]], dst_partner_id: keep } }));
   if (!wid) throw new Error("etron hat den Zusammenführen-Assistenten nicht geöffnet.");
-  await X.ewCall(c, "POST", "/call/base.partner.merge.automatic.wizard/action_merge", null, { ids: [wid], args: [], kwargs: {} });
-  // prüfen: die anderen Konten dürfen nicht mehr da sein (auch nicht archiviert)
-  const left = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [["id", "in", src], ["active", "in", [true, false]]], fields: ["id"], limit: 10 }));
-  if (left.length) throw new Error(`etron hat nicht zusammengeführt (Konto ${left.map(x => x.id).join(", ")} existiert noch). Bitte in etron prüfen.`);
-  const now = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [["id", "=", keep]], fields: D.fields || ["id", "name", "ref"], limit: 1 }))[0] || kp;
+  let mErr = null; try { await X.ewCall(c, "POST", "/call/base.partner.merge.automatic.wizard/action_merge", null, { ids: [wid], args: [], kwargs: {} }); } catch (e) { mErr = e; }
+  // prüfen: die anderen Konten dürfen nicht mehr da sein (auch nicht archiviert). Auch nach einem Fehler, z. B. Zeitüberschreitung, obwohl etron fertig wurde.
+  let left; try { left = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [["id", "in", src], ["active", "in", [true, false]]], fields: ["id"], limit: 10 })); } catch (e) { throw new Error(`Ob etron zusammengeführt hat, ist unklar (${String((mErr || e).message || mErr || e).slice(0, 200)}). Bitte „↻ Neu aus etron laden“ und in etron prüfen.`); }
+  if (left.length) throw mErr || new Error(`etron hat nicht zusammengeführt (Konto ${left.map(x => x.id).join(", ")} existiert noch). Bitte in etron prüfen.`);
+  if (mErr) X.dlog("WARN", "Doppelte Kunden: Fehlermeldung beim Zusammenführen, die Konten sind aber weg: " + String(mErr.message || mErr).slice(0, 200));
   const warn = [];
-  // übernommene IMPORT-Referenz leeren (nur wenn das Ziel vorher keine Referenz hatte); ein Cardmarket-Name bleibt immer
-  if (!keepRefBefore && isOldRef(now.ref)) { try { await X.ewCall(c, "POST", "/call/res.partner/write", null, { ids: [keep], args: [{ ref: false }], kwargs: {} }); now.ref = false; } catch (e) { warn.push("Referenz IMPORT_EWIN_NO_… konnte nicht geleert werden"); } }
+  let now = kp; try { now = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [["id", "=", keep]], fields: D.fields || ["id", "name", "ref"], limit: 1 }))[0] || kp; } catch (e) { warn.push("bleibendes Konto nicht neu gelesen"); }
+  // Referenz danach: der Cardmarket-Name der Gruppe; sonst die eigene des Ziels; sonst leer (eine übernommene IMPORT-Referenz wird geleert)
+  const want = cmOrig || keepRefBefore || (isOldRef(now.ref) ? "" : String(now.ref || "").trim());
+  if (String(now.ref || "").trim() !== want) { try { await X.ewCall(c, "POST", "/call/res.partner/write", null, { ids: [keep], args: [{ ref: want || false }], kwargs: {} }); now = { ...now, ref: want || false }; } catch (e) { warn.push(cmOrig ? `Cardmarket-Name „${cmOrig}“ bitte in etron bei Nr. ${keep} unter Referenz eintragen` : "Referenz konnte nicht korrigiert werden"); } }
   try { await X.ewCall(c, "POST", "/call/res.partner/message_post", null, { ids: [keep], args: [], kwargs: { body: `<p>Zusammengeführt mit ${names.map(escH).join(", ")} am ${today()}${X.staffName() ? " von " + escH(X.staffName()) : ""} (App TCG Vorbestellungen).</p>`, message_type: "comment", subtype_xmlid: "mail.mt_note" } }); }
   catch (e) { warn.push("Notiz im Konto konnte nicht geschrieben werden"); }
-  let moved = 0; for (const id of src) { try { moved += await X.relinkApp(id, keep); } catch (e) { warn.push(`App-Kunde mit Nr. ${id} nicht umgehängt`); } }
+  let moved = 0; for (const id of src) { try { const r = await X.relinkApp(id, keep); moved += r.done; if (r.done < r.found) warn.push(`${r.found - r.done} App-Kunde(n) mit Nr. ${id} nicht umgehängt`); } catch (e) { warn.push(`App-Kunde mit Nr. ${id} nicht umgehängt`); } }
   // Liste lokal nachziehen (ohne alles neu zu laden)
   const cnt = D.cnt?.get(keep); if (cnt) for (const id of src) { const o = D.cnt.get(id); if (o) { cnt.so += o.so; cnt.inv += o.inv; cnt.pos += o.pos; } }
   D.byId.set(keep, { ...kp, ...now }); for (const id of src) D.byId.delete(id); D.list = D.list.filter(p => !src.includes(+p.id)).map(p => +p.id === keep ? D.byId.get(keep) : p);
-  D.pairs = D.pairs.filter(p => !src.includes(p.a) && !src.includes(p.b));
+  // Paare der gelöschten Konten aufs Ziel umbiegen (weitere Doppel des Ziels bleiben sichtbar)
+  const mp = x => src.includes(x) ? keep : x, seen = new Set();
+  D.pairs = D.pairs.map(p => ({ ...p, a: mp(p.a), b: mp(p.b) })).filter(p => { if (p.a === p.b) return false; const k = Math.min(p.a, p.b) + "|" + Math.max(p.a, p.b); if (seen.has(k)) return false; seen.add(k); return true; });
   X.dlog("INFO", `Doppelte Kunden: ${src.join(", ")} in ${keep} zusammengeführt${moved ? `, ${moved} App-Kunden umgehängt` : ""}${warn.length ? " – " + warn.join("; ") : ""}`);
   return { moved, warn };
 }
@@ -174,7 +186,7 @@ function groupHtml(g, X, hid) {
     !boss && g.ids.some(id => id !== keep && X.appByEtron(id).length) ? `<p class="muted" style="font-size:.85em">Nach dem Zusammenführen in der App beim verlinkten Kunden die etron-Nr. auf ${keep} ändern (das alte Konto gibt es dann nicht mehr).</p>` : ""].join("");
   return `<div class="panel etd-g"><div class="row spread"><div><b>${g.ids.length} Konten</b> <span class="muted">· ${esc(g.why.join(", "))}</span>${g.lvl > 1 ? ` <span class="pill s-Warteliste">${g.lvl === 2 ? "bitte prüfen" : "nur Kontaktdaten gleich"}</span>` : ""}</div>
     <div class="row" style="gap:6px">${term ? `<button class="sm" data-etdcopy="${esc(term)}" title="Kopiert „${esc(term)}“ und öffnet die etron-Kontaktliste: dort mit Strg+V suchen, Konten anhaken, Aktion → Zusammenführen">„${esc(term)}“ kopieren + Kontakte öffnen</button>` : ""}
-    ${boss ? `<button class="sm pri" data-etdmerge="${gk}" ${block || D.merging ? "disabled" : ""} title="${esc(block || "Kontakte in etron zusammenführen: das Konto „bleibt“ bleibt, die angehakten anderen löscht etron, alle Belege wandern mit")}">${D.merging === gk ? "Führe zusammen …" : `Zusammenführen (${wIds.length})`}</button>` : ""}
+    ${boss ? `<button class="sm pri" data-etdmerge="${gk}" ${block || D.merging || D.busy ? "disabled" : ""} title="${esc(block || "Kontakte in etron zusammenführen: das Konto „bleibt“ bleibt, die angehakten anderen löscht etron, alle Belege wandern mit")}">${D.merging === gk ? "Führe zusammen …" : `Zusammenführen (${wIds.length})`}</button>` : ""}
     <button class="sm" data-etdhide="${hideKey(g.ids)}">${hid ? "Wieder anzeigen" : "Kein Doppel"}</button></div></div>
     <div class="tablebox"><table><thead><tr>${boss ? "<th>Auswahl</th>" : ""}<th>Name</th><th>Referenz (Cardmarket)</th><th>Telefon</th><th>E-Mail</th><th>angelegt</th><th title="Aufträge / Rechnungen / Kassenbelege">Auftr. / Rechn. / Kasse</th><th>in der App</th><th>etron-Nr.</th></tr></thead><tbody>${rows}</tbody></table></div>${warn}</div>`;
 }
@@ -192,7 +204,7 @@ export function renderEtKunden(app, X) {
     <details class="note" id="etd-help" ${D.help ? "open" : ""}><summary>So führst du in etron zusammen</summary><ol><li>Bei der Gruppe auf „… kopieren + Kontakte öffnen“ klicken. Die etron-Kontaktliste geht auf.</li><li>In der Suche mit Strg+V einfügen, die Konten der Gruppe anhaken, dann Aktion → Zusammenführen.</li><li>Als Ziel das Konto mit „bleibt“ wählen (mit Cardmarket-Name, sonst das neue Konto). „altes etron“ = Referenz IMPORT_EWIN_NO_… aus dem alten etron. etron hängt alle Aufträge, Rechnungen und Kassenbelege um und löscht danach die anderen Konten.</li><li>Hier „↻ Neu aus etron laden“: erledigte Gruppen verschwinden.</li></ol>
       <p>Schneller (nur Tommy): bei der Gruppe „bleibt“ und „mit“ prüfen, dann „Zusammenführen“. Die App ruft denselben etron-Assistenten auf, schreibt eine Notiz ins bleibende Konto, leert eine übernommene IMPORT-Referenz und hängt Kunden in der App um. Den Namen prüfst du selbst.</p>
       <p class="muted">„sicher“ = gleiche Namensteile in beliebiger Reihenfolge, gleiche Referenz, oder ähnlicher Name mit gleicher E-Mail/Telefon. Gleicher Nachname mit anderem Vornamen ist kein Doppel. Firmen, Lieferanten, Lieferadressen und Mitarbeiter sind nicht dabei.</p></details>
-    <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0"><button class="sm pri" id="etd-load" ${D.busy ? "disabled" : ""}>${D.list ? "↻ Neu aus etron laden" : "Kunden aus etron laden"}</button>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0"><button class="sm pri" id="etd-load" ${D.busy || D.merging ? "disabled" : ""}>${D.list ? "↻ Neu aus etron laden" : "Kunden aus etron laden"}</button>
       ${D.busy ? `<span class="muted">${esc(D.busy)}</span> <button class="sm" id="etd-stop">Stopp</button>` : ""}
       ${D.list ? `<input id="etd-q" class="search" placeholder="Suchen (Name, Referenz, E-Mail, etron-Nr.)" value="${esc(D.q)}" style="min-width:260px">
       ${LEVELS.map(([v, t], i) => `<label class="row" style="gap:4px"><input type="radio" name="etd-lvl" value="${i + 1}" ${D.lvl === i + 1 ? "checked" : ""}> ${t}</label>`).join("")}
@@ -211,7 +223,7 @@ export function renderEtKunden(app, X) {
   const grp = k => all.find(g => hideKey(g.ids) === k);
   app.querySelectorAll("[data-etdkeep]").forEach(r => r.onchange = () => { const [k, id] = r.dataset.etdkeep.split("|"), g = grp(k); if (!g) return; const s = selOf(g); s.keep = +id; s.with.add(+id); X.rerender(); });
   app.querySelectorAll("[data-etdwith]").forEach(r => r.onchange = () => { const [k, id] = r.dataset.etdwith.split("|"), g = grp(k); if (!g) return; const s = selOf(g); r.checked ? s.with.add(+id) : s.with.delete(+id); X.rerender(); });
-  app.querySelectorAll("[data-etdmerge]").forEach(b => b.onclick = async () => { const k = b.dataset.etdmerge, g = grp(k); if (!g || D.merging || !X.isBoss()) return; const s = selOf(g), ids = g.ids.filter(id => s.with.has(id));
+  app.querySelectorAll("[data-etdmerge]").forEach(b => b.onclick = async () => { const k = b.dataset.etdmerge, g = grp(k); if (!g || D.merging || D.busy || !X.isBoss()) return; const s = selOf(g), ids = g.ids.filter(id => s.with.has(id));
     if (mergeBlock(ids, s.keep, D.byId)) return; const kp = D.byId.get(s.keep) || {}, del = ids.filter(id => id !== s.keep);
     const msg = `In etron zusammenführen?\n\nBLEIBT: ${nameOf(kp)} (Nr. ${s.keep})${cmRef(kp.ref) ? ", Cardmarket: " + kp.ref : ""}\n\nWird GELÖSCHT, Aufträge/Rechnungen/Kassenbelege wandern zum Konto oben:\n${del.map(id => "• " + nameOf(D.byId.get(id) || {}) + " (Nr. " + id + ")").join("\n")}\n\nDas lässt sich nicht rückgängig machen.`;
     if (!window.confirm(msg)) return;
