@@ -105,19 +105,19 @@ async function cmGetRaw(X, path, params) {
   const url = API + path + (qs ? "?" + qs : "");
   // Cardmarket erlaubt pro Konto nur EINE Marktplatz-Anfrage gleichzeitig (sonst 429) und 30.000 am Tag; den Zugang nutzt auch die
   // Sync-Software. Deshalb bei 429/503 länger warten (2, 4, 8, 16 s) und erst dann aufgeben.
-  let last = 0;
+  let last = 0, lastTxt = "";
   for (let a = 0; a < 5; a++) {
     const { header } = await oauthHeader(K, url); C.calls++; countCall();
     let r; try { r = await X.extSend({ type: "fetch", url, method: "GET", headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
     if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? "Die Chrome-Erweiterung ist zu alt (ab 1.50 nötig)." : r.error);
     if (r.status === 204) return null;
-    if (r.status === 429 || r.status >= 500) { last = r.status; if (a < 4) { await sleep(2000 * 2 ** a); if (C.stop || !X.isPage()) break; } continue; }
+    if (r.status === 429 || r.status >= 500) { last = r.status; lastTxt = String(r.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300); X.dlog("WARN", `Cardmarket HTTP ${r.status} (${path}): ${lastTxt}`); if (a < 4) { await sleep(2000 * 2 ** a); if (C.stop || !X.isPage()) break; } continue; }
     if (r.status === 401) C.halt = true;
     if (r.status === 401) throw new Error("Cardmarket lehnt den Zugang ab (HTTP 401). Bitte die vier Werte in " + CM_FILE + " prüfen.");
     if (r.status >= 300) throw new Error(`Cardmarket HTTP ${r.status}: ${String(r.text || "").slice(0, 160)}`);
     try { return JSON.parse(r.text); } catch (e) { throw new Error("Cardmarket: unerwartete Antwort"); }
   }
-  C.halt = true; throw new Error(`Cardmarket antwortet gerade nicht (HTTP ${last}${last === 429 ? ": zu viele Anfragen, vermutlich fragt die Sync-Software gerade gleichzeitig oder das Tageslimit ist erreicht" : last === 503 ? ": Server ausgelastet" : ""}). Bitte später nochmal.`);
+  C.halt = true; throw new Error(`Cardmarket antwortet gerade nicht (HTTP ${last}${last === 429 ? ": zu viele Anfragen, vermutlich fragt die Sync-Software gerade gleichzeitig oder das Tageslimit ist erreicht" : last === 503 ? ": Server ausgelastet" : ""}). Bitte später nochmal.${lastTxt ? ` Cardmarket sagt: „${lastTxt}“` : ""}`);
 }
 // Tageszähler der App-Anfragen (Cardmarket-Limit 30.000 Marktplatz-Anfragen/Tag, geteilt mit der Sync-Software)
 const CNT_KEY = "vb.cm.cnt"; const dayKey = () => new Date().toLocaleDateString("sv-SE");
