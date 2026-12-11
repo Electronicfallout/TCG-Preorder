@@ -14,6 +14,9 @@ const toks = s => norm(s).split(" ").filter(Boolean);
 export const nameKey = s => toks(s).sort().join(" ");
 export const mailKey = m => { const s = String(m || "").trim().toLowerCase(); return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s : ""; };
 export const refKey = r => { const s = String(r || "").trim().toLowerCase(); return /[a-z0-9]/.test(s) ? s : ""; }; // Platzhalter wie „-“ zählen nicht
+// Tommy 11.12.: Referenz „IMPORT_EWIN_NO_…“ = Konto aus dem alten etron, KEIN Cardmarket-Name
+export const isOldRef = r => /^\s*IMPORT_EWIN_NO_/i.test(String(r || ""));
+export const cmRef = r => isOldRef(r) ? "" : refKey(r);
 export const nameOf = p => String(p.name || [p.firstname, p.lastname].filter(Boolean).join(" ") || "").trim();
 // „Muster Max“ → „Max Muster“ (erstes Wort ans Ende): für Vergleiche alt gegen neu
 const swap = s => { const t = String(s || "").trim().split(/\s+/); return t.length > 1 ? [...t.slice(1), t[0]].join(" ") : String(s || ""); };
@@ -22,7 +25,7 @@ const simAny = (a, b) => similar(a, b) || similar(swap(a), b) || similar(a, swap
 // Paare mit Stärke: 1 = sicher (gleiche Namensteile, gleiche Referenz, ähnlicher Name + gleiche E-Mail/Tel.),
 // 2 = ähnlicher Name allein, 3 = nur gleiche E-Mail/Telefon (Name passt nicht, z. B. Familie)
 export function findPairs(list) {
-  const P = list.map(p => { const n = nameOf(p); return { id: +p.id, n, k: nameKey(n), t: toks(n), ref: refKey(p.ref), mail: mailKey(p.email), tels: [...new Set([telKey(p.phone), telKey(p.mobile)].filter(Boolean))] }; });
+  const P = list.map(p => { const n = nameOf(p); return { id: +p.id, n, k: nameKey(n), t: toks(n), ref: cmRef(p.ref), mail: mailKey(p.email), tels: [...new Set([telKey(p.phone), telKey(p.mobile)].filter(Boolean))] }; });
   const idx = (f) => { const m = new Map(); P.forEach((x, i) => { for (const v of f(x)) { if (!v) continue; const a = m.get(v); a ? a.push(i) : m.set(v, [i]); } }); return m; };
   const byTok = idx(x => [...new Set(x.t.filter(t => t.length >= 3))]), byMail = idx(x => [x.mail]), byTel = idx(x => x.tels), byRef = idx(x => [x.ref]), byKey = idx(x => [x.t.length > 1 ? x.k : ""]);
   const pairs = new Map(), sub = (i, j) => { const [x, y] = P[i].t.length <= P[j].t.length ? [P[i], P[j]] : [P[j], P[i]]; return x.t.length > 1 && x.t.every(t => y.t.includes(t)); };
@@ -51,10 +54,10 @@ export function groupPairs(pairs, maxLvl) {
   const G = new Map(); for (const x of par.keys()) { const r = f(x); (G.get(r) || G.set(r, []).get(r)).push(x); }
   return [...G.values()].map(ids => { ids.sort((a, b) => a - b); const s = new Set(ids); const pr = use.filter(p => s.has(p.a)); return { ids, pairs: pr, lvl: Math.max(...pr.map(p => p.lvl)), why: [...new Set(pr.flatMap(p => p.why))] }; });
 }
-// Vorschlag, welches Konto bleibt: mit Cardmarket-Referenz, dann meiste Aufträge/Rechnungen/Kasse, dann neuestes
+// Vorschlag, welches Konto bleibt: mit Cardmarket-Name, dann neues vor altem Konto (IMPORT_EWIN_NO_), dann meiste Aufträge/Rechnungen/Kasse, dann neuestes
 export function keepOf(ids, byId, cnt) {
-  const sc = id => { const p = byId.get(id) || {}, c = cnt?.get(id) || {}; return [refKey(p.ref) ? 1 : 0, (c.so || 0) + (c.inv || 0) + (c.pos || 0), id]; };
-  return [...ids].sort((a, b) => { const x = sc(a), y = sc(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; })[0];
+  const sc = id => { const p = byId.get(id) || {}, c = cnt?.get(id) || {}; return [cmRef(p.ref) ? 1 : 0, isOldRef(p.ref) ? 0 : 1, (c.so || 0) + (c.inv || 0) + (c.pos || 0), id]; };
+  return [...ids].sort((a, b) => { const x = sc(a), y = sc(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; })[0];
 }
 export const hideKey = ids => [...ids].map(Number).sort((a, b) => a - b).join(",");
 
@@ -105,18 +108,19 @@ function searchTerm(ids, keep) { const kp = D.byId.get(keep) || {}; if (String(k
   return String(nameOf(kp)).split(/\s+/).find(w => norm(w) === pick) || pick; }
 
 function groupHtml(g, X, hid) {
-  const { esc } = X, keep = keepOf(g.ids, D.byId, D.cnt), refs = [...new Set(g.ids.map(id => refKey(D.byId.get(id)?.ref)).filter(Boolean))];
-  const val = (id, k) => String(D.byId.get(id)?.[k] || "").trim(); const diff = k => new Set(g.ids.map(id => k === "phone" ? telKey(val(id, "phone") || val(id, "mobile")) : val(id, k).toLowerCase()).filter(Boolean)).size > 1;
+  const { esc } = X, keep = keepOf(g.ids, D.byId, D.cnt), refs = [...new Set(g.ids.map(id => cmRef(D.byId.get(id)?.ref)).filter(Boolean))];
+  const val = (id, k) => String(D.byId.get(id)?.[k] || "").trim(); const diff = k => new Set(g.ids.map(id => k === "phone" ? telKey(val(id, "phone") || val(id, "mobile")) : k === "ref" ? cmRef(val(id, "ref")) : val(id, k).toLowerCase()).filter(Boolean)).size > 1;
   const dc = k => diff(k) ? ' class="etd-diff" title="unterscheidet sich"' : "";
   const term = searchTerm(g.ids, keep);
   const rows = g.ids.map(id => { const p = D.byId.get(id) || {}, c = D.cnt?.get(id), app = X.appByEtron(id), u = etUrl(X, id);
     const tel = [p.phone, p.mobile].filter(Boolean).map(String).filter((v, i, a) => a.indexOf(v) === i).join(" / ");
-    return `<tr${id === keep ? ' class="etd-keep"' : ""}><td><b>${esc(nameOf(p))}</b>${id === keep ? ' <span class="pill s-Abgeholt" title="Vorschlag: dieses Konto bleibt (Cardmarket-Referenz, sonst die meisten Belege)">bleibt</span>' : ""}${(p.firstname || p.lastname) ? `<div class="muted" style="font-size:.8em">Vorname „${esc(p.firstname || "")}“, Nachname „${esc(p.lastname || "")}“</div>` : ""}</td>
-      <td${dc("ref")}>${p.ref ? esc(p.ref) : '<span class="muted">–</span>'}</td><td${dc("phone")}>${esc(tel) || '<span class="muted">–</span>'}</td><td${dc("email")}>${esc(p.email || "") || '<span class="muted">–</span>'}</td>
+    return `<tr${id === keep ? ' class="etd-keep"' : ""}><td><b>${esc(nameOf(p))}</b>${id === keep ? ' <span class="pill s-Abgeholt" title="Vorschlag: dieses Konto bleibt (Cardmarket-Name, sonst neues vor altem Konto, dann die meisten Belege)">bleibt</span>' : ""}${(p.firstname || p.lastname) ? `<div class="muted" style="font-size:.8em">Vorname „${esc(p.firstname || "")}“, Nachname „${esc(p.lastname || "")}“</div>` : ""}</td>
+      <td${isOldRef(p.ref) ? "" : dc("ref")}>${isOldRef(p.ref) ? `<span class="pill" title="Konto aus dem alten etron (Referenz IMPORT_EWIN_NO_…), kein Cardmarket-Name">altes etron</span> <span class="muted mono" style="font-size:.75em">${esc(p.ref)}</span>` : p.ref ? esc(p.ref) : '<span class="muted">–</span>'}</td><td${dc("phone")}>${esc(tel) || '<span class="muted">–</span>'}</td><td${dc("email")}>${esc(p.email || "") || '<span class="muted">–</span>'}</td>
       <td>${fmtD(p.create_date)}</td><td class="num">${c ? `${c.so} / ${c.inv} / ${c.pos}` : "…"}</td>
       <td>${app.length ? app.map(a => `<a class="back" href="#kunde-${esc(a.id)}" title="Kunde in der App zeigt auf dieses etron-Konto">${esc(a.name)}</a>`).join(", ") : '<span class="muted">–</span>'}</td>
       <td class="mono">${id}${u ? ` <a class="back" href="${esc(u)}" target="_blank" rel="noopener">öffnen ↗</a>` : ""}</td></tr>`; }).join("");
   const warn = [refs.length > 1 ? `<div class="note bad">Verschiedene Cardmarket-Namen (${refs.length}): ins Feld „Referenz“ passt nur einer. Beim Zusammenführen geht der Name der anderen Konten verloren und die Sync-Software findet deren Aufträge nicht mehr. Erst klären.</div>` : "",
+    !String(D.byId.get(keep)?.ref || "").trim() && g.ids.some(id => isOldRef(D.byId.get(id)?.ref)) ? `<p class="muted" style="font-size:.85em">Das bleibende Konto hat keinen Cardmarket-Namen: etron übernimmt beim Zusammenführen die Referenz „IMPORT_EWIN_NO_…“ des alten Kontos ins leere Feld. Das schadet nicht, du kannst sie danach in etron leeren.</p>` : "",
     g.ids.length > 3 ? `<div class="note">etron führt höchstens 3 Konten auf einmal zusammen: in zwei Schritten, jedes Mal das Konto „bleibt“ als Ziel wählen.</div>` : "",
     g.ids.some(id => id !== keep && X.appByEtron(id).length) ? `<p class="muted" style="font-size:.85em">Nach dem Zusammenführen in der App beim verlinkten Kunden die etron-Nr. auf ${keep} ändern (das alte Konto gibt es dann nicht mehr).</p>` : ""].join("");
   return `<div class="panel etd-g"><div class="row spread"><div><b>${g.ids.length} Konten</b> <span class="muted">· ${esc(g.why.join(", "))}</span>${g.lvl > 1 ? ` <span class="pill s-Warteliste">${g.lvl === 2 ? "bitte prüfen" : "nur Kontaktdaten gleich"}</span>` : ""}</div>
@@ -135,7 +139,7 @@ export function renderEtKunden(app, X) {
   const nHid = all.filter(g => hid.has(hideKey(g.ids))).length;
   app.innerHTML = `<div class="panel"><h1>Doppelte Kunden in etron</h1>
     <p class="sub">Findet Kunden, die in etron mehrfach angelegt sind, z. B. „Muster Max“ (aus dem alten etron) und „Max Muster“ (neu, mit Cardmarket-Name in „Referenz“). Die Liste liest nur. Zusammenführen machst du in etron.</p>
-    <details class="note" id="etd-help" ${D.help ? "open" : ""}><summary>So führst du in etron zusammen</summary><ol><li>Bei der Gruppe auf „… kopieren + Kontakte öffnen“ klicken. Die etron-Kontaktliste geht auf.</li><li>In der Suche mit Strg+V einfügen, die Konten der Gruppe anhaken, dann Aktion → Zusammenführen.</li><li>Als Ziel das Konto mit „bleibt“ wählen. Es hat den Cardmarket-Namen. etron hängt alle Aufträge, Rechnungen und Kassenbelege um und löscht danach die anderen Konten.</li><li>Hier „↻ Neu aus etron laden“: erledigte Gruppen verschwinden.</li></ol>
+    <details class="note" id="etd-help" ${D.help ? "open" : ""}><summary>So führst du in etron zusammen</summary><ol><li>Bei der Gruppe auf „… kopieren + Kontakte öffnen“ klicken. Die etron-Kontaktliste geht auf.</li><li>In der Suche mit Strg+V einfügen, die Konten der Gruppe anhaken, dann Aktion → Zusammenführen.</li><li>Als Ziel das Konto mit „bleibt“ wählen (mit Cardmarket-Name, sonst das neue Konto). „altes etron“ = Referenz IMPORT_EWIN_NO_… aus dem alten etron. etron hängt alle Aufträge, Rechnungen und Kassenbelege um und löscht danach die anderen Konten.</li><li>Hier „↻ Neu aus etron laden“: erledigte Gruppen verschwinden.</li></ol>
       <p class="muted">„sicher“ = gleiche Namensteile in beliebiger Reihenfolge, gleiche Referenz, oder ähnlicher Name mit gleicher E-Mail/Telefon. Gleicher Nachname mit anderem Vornamen ist kein Doppel. Firmen, Lieferanten, Lieferadressen und Mitarbeiter sind nicht dabei.</p></details>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0"><button class="sm pri" id="etd-load" ${D.busy ? "disabled" : ""}>${D.list ? "↻ Neu aus etron laden" : "Kunden aus etron laden"}</button>
       ${D.busy ? `<span class="muted">${esc(D.busy)}</span> <button class="sm" id="etd-stop">Stopp</button>` : ""}
