@@ -7,6 +7,7 @@ import { renderVerkauf } from './verkauf.js';
 import { renderKosten } from './kosten.js';
 import { renderCardmarket } from './cardmarket.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
+import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew } from './webshop.js';
 
 const STATUSES = ["Offen","Zugeteilt","Auftrag angelegt","Abgeholt","Warteliste","Storniert"];
 const LOCKED = new Set(["Auftrag angelegt","Abgeholt"]);
@@ -948,6 +949,9 @@ const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
   rerender:()=>{ if(h0()==="abholungen") render(); }, isPage:()=>h0()==="abholungen", today:()=>today(), fmtDate:d=>fmtDate(d), staffName:()=>staffName(), needStaff:()=>needStaff(), templates:()=>templates(),
   config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), waLink:(n,t)=>waLink(n,t), waTarget:()=>waTarget(), waTab:(e,u)=>waTab(e,u) };
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
+// Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
+const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen") render(); } };
+setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,60*60*1000); },15000);
 setTimeout(function abTick(){ try{ if(etronOn()&&!S.desktop&&h0()!=="abholungen") loadPickups(AB_CTX,true); else abBadge(AB_CTX); }catch(e){} setTimeout(abTick,30*60*1000); },8000);
 
 // ---------- etron in der Web-Version: über die Chrome-Erweiterung „TCG Vorbestellungen – etron-Verbindung“ (Ordner erweiterung/)
@@ -1437,6 +1441,7 @@ const EW_ACTIONS = {
     // Galerie (Tommy, 07.12.): weitere Bilder als Webshop-Zusatzbilder
     let gal={n:0,err:""}; if(Array.isArray(b.gallery)&&b.gallery.length){ try{ gal=await EW_ACTIONS.art_gallery(c,{tmpl:tid,images:b.gallery,name}); }catch(e){ gal={n:0,err:String(e.message||e).slice(0,120)}; } }
     await ewArtNote(c,tid,"Angelegt","");
+    if(b.oos&&fn(M.oos)) await ribbonForNew(WEB_CTX,c,tid); /* Webshop „vorbestellbar“ (Tommy 11.12.) */
     return {tmpl:tid,id:pp[0]?.id||null,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
   // GW-Bilder (vb-v203): welche Artikel haben noch kein Bild?
@@ -2966,6 +2971,7 @@ function renderSettings(){
     <div class="row"><button id="inv">Einladungscode anzeigen</button></div><textarea id="invt" hidden rows="3" style="width:100%" readonly></textarea></div>` : ""}
   ${etronPanel()}
   ${etronApiPanel()}
+  ${etronOn()||S.config?.webshop?webshopPanel(WEB_CTX):""}
   ${heoApiPanel()}
   ${paPanel()}
   ${betaPanel()}
@@ -2982,7 +2988,7 @@ function renderSettings(){
     <p class="muted">Liest eine Excel-Liste (z. B. Name, Telefon, E-Mail, Produkt A, Produkt B) nur hier im Browser ein. In den Produktspalten zählt eine Zahl als Menge, jeder andere Eintrag als 1 Stück.</p>
     <div class="row"><input type="file" id="xlf" accept=".xlsx,.xls,.csv"></div><div id="xlui"></div></div>`;
   $("#xlf").onchange = e => xlStart(e.target.files[0]);
-  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindHeoApi(); bindPa(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
+  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindWebshop(WEB_CTX); bindHeoApi(); bindPa(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
   if (isDisk) { bindMigrate();
     $("#openlog").onclick = () => desk("/api/openlog", { method: "POST" }).then(r => r.json()).then(j => toast("Log: " + j.path, 6000));
     $("#openlogdir").onclick = () => desk("/api/openlog?folder=1", { method: "POST" }).then(r => r.json()).then(j => toast("Ordner: " + j.path, 6000)); $("#quit").onclick = async () => { await S.doc.sync(); try { await desk("/api/quit", { method: "POST" }); } catch (e) {}

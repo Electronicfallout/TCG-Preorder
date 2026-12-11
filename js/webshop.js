@@ -1,0 +1,172 @@
+// Webshop „vorbestellbar“ (Tommy, 11.12.): In der etron-Produktliste steht unter dem Preis „lagernd“ / „nicht lagernd“
+// (etron-Einstellung „Bestandsstatus anzeigen“). Artikel, die man trotzdem bestellen kann, sollen orange „vorbestellbar“ zeigen.
+// etron kennt dafür keine eigene Anzeige. Darum setzt die App ein Band (product.ribbon) als Markierung, und ein kleines CSS
+// in etron (Website → eigener Code im <head>) macht aus „nicht lagernd“ ein oranges „vorbestellbar“, solange der Artikel das
+// Band hat UND nicht lagernd ist. Das Band selbst blendet das CSS aus. Kommt Ware rein, zeigt etron von selbst grün „lagernd“.
+//
+// Zwei Bänder (Klasse vb-vorbestellbar, damit das CSS sie erkennt):
+//  - „Vorbestellbar“ (vb-hand): Artikel mit „Nicht vorrätig: Verkauf fortsetzen“ (von Hand gesetzt) oder etron-Vorbestellartikel.
+//    Die App ändert an diesen Artikeln nur das Band, nie „Verkauf fortsetzen“.
+//  - „Vorbestellbar (bestellt)“ (vb-auto): Artikel aus den gewählten Webshop-Kategorien (z. B. Zubehör, Games Workshop,
+//    Brettspiele, The Army Painter), die ausverkauft sind und beim Händler bestellt (eingehende Menge > 0). Hier setzt die App
+//    „Verkauf fortsetzen“ selbst und nimmt es nach Wareneingang (oder wenn die Bestellung weg ist) wieder weg. Am Band erkennt
+//    sie, dass sie es selbst gesetzt hat. Von Hand gesetzte Einstellungen fasst sie nie an.
+// Fremde Bänder (z. B. „Sale“) werden nie überschrieben. Es werden keine Kundendaten gelesen.
+
+export const RIB_CLASS = "vb-vorbestellbar";
+export const RIBBONS = {
+  hand: { html: "Vorbestellbar", html_class: `${RIB_CLASS} vb-hand o_ribbon_left`, bg_color: "#fd7e14", text_color: "#ffffff" },
+  auto: { html: "Vorbestellbar (bestellt)", html_class: `${RIB_CLASS} vb-auto o_ribbon_left`, bg_color: "#fd7e14", text_color: "#ffffff" },
+};
+// Vorauswahl der Kategorien (Namen der obersten Webshop-Kategorien; Würfel liegen unter Zubehör)
+export const DEFAULT_CATS = ["Zubehör", "Games Workshop", "Brettspiele", "The Army Painter"];
+
+const idOf = v => Array.isArray(v) ? +v[0] || 0 : +v || 0;
+const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+// ---------- reine Planung (ohne etron testbar)
+// rib: { hand: id, auto: id }
+// hand:   veröffentlichte Artikel mit „Verkauf fortsetzen“ oder Vorbestellartikel  [{id, website_ribbon_id, allow_out_of_stock_order}]
+// elig:   veröffentlichte Lagerartikel in den Kategorien, ausverkauft + bestellt      [{id, website_ribbon_id, allow_out_of_stock_order}]
+// marked: alle Artikel, die gerade eines unserer Bänder haben                         [{id, website_ribbon_id, allow_out_of_stock_order, is_preorder_product}]
+// Ergebnis: Liste von Schreibvorgängen { vals, ids, why } plus Zähler
+export function planRibbons(rib, hand, elig, marked) {
+  const ours = new Set([rib.hand, rib.auto].filter(Boolean));
+  const eligIds = new Set(elig.map(p => p.id));
+  const handIds = new Set(hand.map(p => p.id));
+  const W = { setHand: [], setAuto: [], undoAuto: [], dropHand: [] }, foreign = new Set();
+  const ribOf = p => idOf(p.website_ribbon_id);
+  // 1) Von Hand „Verkauf fortsetzen“ / Vorbestellartikel → Band „Vorbestellbar“ (außer es ist schon unseres)
+  for (const p of hand) { const r = ribOf(p); if (ours.has(r)) continue; if (r) { foreign.add(p.id); continue; } W.setHand.push(p.id); }
+  // 2) Ausverkauft + beim Händler bestellt in den Kategorien → „Verkauf fortsetzen“ + Band „bestellt“
+  //    (nur wenn „Verkauf fortsetzen“ noch nicht von Hand gesetzt ist; sonst gilt Schritt 1)
+  for (const p of elig) { if (p.allow_out_of_stock_order || p.is_preorder_product || handIds.has(p.id)) continue; const r = ribOf(p); if (r === rib.auto) continue; if (r && !ours.has(r)) { foreign.add(p.id); continue; } W.setAuto.push(p.id); }
+  // 3) Unsere Bänder aufräumen
+  for (const p of marked) {
+    const r = ribOf(p);
+    if (r === rib.auto && !eligIds.has(p.id)) W.undoAuto.push(p.id); // Ware da oder Bestellung weg → zurück wie vorher
+    else if (r === rib.hand && !handIds.has(p.id) && !p.allow_out_of_stock_order && !p.is_preorder_product) W.dropHand.push(p.id); // Haken von Hand entfernt
+  }
+  const ops = [];
+  if (W.setHand.length) ops.push({ why: "Band „Vorbestellbar“ (Verkauf fortsetzen von Hand)", ids: W.setHand, vals: { website_ribbon_id: rib.hand } });
+  if (W.setAuto.length) ops.push({ why: "Beim Händler bestellt: Verkauf fortsetzen + Band", ids: W.setAuto, vals: { allow_out_of_stock_order: true, website_ribbon_id: rib.auto } });
+  if (W.undoAuto.length) ops.push({ why: "Ware da / nicht mehr bestellt: Verkauf fortsetzen wieder aus, Band weg", ids: W.undoAuto, vals: { allow_out_of_stock_order: false, website_ribbon_id: false } });
+  if (W.dropHand.length) ops.push({ why: "Verkauf fortsetzen nicht mehr gesetzt: Band weg", ids: W.dropHand, vals: { website_ribbon_id: false } });
+  return { ops, foreign: [...foreign], n: { hand: hand.length, elig: elig.length, setHand: W.setHand.length, setAuto: W.setAuto.length, undoAuto: W.undoAuto.length, dropHand: W.dropHand.length, foreign: foreign.size } };
+}
+
+// ---------- etron
+const WS = { busy: false, res: null, err: "", cats: null, catsErr: "" };
+export function wsCfg(X) { return { on: true, cats: null, last: "", ...(X.config()?.webshop || {}) }; }
+
+async function call(X, c, model, params) { return X.ewList(await X.ewCall(c, "GET", "/search_read/" + model, params)); }
+
+// Bänder suchen, fehlende anlegen
+async function ribbons(X, c, create) {
+  const rows = await call(X, c, "product.ribbon", { domain: [["html_class", "ilike", RIB_CLASS]], fields: ["id", "html", "html_class"], limit: 20 });
+  const find = k => rows.find(r => String(r.html_class || "").split(/\s+/).includes("vb-" + k))?.id || 0;
+  const rib = { hand: find("hand"), auto: find("auto") };
+  for (const k of ["hand", "auto"]) if (!rib[k] && create) {
+    const r = await X.ewCall(c, "POST", "/create/product.ribbon", null, { values: RIBBONS[k] });
+    const v = r?.result ?? r; rib[k] = typeof v === "number" ? v : +(Array.isArray(v) ? v[0] : v?.id) || 0;
+    if (!rib[k]) throw new Error("etron hat das Band „" + RIBBONS[k].html + "“ nicht angelegt");
+    X.dlog("INFO", `Webshop: Band ${k} angelegt (ID ${rib[k]})`);
+  }
+  return rib;
+}
+
+// Kategorien: gespeicherte IDs, sonst die Vorauswahl nach Namen (oberste Ebene)
+async function catIds(X, c, cfg) {
+  if (Array.isArray(cfg.cats)) return cfg.cats.map(x => +x.id).filter(Boolean);
+  const all = await loadCats(X, c);
+  return all.filter(k => !k.parent && DEFAULT_CATS.some(n => n.toLowerCase() === k.name.toLowerCase())).map(k => k.id);
+}
+async function loadCats(X, c) {
+  if (WS.cats) return WS.cats;
+  const rows = await call(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id", "display_name"], limit: 1000 });
+  WS.cats = rows.map(r => ({ id: +r.id, name: String(r.name || ""), full: String(r.display_name || r.name || ""), parent: idOf(r.parent_id) })).sort((a, b) => a.full.localeCompare(b.full, "de"));
+  return WS.cats;
+}
+
+// Abgleich: dry = nur zählen und anzeigen
+export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
+  if (WS.busy) return null; WS.busy = true; WS.err = ""; if (!quiet) X.rerender();
+  try {
+    const c = await X.ewCfg(); if (!c || !c.key) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
+    const cfg = wsCfg(X); const rib = await ribbons(X, c, !dry);
+    const cats = await catIds(X, c, cfg);
+    const F = ["id", "website_ribbon_id", "allow_out_of_stock_order", "is_preorder_product"];
+    const pub = [["is_published", "=", true], ["sale_ok", "=", true]];
+    const hand = await call(X, c, "product.template", { domain: ["&", "&", ...pub, "|", ["allow_out_of_stock_order", "=", true], ["is_preorder_product", "=", true]], fields: F, limit: 5000 });
+    const elig = cats.length ? await call(X, c, "product.template", { domain: ["&", "&", "&", "&", "&", ...pub, ["type", "=", "product"], ["qty_available", "<=", 0], ["incoming_qty", ">", 0], ["public_categ_ids", "child_of", cats]], fields: F, limit: 5000 }) : [];
+    const ourIds = [rib.hand, rib.auto].filter(Boolean);
+    const marked = ourIds.length ? await call(X, c, "product.template", { domain: ["&", ["active", "in", [true, false]], ["website_ribbon_id", "in", ourIds]], fields: F, limit: 5000 }) : [];
+    const plan = planRibbons(rib, hand, elig, marked);
+    let done = 0, errs = [];
+    if (!dry) for (const op of plan.ops) for (const ids of chunks(op.ids, 100)) {
+      try { await X.ewCall(c, "POST", "/call/product.template/write", null, { ids, args: [op.vals], kwargs: {} }); done += ids.length; }
+      catch (e) { errs.push(String(e.message || e).slice(0, 160)); }
+    }
+    X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
+    WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length };
+    if (!dry && !errs.length) await X.writeConfig("webshop", { ...cfg, last: today() });
+    return WS.res;
+  } catch (e) { WS.err = String(e.message || e); X.dlog("WARN", "Webshop vorbestellbar: " + WS.err); return null; }
+  finally { WS.busy = false; if (!quiet) X.rerender(); }
+}
+
+// Einmal am Tag automatisch (auf dem ersten PC, der die App öffnet)
+export function webshopDaily(X) {
+  try { const cfg = wsCfg(X); if (!cfg.on || cfg.last === today() || !X.etronOn()) return; syncWebshop(X, { quiet: true }); } catch (e) {}
+}
+
+// Nach der Artikelanlage: Artikel mit „Verkauf fortsetzen“ bekommt gleich das Band (Fehler nur ins Log)
+export async function ribbonForNew(X, c, tmplId) {
+  try { const rib = await ribbons(X, c, true); if (rib.hand) await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: [tmplId], args: [{ website_ribbon_id: rib.hand }], kwargs: {} }); return true; }
+  catch (e) { X.dlog("WARN", `Webshop: Band für Artikel ${tmplId} nicht gesetzt: ${String(e.message || e).slice(0, 160)}`); return false; }
+}
+
+// ---------- Einstellungen
+export function webshopPanel(X) {
+  const cfg = wsCfg(X), esc = X.esc, r = WS.res, canEdit = X.canEdit();
+  const sel = Array.isArray(cfg.cats) ? cfg.cats : null;
+  const catsHtml = sel ? (sel.length ? sel.map(k => `<span class="pill">${esc(k.full || k.name)}${canEdit ? ` <a href="#" data-wsdel="${+k.id}" title="entfernen">✕</a>` : ""}</span>`).join(" ") : `<span class="muted">keine (nur Artikel mit „Verkauf fortsetzen“ von Hand)</span>`)
+    : `<span class="muted">Vorauswahl: ${DEFAULT_CATS.map(esc).join(", ")} (mit allen Unterkategorien, z. B. Würfel unter Zubehör)</span>`;
+  const add = WS.cats && canEdit ? `<select id="ws-add"><option value="">Kategorie hinzufügen …</option>${WS.cats.filter(k => !(sel || []).some(s => +s.id === k.id)).map(k => `<option value="${k.id}">${esc(k.full)}</option>`).join("")}</select>` : canEdit ? `<button id="ws-cats" class="sm">Kategorien ändern</button>` : "";
+  const res = r ? `<div class="note ${r.errs.length ? "bad" : ""}" style="margin-top:8px"><b>${r.dry ? "Vorschau" : "Abgleich"} ${esc(r.at)}</b>: ${r.n.hand} Artikel mit „Verkauf fortsetzen“/Vorbestellung, ${r.n.elig} ausverkauft + beim Händler bestellt in ${r.cats} Kategorien.<br>
+      ${r.ops.length ? r.ops.map(o => `${r.dry ? "würde" : "✓"} ${esc(o.why)}: <b>${o.count}</b>`).join("<br>") : "Alles aktuell, nichts zu ändern."}
+      ${r.n.foreign ? `<br>${r.n.foreign} Artikel haben ein anderes Band (z. B. „Sale“) und bleiben unverändert.` : ""}
+      ${r.errs.length ? `<br>Fehler: ${r.errs.map(esc).join("<br>")}` : ""}</div>` : "";
+  return `<div class="panel"><h2>Webshop: „vorbestellbar“</h2>
+    <p class="muted">Im etron-Webshop steht unter dem Preis grün „lagernd“ oder rot „nicht lagernd“. Artikel, die man trotzdem bestellen kann, zeigen orange „vorbestellbar“:</p>
+    <ul class="muted"><li>Artikel mit „Nicht vorrätig: Verkauf fortsetzen“ (von Hand gesetzt) oder etron-Vorbestellartikel, in jeder Kategorie.</li>
+      <li>Artikel aus den Kategorien unten, die ausverkauft und beim Händler bestellt sind: Die App setzt „Verkauf fortsetzen“ selbst und nimmt es nach dem Wareneingang wieder weg.</li></ul>
+    <p class="muted">Läuft einmal täglich automatisch beim Öffnen der App${cfg.last ? ` (zuletzt ${esc(cfg.last.split("-").reverse().join("."))})` : ""}. Kommt Ware rein, zeigt der Shop sofort grün „lagernd“.</p>
+    <div class="row" style="gap:6px;flex-wrap:wrap"><b>Kategorien:</b> ${catsHtml} ${add}</div>
+    ${WS.catsErr ? `<div class="note bad">${esc(WS.catsErr)}</div>` : ""}
+    <div class="row" style="margin-top:8px"><button id="ws-dry" ${WS.busy ? "disabled" : ""}>Vorschau</button>${canEdit ? `<button id="ws-run" class="pri" ${WS.busy ? "disabled" : ""}>Jetzt abgleichen</button>` : ""}
+      <label class="row" style="gap:6px"><input type="checkbox" id="ws-on" ${cfg.on ? "checked" : ""} ${canEdit ? "" : "disabled"}> täglich automatisch</label>${WS.busy ? `<span class="muted">läuft …</span>` : ""}</div>
+    ${WS.err ? `<div class="note bad">${esc(WS.err)}</div>` : ""}${res}</div>`;
+}
+
+export function bindWebshop(X) {
+  const $ = s => document.querySelector(s); if (!$("#ws-dry")) return;
+  const save = async v => { await X.writeConfig("webshop", { ...wsCfg(X), ...v }); X.rerender(); };
+  $("#ws-dry").onclick = () => { if (!X.etronOn()) return X.toast("etron ist nicht verbunden (Erweiterung)."); syncWebshop(X, { dry: true }); };
+  if ($("#ws-run")) $("#ws-run").onclick = () => { if (!X.etronOn()) return X.toast("etron ist nicht verbunden (Erweiterung)."); syncWebshop(X).then(r => r && X.toast(`Webshop abgeglichen: ${r.done} Artikel geändert`)); };
+  if ($("#ws-on")) $("#ws-on").onchange = e => save({ on: e.target.checked });
+  if ($("#ws-cats")) $("#ws-cats").onclick = async () => { WS.catsErr = ""; try { const c = await X.ewCfg(); const all = await loadCats(X, c); const cfg = wsCfg(X);
+    if (!Array.isArray(cfg.cats)) { const ids = await catIds(X, c, cfg); await save({ cats: all.filter(k => ids.includes(k.id)).map(k => ({ id: k.id, full: k.full })) }); } else X.rerender(); } catch (e) { WS.catsErr = "Kategorien nicht lesbar: " + String(e.message || e).slice(0, 160); X.rerender(); } };
+  if ($("#ws-add")) $("#ws-add").onchange = e => { const k = (WS.cats || []).find(x => x.id === +e.target.value); if (k) save({ cats: [...(wsCfg(X).cats || []), { id: k.id, full: k.full }] }); };
+  document.querySelectorAll("[data-wsdel]").forEach(a => a.onclick = ev => { ev.preventDefault(); const id = +a.dataset.wsdel; save({ cats: (wsCfg(X).cats || []).filter(k => +k.id !== id) }); });
+}
+
+// CSS für etron (Website → eigener Code im <head>), hier zum Nachschlagen; eingetragen am 11.12.
+export const SHOP_CSS = `<style id="vb-vorbestellbar">
+/* TCG Vorbestellungen (vb): Band „Vorbestellbar“ ausblenden, statt „nicht lagernd“ orange „vorbestellbar“ */
+.o_ribbon.${RIB_CLASS}{display:none!important}
+.oe_product_cart:has(.o_ribbon.${RIB_CLASS}) .onr_stock_status_dot--out{background:#fd7e14!important}
+.oe_product_cart:has(.o_ribbon.${RIB_CLASS}) .onr_stock_status:has(.onr_stock_status_dot--out)>span:last-child{font-size:0}
+.oe_product_cart:has(.o_ribbon.${RIB_CLASS}) .onr_stock_status:has(.onr_stock_status_dot--out)>span:last-child::after{content:"vorbestellbar";font-size:.9rem;color:#fd7e14}
+</style>`;
