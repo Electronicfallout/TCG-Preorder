@@ -524,7 +524,7 @@ function renderProduct(pid){
    <div class="row">${addVarBtn()}${p.archived?`<button class="sm" id="arch" title="Für neue Einträge wieder öffnen. Das Produkt ist dann als „Wartend auf Nachlieferung“ markiert.">Für Nachlieferung wieder öffnen</button>`:`<button class="sm" id="arch" title="Zuteilung ist erledigt: Produkt aus der Liste nehmen (mit „Abgeschlossene Zuteilungen zeigen“ weiter sichtbar)">Zu „Abgeschlossene Zuteilungen“</button>`}<button class="sm danger" id="del">Löschen</button><span id="delc"></span></div></div>
   <div id="addvbox"></div>${healthHtml([pid])}
   ${etSearchHtml("pd",(p.group||p.name||"").split("|")[0].trim(),p.etronArtId,p.etronArtId?"et-"+pid:null)}
-  ${betaOn()&&!p.etronArtId?`<div class="row"><button type="button" class="sm" data-hash="etartikel-${esc(pid)}">Gibt es noch nicht in etron? Hier anlegen <span class="pill s-Warteliste">Beta</span></button></div>`:""}
+  ${betaOn()&&!p.etronArtId?`<div class="row"><button type="button" class="sm" data-hash="etartikel-${esc(pid)}">Gibt es noch nicht in etron? Hier anlegen</button></div>`:""}
   ${p.archived?`<div class="note">Die Zuteilung für dieses Produkt ist abgeschlossen. Es erscheint nur mit „Abgeschlossene Zuteilungen zeigen“ in der Produktliste. Für neue Einträge oben „Für Nachlieferung wieder öffnen“.</div>`:p.restock?`<div class="note warn">${RESTOCK_PILL} Dieses Produkt wurde für eine zukünftige Nachlieferung wieder geöffnet. Neue Einträge sind möglich. Wenn die Nachlieferung zugeteilt ist, oben „Zu Abgeschlossene Zuteilungen“ klicken.</div>`:""}
   <div class="tiles">
     <div class="tile"><b>${s.pre}</b><span>vorbestellt</span></div>
@@ -1349,6 +1349,8 @@ const EW_ACTIONS = {
           const bad=ops.filter(op=>{ const lid=t0(op.supplier_id), l=lid?lines.find(x=>x.id===lid):lines[0]; if(!l) return !O.some(o=>o.k==="sup")?false:true; if(t0(l.partner_id)===sup) return false; if(repId&&l.id===repId&&(lid||lines.length===1)) return false; return true; });
           if(bad.length){ const l0=lines.find(x=>x.id===t0(bad[0].supplier_id))||lines[0]; opt("opr","Nachbestellregel: Lieferant ersetzen",pn(l0)||"erste Einkaufszeile",b.supName||"Lieferant",{},false,{opr:{ids:bad.map(x=>x.id),sup}}); } } }
       catch(e){ skip.push("Nachbestellregel nicht lesbar ("+String(e.message||e).slice(0,60)+")"); } } }
+    /* vb-v326: Rechte je Mitarbeiter: Preise ändern / Korrekturen nur mit Haken, sonst als „übersprungen“ anzeigen */
+    for(let i=O.length-1;i>=0;i--){ const need=artOptRight(O[i]); if(need&&!can(need)){ skip.push(`${O[i].lab}: nur mit Recht „${RIGHTS.find(x=>x[0]===need)[1]}“`); O.splice(i,1); } }
     const outO=O.map(({w,sel,seller,...o})=>o);
     /* vb-v319 (Tommy, 10.12.): aktuelle Kategorien/GPSR fürs Prüffeld (vorausgefüllt statt „keine“) */
     const cur={categ:t0(t.categ_id)||null,categName:Array.isArray(t.categ_id)?ewStr(t.categ_id[1],120):"",pub:fn(M.pub)&&Array.isArray(t[fn(M.pub)])?t[fn(M.pub)].map(x=>Array.isArray(x)?x[0]:x).filter(Boolean).slice(0,6):[],resp:fn(M.resp)&&Array.isArray(t[fn(M.resp)])?{id:t[fn(M.resp)][0],name:ewStr(t[fn(M.resp)][1],120)}:null};
@@ -1371,7 +1373,8 @@ const EW_ACTIONS = {
     // Nachbestellregel (Tommy, 08.12.): auf die Einkaufszeile des gewählten Lieferanten stellen
     if(opR){ try{ const sl=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["product_tmpl_id","=",tid],["partner_id","=",opR.sup]],fields:["id"],limit:1}))[0];
         if(sl){ await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:opR.ids,args:[{supplier_id:sl.id}],kwargs:{}}); ch.push(opR.lab); } else skip.push("Nachbestellregel: keine Einkaufszeile des Lieferanten"); }catch(e){ skip.push("Nachbestellregel: "+String(e.message||e).slice(0,80)); } }
-    dlog("INFO",`Artikel ${pid} ergänzt: ${ch.join(", ")||"nichts"}`);
+    dlog("INFO",`Artikel ${pid} ergänzt: ${ch.join(", ")||"nichts"}${staff()?" (von "+staff()+")":""}`);
+    if(ch.length) await ewArtNote(c,tid,"Ergänzt",ch.join(", "));
     return {changes:ch,skip,link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Galerie (Tommy, 07.12.): Zusatzbilder als product.image (Webshop) anlegen; Fehler je Bild melden, nichts löschen
   async art_gallery(c,b){ const tid=parseInt(b.tmpl,10); if(!tid) throw new Error("Artikel fehlt"); const L=(Array.isArray(b.images)?b.images:[]).filter(x=>typeof x==="string"&&x.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(x)).slice(0,12); let n=0, err="";
@@ -1429,6 +1432,7 @@ const EW_ACTIONS = {
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",["active","in",[true,false]],["product_tmpl_id","=",tid]],fields:["id","default_code"],limit:2}));
     // Galerie (Tommy, 07.12.): weitere Bilder als Webshop-Zusatzbilder
     let gal={n:0,err:""}; if(Array.isArray(b.gallery)&&b.gallery.length){ try{ gal=await EW_ACTIONS.art_gallery(c,{tmpl:tid,images:b.gallery,name}); }catch(e){ gal={n:0,err:String(e.message||e).slice(0,120)}; } }
+    await ewArtNote(c,tid,"Angelegt","");
     return {tmpl:tid,id:pp[0]?.id||null,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
   // GW-Bilder (vb-v203): welche Artikel haben noch kein Bild?
@@ -1467,6 +1471,7 @@ const EW_ACTIONS = {
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",ids]],fields:["id","image_128"],limit:100})); return {ids:pp.filter(x=>!x.image_128).map(x=>x.id),imgs:b.withImg?pp.filter(x=>x.image_128).map(x=>({id:x.id,img:String(x.image_128)})):undefined}; },
   async art_prices(c,b){ const its=(b.items||[]).slice(0,60).map(x=>({id:parseInt(x.id,10),vk:typeof x.vk==="number"&&x.vk>=0?x.vk:null,ek:typeof x.ek==="number"&&x.ek>=0?x.ek:null,ekList:typeof x.ekList==="number"&&x.ekList>=0?x.ekList:null,disc:typeof x.disc==="number"&&x.disc>=0&&x.disc<100?x.disc:null,code:ewStr(x.code,60),setCode:!!x.setCode,ean:/^\d{8,14}$/.test(String(x.ean||""))?String(x.ean):"",setEan:!!x.setEan,name:ewStr(x.name,200),herst:ewStr(x.herst,60),deName:ewStr(x.deName,200),minq:parseInt(x.minq,10)>=0?Math.min(9999,parseInt(x.minq,10)):null})).filter(x=>x.id>0); if(!its.length) return {rows:[]};
     const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v, sup=parseInt(b.supplier,10)||null;
+    if(!can("preis")) for(const x of its){ x.vk=null; x.ek=null; x.ekList=null; x.disc=null; } /* vb-v326: Preise nur mit Recht „Preise ändern“ */
     let route=null; if(its.some(x=>x.minq)){ try{ const R=ewList(await ewCall(c,"GET","/search_read/stock.route",{domain:["|",["name","ilike","einkauf"],["name","ilike","buy"]],fields:["id","name"],limit:5})); route=(R.find(r=>/^einkauf|^buy$/i.test(r.name))||R[0]||{}).id||null; }catch(e){} }
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",its.map(x=>x.id)]],fields:["id","product_tmpl_id","name","barcode","list_price","standard_price","qty_available","active"],limit:200}));
     // Neue EAN (Tommy, 08.12.: neue Verpackung): alte EAN in die interne Notiz, damit sie nachvollziehbar bleibt
@@ -1495,7 +1500,10 @@ const EW_ACTIONS = {
       const line=si.find(l=>t0(l.product_tmpl_id)===tid), lw={}; const codeCh=!!(line&&x.code&&line.product_code&&String(line.product_code).trim().toUpperCase()!==x.code.trim().toUpperCase()); if(codeCh){ ch.push("Lief.-Nr."); if(x.setCode) lw.product_code=x.code; } if(line&&x.ekList!=null){ if(Math.abs((line.price||0)-x.ekList)>=0.005) lw.price=x.ekList; if(b.discF&&x.disc!=null&&Math.abs((line.discount||0)-x.disc)>=0.005) lw.discount=x.disc; } else if(line&&x.ek!=null&&Math.abs((line.price||0)-x.ek)>=0.005) lw.price=x.ek; if(line&&x.code&&!line.product_code) lw.product_code=x.code; if(lw.price!=null||lw.discount!=null) ch.push("EK");
       const lineEk=line?Math.round((line.price||0)*(100-(+line.discount||0)))/100:null, newLineEk=x.ekList!=null?Math.round(x.ekList*(100-(x.disc!=null?x.disc:(+line?.discount||0))))/100:x.ek;
       if(!b.dry){ try{ if(Object.keys(w).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[w],kwargs:{}}); if(Object.keys(lw).length) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[line.id],args:[lw],kwargs:{}}); if(wp) await ewCall(c,"POST","/call/product.product/write",null,{ids:[p.id],args:[wp],kwargs:{}}); }
-        catch(e){ out.push({id:x.id,err:String(e.message||e).slice(0,200)}); continue; } }
+        catch(e){ out.push({id:x.id,err:String(e.message||e).slice(0,200)}); continue; }
+        const nt=ch.filter(k=>!(k==="VK"||(k==="EAN"&&w.barcode==null)||(k==="Lief.-Nr."&&lw.product_code==null)||(k==="Min"&&/^Fehler/.test(opCh))));
+        if(w.list_price!=null) nt.unshift(`VK ${ewEur(p.list_price)} → ${ewEur(w.list_price)}`);
+        if(nt.length) await ewArtNote(c,tid,"Geändert",nt.join(", ")); }
       out.push({id:x.id,name:ewStr(p.name,120),active:p.active!==false,oldVk:p.list_price,newVk:x.vk,oldEk:lineEk,newEk:newLineEk,cost:p.standard_price,stock:+p.qty_available||0,oldEan:String(p.barcode||""),newEan:x.ean,xbc:xb,oldCode:line?String(line.product_code||""):"",newCode:x.code,noLine:!line&&(x.ek!=null||x.ekList!=null),newName:x.name||"",oldDe:df&&(tid in DT)?String(DT[tid]||""):"",newDe:x.deName||"",oldHerst:hf&&(tid in HT)?String(HT[tid]||""):"",newHerst:x.herst||"",opCh,ch,line:!!line,lineCh:Object.keys(lw)}); }
     if(!b.dry) dlog("INFO",`Preisabgleich: ${out.filter(o=>o.ch?.length||o.lineCh?.length).length} Artikel geändert`);
     return {rows:out,xbc:X?X.label:""}; },
@@ -1533,6 +1541,19 @@ const EW_ACTIONS = {
     await ewCall(c,"POST","/create/mrp.bom.line",null,{values:{bom_id:bom,product_id:comp,product_qty:qty}});
     return {bom,kindSet}; },
 };
+// vb-v326 (Tommy, 11.12.): etron kennt nur einen Benutzer → wer in der App angemeldet war, steht als interne Notiz (Chatter) am Artikel. Fehler hier brechen nichts ab.
+const ewEur = x => (Math.round((+x||0)*100)/100).toFixed(2).replace(".",",")+" €";
+function artWho(){ try{ const k=staff(), n=staffName(); return k?(n&&n!==k?`${n} (${k})`:k):"unbekannt"; }catch(e){ return "unbekannt"; } }
+async function ewArtNote(c,tid,what,detail){ if(!tid) return; const body=`${what} mit der App von ${artWho()} am ${fmtDate(today())}${detail?": "+String(detail).slice(0,400):""}`;
+  try{ await ewCall(c,"POST","/call/product.template/message_post",null,{ids:[tid],args:[],kwargs:{body,message_type:"comment",subtype_xmlid:"mail.mt_note"}}); }
+  catch(e){ dlog("WARN",`Notiz am Artikel ${tid} nicht gespeichert: ${e.message||e}`); } }
+// vb-v326: welches Recht braucht eine Änderung an einem vorhandenen Artikel (null = „Artikel anlegen“ reicht)
+function artOptRight(o){ const k=String(o?.k||""), lab=String(o?.lab||"");
+  if(k==="vk"&&/abweichend/.test(lab)) return "preis";
+  if((k==="sup_price"||k==="sup_discount")&&/abweichend/.test(lab)) return "preis";
+  if(["main","suprepl","opr","pubx"].includes(k)) return "fix";
+  if((k==="img"||k==="gal")&&/ersetzen/.test(lab)) return "fix";
+  return null; }
 async function etronWeb(action, data){ const c=await ewCfg(); if(!c||!c.key||!c.secret||!c.url) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
   const f=EW_ACTIONS[action]; if(!f) throw new Error("unbekannte Aktion");
   try{ return await f(c,data); }catch(e){ dlog("ERROR",`ETRON ${action} FEHLER: ${e.message||e}`); throw e; } }
@@ -2090,7 +2111,10 @@ function staffPanel(){
   const list=Object.values(S.staff||{}).sort((a,b)=>a.kuerzel.localeCompare(b.kuerzel));
   return `<div class="panel"><h2>Mitarbeiter</h2>
     <p class="muted">Das Kürzel steht intern (Bestellungen, Protokoll), der Vorname wird in Kundennachrichten für {Mitarbeiter} eingesetzt. Sobald Mitarbeiter angelegt sind, funktionieren nur noch diese Kürzel. Wer eine PIN hat, muss sie beim Anmelden eingeben und bleibt dafür auf diesem PC angemeldet (kein Abmelden nach 30 Minuten), bis er sich abmeldet oder jemand anderer seinen Namen anklickt. Ohne PIN wie bisher: Abmelden nach 30 Minuten ohne Eingabe.</p>
-    ${list.length?`<div class="tablebox"><table><thead><tr><th>Kürzel</th><th>Vorname (für Nachrichten)</th><th>PIN</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td><b>${esc(m.kuerzel)}</b></td><td><input id="sn-${m.id}" value="${esc(m.name||"")}"></td><td class="nowrap">${m.pin?`🔒 gesetzt <button class="sm" data-spin="${m.id}">Ändern</button>`:`<button class="sm" data-spin="${m.id}">PIN festlegen</button>`}</td><td class="nowrap"><button class="sm" data-ssave="${m.id}">Speichern</button> <button class="sm danger" data-sdel="${m.id}">Löschen</button></td></tr>`).join("")}</tbody></table></div>`:`<p>Noch keine Mitarbeiter angelegt.</p>`}
+    ${list.length?`<div class="tablebox"><table><thead><tr><th>Kürzel</th><th>Vorname (für Nachrichten)</th><th>PIN</th><th>Rechte</th><th></th></tr></thead><tbody>${list.map(m=>{ const adm=isAdmin(), own=m.kuerzel===staff(), chef=m.kuerzel==="TU";
+      return `<tr><td><b>${esc(m.kuerzel)}</b></td><td><input id="sn-${m.id}" value="${esc(m.name||"")}"></td><td class="nowrap">${adm||(own&&chef)?(m.pin?`🔒 gesetzt <button class="sm" data-spin="${m.id}">Ändern</button>`:`<button class="sm" data-spin="${m.id}">PIN festlegen</button>`):(m.pin?"🔒 gesetzt":"–")}</td>
+      <td>${chef?`<span class="muted">alle (mit PIN)</span>`:RIGHTS.map(([k,lab,tip])=>`<label class="nowrap" title="${esc(tip)}" style="margin-right:10px"><input type="checkbox" data-sright="${esc(m.id)}|${k}" ${m.rights?.[k]?"checked":""} ${adm?"":"disabled"}> ${esc(lab)}</label>`).join(" ")}</td>
+      <td class="nowrap"><button class="sm" data-ssave="${m.id}">Speichern</button>${adm&&!chef?` <button class="sm danger" data-sdel="${m.id}">Löschen</button>`:""}</td></tr>`; }).join("")}</tbody></table></div>${isAdmin()?"":`<p class="muted">Rechte vergeben, PINs festlegen und Mitarbeiter löschen kann nur Tommy (TU, mit PIN angemeldet).</p>`}`:`<p>Noch keine Mitarbeiter angelegt.</p>`}
     <form class="row" id="snew"><input id="snk" maxlength="4" placeholder="Kürzel, z. B. TT" style="width:140px;text-transform:uppercase" required><input id="snn" placeholder="Vorname, z. B. Tommy" style="flex:1 1 200px" required><button class="pri">Mitarbeiter anlegen</button></form></div>`;
 }
 function bindStaff(){
@@ -2098,14 +2122,17 @@ function bindStaff(){
     if(staffRec(k)) return toast(`Kürzel „${k}“ gibt es schon.`);
     if(await write("staff","s-"+k,{id:"s-"+k,kuerzel:k,name:n},"set")){ toast(`${n} (${k}) angelegt`); if(!staff()){ setStaff(k); } } };
   app.querySelectorAll("[data-ssave]").forEach(b=>b.onclick=()=>{ const id=b.dataset.ssave; const n=$("#sn-"+id).value.trim(); if(!n) return toast("Vorname fehlt."); write("staff",id,{name:n}).then(ok=>ok&&toast("Gespeichert")); });
-  app.querySelectorAll("[data-spin]").forEach(b=>b.onclick=()=>{ const id=b.dataset.spin, m=S.staff[id]; if(!m) return; const cell=b.parentElement;
+  app.querySelectorAll("[data-spin]").forEach(b=>b.onclick=()=>{ const id=b.dataset.spin, m=S.staff[id]; if(!m) return; if(!isAdmin()&&!(m.kuerzel==="TU"&&staff()==="TU")) return toast("PINs vergibt nur Tommy (TU, mit PIN)."); const cell=b.parentElement;
     cell.innerHTML=`${m.pin?`<input id="sp-old" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="alte PIN" style="width:90px"> `:""}<input id="sp-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="${m.pin?"neue PIN (leer = entfernen)":"neue PIN"}" style="width:${m.pin?170:110}px"> <button class="sm pri" id="sp-ok">OK</button>`;
     $("#sp-ok").onclick=async()=>{ const nv=$("#sp-new").value.trim();
       if(m.pin && await pinHash(m.id,$("#sp-old").value.trim())!==m.pin) return toast("Alte PIN falsch.");
       if(!nv && !m.pin) return toast("Bitte eine PIN eingeben.");
       if(nv && !/^\d{4,12}$/.test(nv)) return toast("PIN: 4 bis 12 Ziffern.");
       if(await write("staff",id,{pin:nv?await pinHash(m.id,nv):null})){ if(!nv && keepK()===m.kuerzel) try{ localStorage.removeItem(KEEP); }catch(e){} if(nv && staff()===m.kuerzel) setStaff(m.kuerzel,true); toast(nv?"PIN gespeichert":"PIN entfernt"); } }; });
-  app.querySelectorAll("[data-sdel]").forEach(b=>b.onclick=()=>{ const id=b.dataset.sdel; b.outerHTML=`<button class="sm danger" id="sdok-${id}">Wirklich löschen?</button>`; $("#sdok-"+id).onclick=()=>write("staff",id,{},"delete"); });
+  app.querySelectorAll("[data-sright]").forEach(cb=>cb.onchange=async()=>{ if(!isAdmin()){ cb.checked=!cb.checked; return toast("Rechte vergeben kann nur Tommy (TU, mit PIN)."); }
+    const [id,k]=cb.dataset.sright.split("|"), m=S.staff?.[id]; if(!m) return; const r={...(m.rights||{}),[k]:cb.checked};
+    if(await write("staff",id,{rights:r})){ toast(`${m.name||m.kuerzel}: „${RIGHTS.find(x=>x[0]===k)?.[1]||k}“ ${cb.checked?"freigeschaltet":"entzogen"}`); betaNav(); } else cb.checked=!cb.checked; });
+  app.querySelectorAll("[data-sdel]").forEach(b=>b.onclick=()=>{ if(!isAdmin()) return toast("Löschen kann nur Tommy (TU, mit PIN)."); const id=b.dataset.sdel; b.outerHTML=`<button class="sm danger" id="sdok-${id}">Wirklich löschen?</button>`; $("#sdok-"+id).onclick=()=>write("staff",id,{},"delete"); });
 }
 function templatesPanel(){
   return `<div class="panel"><h2>Nachrichtenvorlagen</h2>
@@ -2962,15 +2989,20 @@ function renderSettings(){
 
 // ---------- etron-Artikel aus der App anlegen (BETA, Tommy 28.11.): nur sichtbar, wenn TU angemeldet ist und es auf diesem PC eingeschaltet hat.
 // Einzeln (auch aus einem heo-Link), aus einer Liste (Excel/CSV) oder aus einer eingefügten heo-Bestellung. Vor dem Anlegen Abgleich mit vorhandenen etron-Artikeln.
-function betaOk(){ try{ return staff()==="TU"; }catch(e){ return false; } }
-function betaOn(){ return betaOk() && store("vb.beta")==="1"; }
+// vb-v326 (Tommy, 11.12.): Rechte je Mitarbeiter statt „nur TU + Beta-Schalter“. TU (mit PIN) hat alles und vergibt die Haken unter Einstellungen → Mitarbeiter.
+const RIGHTS=[["art","Artikel anlegen","einzeln, aus Liste/Bestellung, direkt von der Händlerseite, fehlende Angaben bei vorhandenen Artikeln ergänzen"],["gw","Games Workshop","Reiter Games Workshop: Order-Pad, Bestellung, Mindestbestand"],["preis","Preise ändern","Preisabgleich GW/Asmodee, Verkaufspreis und EK vorhandener Artikel ändern"],["fix","Korrekturen","Lieferant korrigieren/ersetzen, Hauptlieferant, Displays als Set, Aufräumen, vorhandene Bilder ersetzen"]];
+function isAdmin(){ try{ const m=staffRec(); if(!Object.keys(S.staff||{}).length) return staff()==="TU"; return !!m&&m.kuerzel==="TU"&&!!m.pin; }catch(e){ return false; } }
+function can(r){ try{ return isAdmin() || !!staffRec()?.rights?.[r]; }catch(e){ return false; } }
+function betaOk(){ return can("art"); }
+function betaOn(){ return can("art"); }
 function betaNav(){ try{ const nav=document.querySelector("#nav"); if(!nav) return; let a=nav.querySelector('a[data-v="etartikel"]');
   const em=nav.querySelector('[data-dd="etron"] .navmenu');
-  if(betaOn()&&!a){ a=document.createElement("a"); a.href="#etartikel"; a.dataset.v="etartikel"; a.innerHTML=`Artikel anlegen <span class="pill s-Warteliste">Beta</span>`; em.insertBefore(a, em.firstChild); }
-  let g=nav.querySelector('a[data-v="gw"]'); if(betaOn()&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; a.after(g); } if(!betaOn()&&g) g.remove();
-  if(!betaOn()&&a){ a.remove(); if(h0().startsWith("etartikel")) render(); } }catch(e){} }
+  if(can("art")&&!a){ a=document.createElement("a"); a.href="#etartikel"; a.dataset.v="etartikel"; a.textContent="Artikel anlegen"; em.insertBefore(a, em.firstChild); }
+  if(!can("art")&&a){ a.remove(); a=null; if(h0().startsWith("etartikel")) render(); }
+  let g=nav.querySelector('a[data-v="gw"]'); if(can("gw")&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; if(a) a.after(g); else em.insertBefore(g, em.firstChild); }
+  if(!can("gw")&&g){ g.remove(); if(h0()==="gw") render(); } }catch(e){} }
 document.addEventListener("click", e => { const b=e.target.closest?.("[data-hash]"); if(b){ e.preventDefault(); location.hash=b.dataset.hash; } });
-function betaPanel(){ if(!betaOk()) return "";
+function betaPanel(){ return ""; /* vb-v326: Beta-Schalter entfällt, Freigabe über die Rechte je Mitarbeiter */
   return `<div class="panel"><h2>Beta-Funktionen <span class="pill s-Warteliste">nur TU</span></h2>
     <label class="row" style="gap:8px"><input type="checkbox" id="beta-on" ${store("vb.beta")==="1"?"checked":""}> etron-Artikel aus der App anlegen (einzeln, per heo-Link, aus einer Liste oder einer eingefügten heo-Bestellung)</label>
     <p class="muted">Diesen Bereich sieht nur TU. Eingeschaltet wird nur auf diesem PC, und nur solange TU angemeldet ist. ${betaOn()?`<a href="#etartikel">Zur Artikelanlage</a>`:""}</p></div>`; }
@@ -3436,7 +3468,7 @@ async function artGwImage(ss){ { const ext=String(S.extOk||""); if(ext&&ext!=="t
   catch(e){ ART.imgErr=`GW-Bild ${ss}: ${e.message||e}`; } dlog("WARN",ART.imgErr); return null; }
 
 function renderArtikel(pid){ pid=pid||null;
-  if(!betaOn()){ app.innerHTML=`<div class="panel"><h1>Artikel anlegen</h1><p class="muted">Diese Beta-Funktion ist nur für TU freigeschaltet (Einstellungen → Beta-Funktionen, als TU angemeldet).</p></div>`; return; }
+  if(!can(ART.tab==="gw"?"gw":"art")){ app.innerHTML=`<div class="panel"><h1>${ART.tab==="gw"?"Games Workshop":"Artikel anlegen"}</h1><p class="muted">${staffRec()?`Dafür hat ${esc(staffName())} noch kein Recht „${ART.tab==="gw"?"Games Workshop":"Artikel anlegen"}“. Tommy kann es unter Einstellungen → Mitarbeiter freischalten.`:"Bitte zuerst oben rechts anmelden."}</p></div>`; return; }
   if(!etronOn()){ app.innerHTML=`<div class="panel"><h1>Artikel anlegen</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; extCheck().then(v=>v&&render()); return; }
   if(pid!==ART.pid){ ART.pid=pid; ART.f={}; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; const p=S.products[pid];
     if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||"",vk:p.price!=null?String(p.price).replace(".",","):"",release:p.release||"",game:gameOf(p)}); }
@@ -3445,7 +3477,7 @@ function renderArtikel(pid){ pid=pid||null;
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
   const ext=String(S.extOk||""), extOld=ext&&ext!=="true"&&!/^1\.(4[8-9]|[5-9]\d)/.test(ext);
-  app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"} <span class="pill s-Warteliste">Beta</span></h1>
+  app.innerHTML=`<div><a class="back" href="#${p?"produkt-"+pid:"produkte"}">← ${p?esc(p.name):"Produkte"}</a><h1>${ART.tab==="gw"?"Games Workshop":"etron-Artikel anlegen"}</h1>
     ${ART.tab==="gw"?`<p class="sub">GW-Order-Pad-Excel laden: Preise abgleichen, fehlende Artikel anlegen, Bilder holen und die wöchentliche Bestellung (Spalte „Order“) ausfüllen.</p>`:""}<p class="sub notgw">${p?`Für das Produkt „${esc(p.name)}“. Nach dem Anlegen wird es automatisch mit dem neuen etron-Artikel verknüpft.`:"Neue Artikel in etron anlegen: einzeln, über einen heo-Link oder für viele Artikel auf einmal aus einer Liste oder Bestellung."} Vor dem Anlegen prüft die App, ob es den Artikel in etron schon gibt.</p></div>
   ${extOld?`<div class="note bad">Für das Auslesen von heo-, Cubegolem-, Blackfire-, Asmodee- und Burst-Seiten (mit Bild) braucht die Chrome-Erweiterung Version 1.48 (jetzt: ${esc(ext)}; neu: Marktpreise für Asmodee-Spiele von Siren Games und Fantasywelt, nur lesend; Hersteller mit Adresse wird als Verantwortliche Person übernommen bzw. als Firma angelegt; Galerie-Auswahl im Prüffeld wird übernommen). <a href="download/erweiterung-1.48.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`:""}
   ${Ls.err?`<div class="note bad">Nicht alle Auswahllisten aus etron ladbar: ${esc(Ls.err)}</div>`:""}
@@ -3468,7 +3500,7 @@ function renderArtikel(pid){ pid=pid||null;
     <h4 class="artgh">Optionen</h4>
     <div class="artopts">
       <label><input type="checkbox" data-af="publish" ${f.publish?"checked":""}> Im Webshop veröffentlichen <span class="hint" title="Setzt „Ist veröffentlicht“, auch beim Ergänzen vorhandener Artikel.">?</span>${artMap().publ?"":' <span class="bad">(Feld in etron noch nicht erkannt)</span>'}</label>
-      <label><input type="checkbox" data-af="imgRepl" ${f.imgRepl?"checked":""}> Vorhandene Bilder beim Ergänzen ersetzen <span class="hint" title="Z. B. eine Miniansicht durch das große Bild des Lieferanten ersetzen.">?</span></label>
+      ${can("fix")?`<label><input type="checkbox" data-af="imgRepl" ${f.imgRepl?"checked":""}> Vorhandene Bilder beim Ergänzen ersetzen <span class="hint" title="Z. B. eine Miniansicht durch das große Bild des Lieferanten ersetzen.">?</span></label>`:""}
     </div>
     ${artMapHtml()}</details>`; })()}
   <div class="panel notgw"><h2>Ein Artikel</h2>
@@ -3496,7 +3528,7 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row"><button class="pri" id="art-go" ${ART.busy?"disabled":""}>${ART.force?"Trotzdem in etron anlegen":"In etron anlegen"}</button><button type="button" id="art-clr">Formular leeren</button></div>
     <div id="art-res">${ART.res}</div>
     <p><button type="button" class="sm" id="art-diag">Diagnose kopieren</button> <span class="muted">Kopiert Version, Erweiterung, erkannte Felder und Bildadressen (nur Artikeldaten), zum Einfügen in den Chat.</span></p></div>
-  ${p?"":`<div class="notgw">${artCleanHtml()}</div>`}
+  ${p||!can("fix")?"":`<div class="notgw">${artCleanHtml()}</div>`}
   ${p?"":`<div class="panel"><h2 class="notgw">Viele Artikel: Liste oder Bestellung</h2><h2 class="gwonly">1. Liste importieren</h2>
     <p class="muted gwonly">Die GW-Order-Pad-Excel wählen (oder die Liste mit den Einzel-EANs der Farben). Einzelne Zeilen aus der GW-Preisliste kannst du auch unten einfügen.</p>
     <p class="muted notgw">Excel/CSV-Datei, eine heo-Rechnung oder eine Blackfire-Auftragsbestätigung/-Rechnung als PDF, den Cubegolem.de-CSV-Export oder die Burst-Artikelliste (<a href="https://www.burstspiele.de/burst/files/Artikelliste.csv" target="_blank" rel="noopener">Artikelliste.csv</a>, bei Burst angemeldet herunterladen) wählen, oder eine Bestellung (z. B. aus der heo-Bestellbestätigung) unten hineinkopieren. Nichts wird angelegt, bevor du die Prüfliste kontrolliert und auf „Ausgewählte anlegen“ geklickt hast.</p>
@@ -3506,11 +3538,11 @@ function renderArtikel(pid){ pid=pid||null;
     <div class="row notgw" style="gap:6px;margin-top:8px"><input id="art-wpnset" placeholder="Ganzes Set: WPN-Link, z. B. https://wpn.wizards.com/en/products/nauctis-the-sunken-realm" style="flex:1"><button type="button" id="art-wpnsb">Set von WPN lesen</button></div>
     <p class="muted notgw" id="art-wpnst">${ART.wpnSt||""}</p>
     <div id="art-gw" class="gwonly">${artGwHtml()}</div>${ART.G&&ART.tab!=="gw"?`<p class="note">Die GW-Liste (${ART.G.rows.length} Artikel) ist geladen: <a href="#gw">zum Reiter Games Workshop</a></p>`:""}
-    <div id="art-ap" class="notgw">${artApHtml()}</div>
+    <div id="art-ap" class="notgw">${ART.AP&&!can("preis")?`<p class="note">Asmodee-Preisliste erkannt. Den Preisabgleich darf nur, wer das Recht „Preise ändern“ hat.</p>`:artApHtml()}</div>
     <div id="art-bs" class="notgw">${artBsHtml()}</div>
     <div id="art-list">${artListHtml()}</div>
     <p class="notgw"><button type="button" class="sm" id="art-diag2">Diagnose kopieren</button></p>
-    ${sup?`<details class="notgw" id="art-fixd" ${ART.fix?"open":""}><summary><b>Lieferant korrigieren</b> <span class="muted">(Artikel mit falschem Lieferanten angelegt)</span></summary>
+    ${sup&&can("fix")?`<details class="notgw" id="art-fixd" ${ART.fix?"open":""}><summary><b>Lieferant korrigieren</b> <span class="muted">(Artikel mit falschem Lieferanten angelegt)</span></summary>
       <p class="muted">Stellt die Einkaufszeilen des falschen Lieferanten, die ab dem Datum angelegt wurden, auf den richtigen Lieferanten um. Lief.-Nr. und Preis bleiben, nichts wird gelöscht.</p>
       <div class="row" style="gap:6px;flex-wrap:wrap"><label>Falsch: <select id="fix-from"><option value="">– wählen –</option>${sup.map(x=>`<option value="${x.id}" ${String(ART.fix?.from||"")===String(x.id)?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
       <label>Richtig: <select id="fix-to"><option value="">– wählen –</option>${sup.map(x=>`<option value="${x.id}" ${String(ART.fix?.to||ART.f.supplier||"")===String(x.id)?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
@@ -3527,13 +3559,13 @@ function renderArtikel(pid){ pid=pid||null;
         <div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>angelegt</th><th>angelegt von</th><th class="n">VK</th><th>Steuer jetzt</th><th>Steuer neu</th><th>Status</th></tr></thead><tbody>
         ${R.map((r,i)=>`<tr${r.active?"":' class="dim"'}><td><input type="checkbox" data-taxfix="${i}" ${r.on?"checked":""} ${r.done?"disabled":""}></td><td>${esc(r.name)}${r.code?` <span class="muted">${esc(r.code)}</span>`:""}${r.active?"":' <span class="muted">archiviert</span>'}</td><td>${esc(r.at)}</td><td>${esc(r.by)}</td><td class="n">${fmtPrice(r.vk)}</td><td class="muted">${esc(r.oldN)}</td><td><b>${esc(r.newN)}</b></td><td>${r.st||""}</td></tr>`).join("")}</tbody></table></div>`:`<p class="ok">Keine Artikel mit „exkludiert“-Steuer ab diesem Datum.</p>`)(ART.taxfix.rows):""}
     </details>
-    <details class="notgw" id="art-setfixd" ${ART.sfix?"open":""}><summary><b>Displays als Set nachtragen</b> <span class="muted">(Display ohne Stückliste angelegt)</span></summary>
+    ${can("fix")?`<details class="notgw" id="art-setfixd" ${ART.sfix?"open":""}><summary><b>Displays als Set nachtragen</b> <span class="muted">(Display ohne Stückliste angelegt)</span></summary>
       <p class="muted">Sucht Displays, die ab dem Datum angelegt wurden, und richtet sie wie die Vorlage (${esc(artSetRef()?.name||"Kamigawa-Display 2113000084647")}) als Set aus N Boostern ein, inkl. Produktart. Der Booster muss in etron schon existieren.</p>
       <div class="row" style="gap:6px"><label>angelegt ab: <input type="date" id="sfix-since" value="${esc(ART.sfix?.since||new Date().toISOString().slice(0,10))}"></label><button type="button" id="sfix-find">Displays suchen</button></div>
       ${ART.sfix?.err?`<p class="bad">${esc(ART.sfix.err)}</p>`:""}${ART.sfix?.msg?`<p>${ART.sfix.msg}</p>`:""}
       ${ART.sfix?.items?(ART.sfix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Display</th><th>Booster</th><th>Anzahl</th></tr></thead><tbody>${ART.sfix.items.map((x,i)=>{ const dis=x.hasBom||!x.booster; return `<tr><td><input type="checkbox" data-sfixi="${i}" ${dis?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.hasBom?' <span class="muted">(ist schon ein Set)</span>':""}</td><td>${x.booster?esc(x.booster.name):'<span class="bad">kein passender Booster gefunden</span>'}</td><td><input data-sfixn="${i}" value="${esc(String(x.n))}" style="width:4em" ${dis?"disabled":""}></td></tr>`; }).join("")}</tbody></table></div>
       <p><button type="button" class="pri" id="sfix-go">${ART.sfix.items.filter(x=>!x.hasBom&&x.booster&&!x.off).length} Displays als Set einrichten</button></p>`:`<p class="muted">Keine Displays ab ${esc(ART.sfix.since)} gefunden.</p>`):""}
-    </details></div>`}`;
+    </details>`:""}</div>`}`;
   app.classList.toggle("gwtab",ART.tab==="gw"); bindArtikel(); }
 
 // Marge (Tommy, 29.11.): VK brutto ÷ 1,2 (20 % USt) minus EK netto
@@ -3864,7 +3896,7 @@ function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkatego
   v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
 function artVals(f){ const vk=priceOf(f.vk), ekList=priceOf(f.ekList), disc=priceOf(f.disc); let ek=priceOf(f.ek); if(ek==null&&ekList!=null) ek=r2(ekList*(1-(disc||0)/100));
   return { ...(parseInt(f.minQty,10)>1?{minQty:parseInt(f.minQty,10)}:{}), ...(f.note?{note:String(f.note).slice(0,300)}:{}), ...(f.imgOn!==false&&Array.isArray(f.imgs)&&f.imgs.length>1?{imgs:f.imgs.slice(0,12)}:{}), name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), mfr:String(f.mfrNo||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
-  imgReplace:!!ART.f.imgRepl, supRepl:!!ART.supRepl, publish:!!ART.f.publish, oos:!!ART.f.oos&&betaOk(), supplier:ART.f.supplier||"", resp:ART.f.resp||"", respName:ART.f.respName||"", maker:String(f.maker||"").trim(), categ:ART.f.categ==="auto"?artCategFor(f.name||"",f.maker):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:[ART.f.pub,ART.f.pub2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","), type:ART.f.type||"product", attrs:Array.isArray(f.attrs)?f.attrs:[], map:artMap() }; }
+  imgReplace:!!ART.f.imgRepl&&can("fix"), supRepl:!!ART.supRepl&&can("fix"), publish:!!ART.f.publish, oos:!!ART.f.oos&&betaOk(), supplier:ART.f.supplier||"", resp:ART.f.resp||"", respName:ART.f.respName||"", maker:String(f.maker||"").trim(), categ:ART.f.categ==="auto"?artCategFor(f.name||"",f.maker):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:[ART.f.pub,ART.f.pub2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","), type:ART.f.type||"product", attrs:Array.isArray(f.attrs)?f.attrs:[], map:artMap() }; }
 function artMapHtml(){ const M=artMap(), R=ART.ref;
   return `<details class="fold" ${M.herst&&M.pub&&M.desc&&M.resp?"":"open"} style="margin-top:10px"><summary><b>Feld-Erkennung</b> <span class="muted">${["herst","pub","desc","resp"].filter(k=>M[k]).length} von 4 Feldern zugeordnet</span></summary>
     <p class="muted">Einmalig: die etron-Artikel-ID oder Lieferanten-Nr. eines fertig angelegten heo-Artikels eintragen (z. B. PCI14745). Die App liest diesen Artikel und erkennt, in welchen etron-Feldern Herstellercode, Onlineshop-Kategorie, Langtext, verantwortliche Person und Rabatt stehen.</p>
@@ -4219,7 +4251,7 @@ function artGwApply(){ const G=ART.G; if(!G) return; for(const r of G.rows){ con
 function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits=G.rows.filter(r=>r.pid), ch=hits.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length||r.nmKeep)), sel=ch.filter(r=>r.on!==false&&!r.done&&gwWork(r));
   const f2=x=>x==null?"–":esc(fmtPrice(x));
   return `<div class="panel" style="margin-top:10px"><h3>2. Daten abgleichen <span class="muted" style="font-weight:normal">(${G.rows.length} Artikel aus ${esc(G.src||"der Liste")})</span></h3>
-    <p class="muted">„Mit etron abgleichen“ klicken. Danach kannst du Preise übernehmen, fehlende Artikel anlegen und Bilder holen.</p>
+    <p class="muted">„Mit etron abgleichen“ klicken. Danach kannst du Preise übernehmen, fehlende Artikel anlegen und Bilder holen.</p>${can("preis")?"":`<p class="note">Verkaufs- und Einkaufspreise vorhandener Artikel werden hier nicht geändert: dafür fehlt das Recht „Preise ändern“. Namen, Codes, EAN und Mindestbestand gehen.</p>`}
     <details class="gwsec"><summary>Einstellungen für Preise, Module und Mindestbestand</summary>
     <div class="form"><label>Verkaufspreis pro Stück aus Spalte<select id="gw-vk">${G.prices.map(h=>`<option ${h===G.vkCol?"selected":""}>${h}</option>`).join("")}</select></label>
       <label>Einkaufspreis pro Packung aus Spalte<select id="gw-ek">${G.prices.map(h=>`<option ${h===G.ekCol?"selected":""}>${h}</option>`).join("")}</select></label></div>
@@ -4620,7 +4652,7 @@ function artListHtml(){ const L=ART.L; if(!L||!L.rows) return ""; if(!ART.lists?
     ${ART_COLS.map(([k,lab])=>`<label>${lab}<select data-artmap="${k}"><option value="">– nicht vorhanden –</option>${L.raw[0].map((h,i)=>`<option value="${i}" ${L.map[k]===i?"selected":""}>${esc(L.hasHead?h||"Spalte "+(i+1):"Spalte "+(i+1)+": "+String(h).slice(0,25))}</option>`).join("")}</select></label>`).join("")}</div></details>`:"";
   return `${mapUi}<p><b>${rows.length} Zeilen</b> aus ${esc(L.src)}${L.more?`, ${L.more} weitere nicht übernommen (höchstens 300 auf einmal)`:""}. ${L.heo?"Die Namen in der heo-Bestellung sind gekürzt. „Details von heo holen“ liest für jede Zeile die heo-Seite (voller Name, EAN, UVP, Bild).":""}</p>
     <div class="row">${L.heo||L.wpn||L.bf||L.asm||rows.some(r=>r.url&&!r.cg)?`<button type="button" id="artl-det" ${busy?"disabled":""}>${L.wpn?"EK und Details von Cubegolem holen":L.heo?"Details von heo holen":L.bf?"Details von Blackfire holen":L.asm?"Details von Asmodee holen":"Details holen (heo/Cubegolem/Blackfire/Asmodee)"}</button>`:""}<button type="button" id="artl-chk" ${busy?"disabled":""}>Mit etron abgleichen</button>
-      ${(()=>{ const m=artSupClashMsg(artSupClash(rows.filter(r=>r.on||artHard(r.dup).length))); return m?`<p class="bad" id="artl-supw" style="flex-basis:100%">${esc(m)}</p>`:""; })()}<button type="button" class="pri" id="artl-go" ${!L.checked||!n||busy?"disabled":""} title="${L.checked?"":"Bitte zuerst mit etron abgleichen"}">Ausgewählte anlegen (${n})</button>${busy?`<button type="button" id="artl-stop">Anhalten</button>`:""}${L.checked&&rows.some(r=>artHard(r.dup).length&&!r.upDone)?`<button type="button" id="artl-upd" ${busy?"disabled":""}>${L.updReady?`Angehakte übernehmen (${rows.filter(r=>r.pick?.size&&!r.upDone).length} Artikel)`:`Vorhandene prüfen (${rows.filter(r=>artHard(r.dup).length&&!r.upDone).length}): was fehlt, was weicht ab`}</button><label class="muted" title="Für Artikel mit genau einer Lieferantenzeile eines anderen Lieferanten: diese auf den oben gewählten Lieferanten umstellen, statt eine zweite Zeile anzulegen."><input type="checkbox" id="artl-suprepl" ${ART.supRepl?"checked":""}> falschen Lieferanten ersetzen</label>`:""}${L.updReady?artPickAllHtml(rows):""}<button type="button" id="artl-x" ${busy?"disabled":""}>Liste verwerfen</button></div>${L.checked&&ART.f.supplier&&rows.some(r=>artHard(r.dup).length)?artSwitchHtml(L):""}
+      ${(()=>{ const m=artSupClashMsg(artSupClash(rows.filter(r=>r.on||artHard(r.dup).length))); return m?`<p class="bad" id="artl-supw" style="flex-basis:100%">${esc(m)}</p>`:""; })()}<button type="button" class="pri" id="artl-go" ${!L.checked||!n||busy?"disabled":""} title="${L.checked?"":"Bitte zuerst mit etron abgleichen"}">Ausgewählte anlegen (${n})</button>${busy?`<button type="button" id="artl-stop">Anhalten</button>`:""}${L.checked&&rows.some(r=>artHard(r.dup).length&&!r.upDone)?`<button type="button" id="artl-upd" ${busy?"disabled":""}>${L.updReady?`Angehakte übernehmen (${rows.filter(r=>r.pick?.size&&!r.upDone).length} Artikel)`:`Vorhandene prüfen (${rows.filter(r=>artHard(r.dup).length&&!r.upDone).length}): was fehlt, was weicht ab`}</button>${can("fix")?`<label class="muted" title="Für Artikel mit genau einer Lieferantenzeile eines anderen Lieferanten: diese auf den oben gewählten Lieferanten umstellen, statt eine zweite Zeile anzulegen."><input type="checkbox" id="artl-suprepl" ${ART.supRepl?"checked":""}> falschen Lieferanten ersetzen</label>`:""}`:""}${L.updReady?artPickAllHtml(rows):""}<button type="button" id="artl-x" ${busy?"disabled":""}>Liste verwerfen</button></div>${L.checked&&ART.f.supplier&&rows.some(r=>artHard(r.dup).length)?artSwitchHtml(L):""}
     <p class="muted">${L.checked?"Abgeglichen. Zeilen, die es in etron schon gibt, sind abgewählt.":"Noch nicht abgeglichen."} Neue Verkaufspreise ohne UVP bitte in der Tabelle eintragen. Lieferant, Kategorie, Steuer und Typ kommen aus „Gemeinsame Einstellungen“ oben.</p>
     ${artMap().pub&&ART.lists?.pub?`<p class="row" style="gap:6px">Produktkategorie für alle ausgewählten Zeilen: <select id="artl-catall"><option value="">– wählen –</option>${(ART.lists?.cat||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></p><p class="row" style="gap:6px">Onlineshop-Kategorie für alle ausgewählten Zeilen: <select id="artl-puball"><option value="">– wählen –</option>${ART.lists.pub.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></p>`:""}
     ${(L.cg||L.bs)&&rows.some(r=>artNeedVars(r)&&!r.done)?`<p class="row" style="gap:6px">Deck-Namen für Commander/Scene Box von WPN: <input id="artl-wpnurl" value="${esc(L.wpnUrl||cgWpnGuess(rows.find(r=>artNeedVars(r))))}" style="width:420px"> <button type="button" id="artl-wpnvars" ${busy?"disabled":""}>Deck-Namen von WPN holen</button><span>${L.wpnSt||""}</span></p>`:""}
