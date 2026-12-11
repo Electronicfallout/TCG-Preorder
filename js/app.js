@@ -1413,6 +1413,8 @@ const EW_ACTIONS = {
     if(ewStr(b.deName)&&fn(b.deField)) v[fn(b.deField)]=ewStr(b.deName,200);
     if(ewStr(b.note)&&b.deField!=="description") v.description="<p>"+ewStr(b.note,300).replace(/[&<>]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[x]))+"</p>"; /* interne Notiz (Amigo-Verkaufsstart) */
     if(ewStr(b.desc)){ const d=ewStr(b.desc,4000); if(fn(M.desc)) v[fn(M.desc)]=/<[a-z]/i.test(d)?d:d.split(/\n{2,}/).map(x=>"<p>"+x.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch])).replace(/\n/g,"<br>")+"</p>").join(""); else v.description_sale=d.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,2000); }
+    /* vb-v324 (Tommy, 11.12.): Release zusätzlich in den Webshop-Kurztext (Verkaufsbeschreibung, steht im Webshop unter dem Namen) */
+    if(ewStr(b.short)){ const st=ewStr(b.short,200); v.description_sale=v.description_sale?st+"\n\n"+v.description_sale:st; }
     if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)) v.image_1920=b.image;
     // Artikel-Attribute (Asmodee, Tommy 30.11.: Spieldauer „30 Minuten“, Spieleranzahl „1-6“, Alter „8+“): nur vorhandene Werte setzen, fehlende nur melden
     const attrMiss=[]; { const AT=(Array.isArray(b.attrs)?b.attrs:[]).map(x=>({a:ewStr(x&&x.a,60),v:ewStr(x&&x.v,60)})).filter(x=>x.a&&x.v).slice(0,10);
@@ -3892,7 +3894,7 @@ async function artGalleryB64(urls){ const L=(Array.isArray(urls)?urls:[]).slice(
 const artGalN = v => Math.max(0,(Array.isArray(v?.imgs)?v.imgs.length:0)-1);
 // Werte einer Listenzeile für etron (Anlegen und Ergänzen)
 const artRowVals = r => ({...artVals({}),pub:[r.pub,r.pub2].filter(Boolean).join(","),deName:r.deName||"",deField:r.deField||"",categ:r.categ||"",name:r.name,code:r.code||"",ean:r.ean||"",supcode:r.supcode||"",mfr:r.mfrNo||"",vk:r.vk??null,ek:r.ek??null,ekList:r.ekList??null,disc:r.disc??null,desc:r.desc||"",
-  ...(r.tax?{tax:r.tax}:{}),...(r.minQty>1?{minQty:r.minQty}:{}),...(r.note?{note:String(r.note).slice(0,300)}:{}),...(r.zimg==null&&ART.f.imgOn!==false&&Array.isArray(r.imgs)&&r.imgs.length>1?{imgs:r.imgs.slice(0,12)}:{})});
+  ...(r.tax?{tax:r.tax}:{}),...(r.minQty>1?{minQty:r.minQty}:{}),...(r.note?{note:String(r.note).slice(0,300)}:{}),...(r.relShort?{short:String(r.relShort).slice(0,200)}:{}),...(r.zimg==null&&ART.f.imgOn!==false&&Array.isArray(r.imgs)&&r.imgs.length>1?{imgs:r.imgs.slice(0,12)}:{})});
 // Displays mit Decks/Boxen ohne Varianten = Einzelstück (Name ohne „Display (4 Decks)“, ohne EAN, EK/VK ÷ N, Mindestmenge N) – gleich wie beim Anlegen
 const artPackVals = v => { const pn=artPackN(v.name); return pn>1?{...v,name:artVarBase(v.name),ean:"",ek:v.ek!=null?r2(v.ek/pn):null,ekList:v.ekList!=null?r2(v.ekList/pn):null,vk:v.vk!=null?vkRound(r2(v.vk/pn)):null,minQty:pn}:v; };
 // Namen für die Vorschau beim Ergänzen (etron kennt nur IDs)
@@ -4553,10 +4555,36 @@ function bindAp(){ const P=ART.AP; if(!P) return; const draw=()=>{ const el=$("#
 }
 function artListLoad(rows, src){ rows=(rows||[]).map(r=>r.map(x=>x instanceof Date?x.toISOString().slice(0,10):String(x??"").trim())).filter(r=>r.some(Boolean)); if(!rows.length) return toast("Keine Zeilen gefunden.");
   const head=rows[0], hits=ART_COLS.filter(([k])=>head.some(h=>ART_GUESS[k].test(h))).length, hasHead=hits>=2;
-  const map={}; const used=new Set(); if(hasHead) for(const [k] of ART_COLS){ const i=head.findIndex((h,j)=>!used.has(j)&&ART_GUESS[k].test(h)); if(i>=0){ map[k]=i; used.add(i); } }
+  let map={}; const used=new Set(); if(hasHead) for(const [k] of ART_COLS){ const i=head.findIndex((h,j)=>!used.has(j)&&ART_GUESS[k].test(h)); if(i>=0){ map[k]=i; used.add(i); } }
+  if(!hasHead) map=artGuessCols(rows); /* vb-v324: Liste ohne Kopfzeile (z. B. Ravensburger-Vorbestellliste) → Spalten am Inhalt erkennen */
   ART.L={src,raw:rows,hasHead,map,heo:false,rows:null,checked:false}; artListApply(); render(); }
+/* vb-v324 (Tommy, 11.12., Lorcana Set 15): Spalten einer Liste ohne Kopfzeile am Inhalt erkennen: EAN (8/12/13/14 Ziffern), Name (längster Text), Lief.-Nr. (Nummer/Code), EK + VK (erste/zweite Preisspalte), Release (Datum/Monat). Menge wird nicht geraten. */
+function artGuessCols(rows){ const R=rows.slice(0,40), nc=Math.max(0,...R.map(r=>r.length)), map={}, used=new Set(), share=(i,re)=>{ const v=R.map(r=>String(r[i]??"").trim()).filter(x=>x&&x!=="-"); return v.length?v.filter(x=>re.test(x)).length/v.length:0; }, filled=i=>R.filter(r=>String(r[i]??"").trim()).length/R.length;
+  const take=(k,test)=>{ for(let i=0;i<nc;i++){ if(used.has(i)||filled(i)<0.5) continue; if(test(i)){ map[k]=i; used.add(i); return; } } };
+  take("url",i=>share(i,/^https?:\/\//i)>=0.8); take("ean",i=>share(i,/^(\d{8}|\d{12,14})$/)>=0.8);
+  take("release",i=>share(i,new RegExp("^(\\d{1,2}\\.\\d{1,2}\\.\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|(\\d{1,2}\\.\\s*)?("+ART_MONTHS.map(m=>m[0]).join("|")+")\\w*\\.?(\\s+\\d{4})?|q[1-4]\\s*\\d{2,4})$","i"))>=0.8);
+  { const P=[]; for(let i=0;i<nc;i++) if(!used.has(i)&&filled(i)>=0.5&&share(i,/^€?\s*\d{1,3}(?:[.\s]\d{3})*[,.]\d{2}\s*€?$/)>=0.8) P.push(i); if(P.length>=2){ map.ek=P[0]; map.vk=P[1]; used.add(P[0]); used.add(P[1]); } else if(P.length===1){ map.ek=P[0]; used.add(P[0]); } }
+  { let best=-1, bl=0; for(let i=0;i<nc;i++){ if(used.has(i)) continue; const v=R.map(r=>String(r[i]??"").trim()); if(share(i,/[a-zäöü]{3}/i)<0.8) continue; const l=v.reduce((a,x)=>a+x.length,0); if(l>bl){ bl=l; best=i; } } if(best>=0){ map.name=best; used.add(best); } }
+  take("supcode",i=>share(i,/^(?=.*\d)[A-Z0-9][A-Z0-9.\/-]{3,19}$/i)>=0.8&&share(i,/^\d{1,3}$/)<0.5);
+  return map; }
+const ART_MONTHS=[["jan",1],["feb",2],["mär",3],["maer",3],["mar",3],["apr",4],["mai",5],["may",5],["jun",6],["jul",7],["aug",8],["sep",9],["okt",10],["oct",10],["nov",11],["dez",12],["dec",12]];
+const ART_MONTH_DE=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
+/* vb-v324: Release-Angabe der Liste → {iso (nur bei vollem Datum), txt für Notiz/Kurztext}. „Februar“ ohne Jahr = nächster Februar */
+function artRelParse(t){ t=String(t||"").trim(); if(!t||t==="-") return {iso:"",txt:""}; let m;
+  if((m=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))||(m=t.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})$/))){ const iso=isoFix(t); return {iso,txt:iso.split("-").reverse().join(".")}; }
+  if(/^\d{5}(\.\d+)?$/.test(t)){ const iso=isoFix(t); return {iso,txt:iso.split("-").reverse().join(".")}; }
+  if(m=t.match(/^(?:(\d{1,2})\.\s*)?([a-zäöü]{3,})\.?\s*(\d{4})?$/i)){ const k=m[2].toLowerCase(), mo=(ART_MONTHS.find(([p])=>k.startsWith(p))||[])[1]; if(mo){ const now=new Date(), y=m[3]?+m[3]:(mo<now.getMonth()+1?now.getFullYear()+1:now.getFullYear()); if(m[1]){ const iso=`${y}-${String(mo).padStart(2,"0")}-${m[1].padStart(2,"0")}`; return {iso,txt:iso.split("-").reverse().join(".")}; } return {iso:"",txt:`${ART_MONTH_DE[mo-1]} ${y}`}; } }
+  return {iso:"",txt:t.slice(0,40)}; }
+/* vb-v324 (Tommy 09.12./11.12.): VK aus Listen immer auf ,50 bzw. ganze Euro aufrunden (143,76 → 144; 5,99 → 6; 19,20 → 19,50) */
+const vkHalf = x => x==null?null:Math.ceil(Math.round(x*100)/50-1e-9)/2;
+/* vb-v324: Display aus Liste ohne Link: „Disp 24“, „Display 24“, „Display (24 Booster)“ → Anzahl Booster */
+function artListDispN(name){ const t=String(name||""); if(!/\bdisp(lay)?\b/i.test(t)||artPackN(t)>1||/prerelease/i.test(t)) return 0; const m=t.match(/\bdisp(?:lay)?\.?\s*(?:\(\s*)?(\d{1,3})\b/i); const n=m?+m[1]:artDispN({name:t.replace(/\bdisp\b\.?/i,"Display")}); return n>=2&&n<=200?n:0; }
+/* vb-v324: Booster zum Display in der Liste finden: erst wie bisher (artIsBoosterOf), sonst Namen ohne „VKK/Display/Disp N/Booster/(N Booster)“ vergleichen, Sprache muss passen */
+const artPairKey = n => norm(String(n||"").replace(/\bVKK\b/ig," ").replace(/\bdisp(?:lay)?\b\.?\s*(?:\(\s*)?(?:\d{1,3}\b)?\s*(?:x\s*)?(?:boosters?|packs?)?\s*\)?/ig," ").replace(/\(\s*\d{1,3}\s*(?:x\s*)?(?:boosters?|packs?)\s*\)/ig," ").replace(/\bbooster(?:\s*packs?)?\b/ig," ")).replace(/\s+/g," ").trim();
+function artListBoosterOf(rows, d){ return rows.find(x=>x!==d&&!(parseInt(x.dispN,10)>1)&&artIsBoosterOf(x.name,d.name))||rows.find(x=>x!==d&&!(parseInt(x.dispN,10)>1)&&/booster/i.test(x.name)&&!/\bdisp(lay)?\b/i.test(x.name)&&artPairKey(x.name)===artPairKey(d.name)); }
 function artListApply(){ const L=ART.L; const body=L.hasHead?L.raw.slice(1):L.raw; const g=(r,k)=>L.map[k]!=null?String(r[L.map[k]]||"").trim():"";
-  L.rows=body.slice(0,300).map(r=>({url:(u=>isCube(u)||isCubeDe(u)||isBurst(u)||isHeo(u)||isBf(u)||isAsm(u)||isAmigo(u)?u:"")(g(r,"url")),name:g(r,"name"),supcode:g(r,"supcode"),code:g(r,"code"),ean:g(r,"ean").replace(/\D/g,""),ek:priceOf(g(r,"ek")),vk:priceOf(g(r,"vk")),qty:parseInt(g(r,"qty"),10)||null,release:g(r,"release")?isoFix(g(r,"release")):"",on:true,st:""})).filter(r=>r.name||r.supcode||r.code||r.ean);
+  L.rows=body.slice(0,300).map(r=>({url:(u=>isCube(u)||isCubeDe(u)||isBurst(u)||isHeo(u)||isBf(u)||isAsm(u)||isAmigo(u)?u:"")(g(r,"url")),name:g(r,"name"),supcode:g(r,"supcode"),code:g(r,"code"),ean:g(r,"ean").replace(/\D/g,""),ek:priceOf(g(r,"ek")),vk:vkHalf(priceOf(g(r,"vk"))),qty:parseInt(g(r,"qty"),10)||null,...(rl=>({release:rl.iso,...(rl.txt?{note:"Release: "+rl.txt,relShort:"Release: "+rl.txt}:{})}))(artRelParse(g(r,"release"))),on:true,st:""})).filter(r=>r.name||r.supcode||r.code||r.ean);
+  for(const r of L.rows){ const n=artListDispN(r.name); if(n>1){ r.dispN=n; r.name=r.name.replace(/^VKK\s+/i,"").replace(/\bdisp(?:lay)?\.?\s*(\d{1,3})\b/i,"Display").replace(/\s{2,}/g," ").trim(); } } /* vb-v324: Display als Set aus N Boostern (Lorcana „Disp 24“ → Name „… Display“, VKK = Verkaufskarton weg) */
   L.checked=false; L.more=Math.max(0,body.length-300);
   /* vb-v323: Lieferant kommt aus den Links der Liste, nicht aus dem Formular (Fehler 10.12.: Army-Painter-Links von cubegolem.si landeten bei Asmodee) */
   { const u=L.rows.map(r=>r.url).filter(Boolean); const ids=[...new Set(u.map(artSupIdFor).map(String))]; if(u.length&&ids.length===1&&ids[0]!=="null"&&ids[0]!=="undefined"){ if(String(ART.f.supplier)!==ids[0]){ ART.f.supplier=ids[0]; artDefSave({supplier:ART.f.supplier}); } toast(`Lieferant aus den Links übernommen: ${artSupName()}`,6000); } } }
@@ -4676,12 +4704,12 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
       r.miss=artMissing(v,!!r.img||r.zimg!=null); if(r.cg&&r.boosterOf) r.miss=r.miss.filter(m=>m!=="Bild"&&m!=="Langtext"&&m!=="EAN"); /* Cubegolem-Booster (Tommy, 08.12.): Bild/Langtext bewusst leer, EAN vergibt etron */ for(const m of r.miss) cnt[m]=(cnt[m]||0)+1; }
     if(Object.keys(cnt).length&&!L.catOk){ L.catOk=true; drawArtList(); return toast(`Achtung, es fehlt: ${Object.entries(cnt).map(([k,n])=>`${k} (${n}×)`).join(", ")}. Details in der Spalte Status. Bitte ergänzen oder noch einmal klicken, um trotzdem anzulegen.`,9000); }
     // vb-v317: Booster mit der EAN seines Displays → EAN leeren; dieselbe EAN in zwei angehakten Zeilen → nichts anlegen
-    for(const b of todo){ const d=L.rows.find(x=>x!==b&&parseInt(x.dispN,10)>1&&(b.boosterOf===x.name||artIsBoosterOf(b.name,x.name))); if(d&&b.ean&&b.ean===String(d.ean||"")){ b.ean=""; b.st=`<span class="muted">Booster hatte die Display-EAN ${esc(d.ean)}: leer gelassen</span> `; } }
+    for(const b of todo){ const d=L.rows.find(x=>x!==b&&parseInt(x.dispN,10)>1&&(b.boosterOf===x.name||artListBoosterOf(L.rows,x)===b)); if(d&&b.ean&&b.ean===String(d.ean||"")){ b.ean=""; b.st=`<span class="muted">Booster hatte die Display-EAN ${esc(d.ean)}: leer gelassen</span> `; } }
     { const effEan=r=>!r.ean||artNoEan(r.name)||artVarList(r).length||artPackN(r.name)>1?"":String(r.ean), by={}; for(const r of todo){ const e=effEan(r); if(e) (by[e]=by[e]||[]).push(r); }
       const dd=Object.entries(by).filter(([,a])=>a.length>1); if(dd.length){ for(const [e,a] of dd) for(const r of a) r.st=`<span class="bad">EAN ${esc(e)} steht in ${a.length} angehakten Zeilen (${a.map(x=>"„"+esc(x.name)+"“").join(", ")}). Bitte bei der falschen Zeile die EAN leeren.</span> `; drawArtList(); return toast(`Nichts angelegt: ${dd.length} EAN(s) stehen in mehreren angehakten Zeilen (siehe Status, rot).`,9000); } }
     L.busy=true; L.stop=false; drawArtList(); let ok=0, bad=0; const isD=r=>parseInt(r.dispN,10)>1; todo.sort((a,b)=>isD(a)-isD(b));
     // Booster-EK/VK aus dem Display ÷ N, wenn beim Booster nichts eingetragen ist (Tommy, 28.11.)
-    for(const d of todo.filter(isD)){ const n=parseInt(d.dispN,10), b=L.rows.find(x=>x!==d&&artIsBoosterOf(x.name,d.name)); if(!b) continue; if(b.ek==null&&d.ek!=null) b.ek=r2(d.ek/n); if(b.vk==null&&d.vk!=null) b.vk=vkRound(r2(d.vk/n)); }
+    for(const d of todo.filter(isD)){ const n=parseInt(d.dispN,10), b=artListBoosterOf(L.rows,d); if(!b) continue; if(b.ek==null&&d.ek!=null) b.ek=r2(d.ek/n); if(b.vk==null&&d.vk!=null) b.vk=vkRound(r2(d.vk/n)); }
     for(const r of todo){ if(L.stop) break; r.st="… lege an"; drawArtList();
       try{ if(!r.name) throw new Error("Name fehlt"); const vals=artRowVals(r);
         const img=r.zimg!=null?await zipB64(r.zimg):r.img&&ART.f.imgOn!==false?await artImage(r.img):null; if(r.attrs?.length) vals.attrs=r.attrs; { const rp=r.mfrAddr?await artRespAuto(r.name,r.maker,r.mfrAddr):r.attrs||r.gpsrName?await artAsmResp(r,r.name):await artRespFor(r.name,r.maker); if(rp) vals.resp=String(rp.id); } const VL=artVarList(r); if(VL.length){ const pn=artPackN(r.name), dv=x=>x!=null&&pn>1?r2(x/pn):x, made=[];
@@ -4692,7 +4720,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
         let note=""; if(ART.f.app){ const a=await artAppProduct(r.name,res,r.vk,{release:r.release||"",supplierOrdered:r.qty}); note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
         r.resId=res.id; if(res.attrSet||res.attrMiss?.length) note+=" ·"+esc(artAttrNote(res));
         if(r.gw){ const mq=artGwMinQ(r); if(mq!=null&&mq>0){ try{ const pr=await etronCall("art_prices",{supplier:ART.f.supplier||"",items:[{id:res.id,minq:mq}]}); const o=(pr.rows||[])[0]; if(o?.opCh) note+=` · ${esc(o.opCh)}`; }catch(e){ note+=` · <span class="bad">Nachbestellregel: ${esc(e.message||e)}</span>`; } } }
-        if(isD(r)){ const b=L.rows.find(x=>x!==r&&artIsBoosterOf(x.name,r.name)); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
+        if(isD(r)){ const b=artListBoosterOf(L.rows,r); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
           note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
         r.done=true; r.on=false; r.st=`<span class="ok">✓ angelegt${res.code?" als "+esc(res.code):""}</span>${img?"":` <span class="muted">${r.img?esc(ART.imgErr):"kein Bild gefunden"}</span>`} <a href="${esc(res.link||"")}" target="_blank" rel="noopener">in etron öffnen</a>${note}${artPreBtn(res.id,res.code,r.name,r.vk,r.release)} `; ok++; }
       catch(e){ r.st=`<span class="bad">✗ ${esc(e.message||e)}</span> `; bad++;
