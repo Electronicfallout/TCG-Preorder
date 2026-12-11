@@ -13,7 +13,7 @@ const LEVELS = [["sicher", "sicher"], ["aehnlich", "+ ähnlicher Name"], ["konta
 const toks = s => norm(s).split(" ").filter(Boolean);
 export const nameKey = s => toks(s).sort().join(" ");
 export const mailKey = m => { const s = String(m || "").trim().toLowerCase(); return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s : ""; };
-export const refKey = r => String(r || "").trim().toLowerCase();
+export const refKey = r => { const s = String(r || "").trim().toLowerCase(); return /[a-z0-9]/.test(s) ? s : ""; }; // Platzhalter wie „-“ zählen nicht
 export const nameOf = p => String(p.name || [p.firstname, p.lastname].filter(Boolean).join(" ") || "").trim();
 // „Muster Max“ → „Max Muster“ (erstes Wort ans Ende): für Vergleiche alt gegen neu
 const swap = s => { const t = String(s || "").trim().split(/\s+/); return t.length > 1 ? [...t.slice(1), t[0]].join(" ") : String(s || ""); };
@@ -25,18 +25,20 @@ export function findPairs(list) {
   const P = list.map(p => { const n = nameOf(p); return { id: +p.id, n, k: nameKey(n), t: toks(n), ref: refKey(p.ref), mail: mailKey(p.email), tels: [...new Set([telKey(p.phone), telKey(p.mobile)].filter(Boolean))] }; });
   const idx = (f) => { const m = new Map(); P.forEach((x, i) => { for (const v of f(x)) { if (!v) continue; const a = m.get(v); a ? a.push(i) : m.set(v, [i]); } }); return m; };
   const byTok = idx(x => [...new Set(x.t.filter(t => t.length >= 3))]), byMail = idx(x => [x.mail]), byTel = idx(x => x.tels), byRef = idx(x => [x.ref]), byKey = idx(x => [x.t.length > 1 ? x.k : ""]);
-  const pairs = new Map();
+  const pairs = new Map(), sub = (i, j) => { const [x, y] = P[i].t.length <= P[j].t.length ? [P[i], P[j]] : [P[j], P[i]]; return x.t.length > 1 && x.t.every(t => y.t.includes(t)); };
   const add = (i, j, why) => { if (i === j) return; const [a, b] = i < j ? [i, j] : [j, i]; const k = a + "|" + b; const e = pairs.get(k) || { a, b, why: new Set() }; why.forEach(w => e.why.add(w)); pairs.set(k, e); };
   for (const g of byKey.values()) for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) add(g[x], g[y], [P[g[x]].n.toLowerCase() === P[g[y]].n.toLowerCase() ? "gleicher Name" : "gleicher Name, andere Reihenfolge"]);
-  for (const g of byRef.values()) for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) add(g[x], g[y], ["gleiche Referenz"]);
+  for (const g of byRef.values()) if (g.length <= MAX_SHARED) for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) add(g[x], g[y], ["gleiche Referenz"]);
   for (const [m, lbl] of [[byMail, "gleiche E-Mail"], [byTel, "gleiche Telefonnummer"]]) for (const g of m.values()) { if (g.length > MAX_SHARED) continue;
     for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) add(g[x], g[y], [lbl]); }
   // ähnliche Namen: nur Konten vergleichen, die mindestens einen Namensteil teilen (sonst zu langsam bei vielen Kunden)
   for (const g of byTok.values()) { if (g.length > 400) continue;
-    for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) { const A = P[g[x]], B = P[g[y]]; if (A.k === B.k) continue; if (simAny(A.n, B.n)) add(g[x], g[y], ["ähnlicher Name"]); } }
+    for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) { const A = P[g[x]], B = P[g[y]]; if (A.k === B.k) continue; if (simAny(A.n, B.n)) add(g[x], g[y], [sub(g[x], g[y]) ? "Name enthalten" : "ähnlicher Name"]); } }
   const out = [];
-  for (const e of pairs.values()) { const w = e.why, nameOk = w.has("gleicher Name") || w.has("gleicher Name, andere Reihenfolge") || w.has("ähnlicher Name"), contact = w.has("gleiche E-Mail") || w.has("gleiche Telefonnummer");
-    let lvl = 3; if (w.has("gleicher Name") || w.has("gleicher Name, andere Reihenfolge") || w.has("gleiche Referenz") || (nameOk && contact)) lvl = 1; else if (nameOk) lvl = 2;
+  for (const e of pairs.values()) { const w = e.why, nameOk = w.has("gleicher Name") || w.has("gleicher Name, andere Reihenfolge") || w.has("ähnlicher Name") || w.has("Name enthalten"), contact = w.has("gleiche E-Mail") || w.has("gleiche Telefonnummer");
+    let lvl = 3; // ähnlicher Name + gleiche Kontaktdaten ist nur „sicher“, wenn alle Namensteile des kürzeren Namens im längeren stecken
+    // (Doppelname, zweiter Vorname). Martin/Martina mit Familien-Telefon bleibt „bitte prüfen“ (Fable-Review).
+    if (w.has("gleicher Name") || w.has("gleicher Name, andere Reihenfolge") || w.has("gleiche Referenz") || (w.has("Name enthalten") && contact)) lvl = 1; else if (nameOk) lvl = 2;
     // Regel vb-v283: gleicher Nachname, anderer Vorname ist kein Doppel. similar() prüft das; reine Kontakt-Treffer bleiben Stufe 3.
     out.push({ a: P[e.a].id, b: P[e.b].id, why: [...w], lvl }); }
   return out;
@@ -67,24 +69,24 @@ async function load(X) {
   const fg = await X.ewCall(c, "POST", "/call/res.partner/fields_get", null, { args: [], kwargs: { attributes: ["type"] } }); const F = fg?.result ?? fg ?? {};
   const want = ["id", "name", "firstname", "lastname", "ref", "phone", "mobile", "email", "create_date"].filter(k => F[k]);
   const dom = [["is_company", "=", false], ["parent_id", "=", false]]; // keine Firmen, keine Lieferadressen/Ansprechpartner
-  if (F.supplier_rank) dom.push(["supplier_rank", "=", 0]); // keine Lieferanten
+  if (F.supplier_rank && F.customer_rank) dom.push("|", ["supplier_rank", "=", 0], ["customer_rank", ">", 0]); // reine Lieferanten nicht (Kunden mit Ankauf schon)
   if (F.partner_share) dom.push(["partner_share", "=", true]); // keine internen Benutzer (Mitarbeiter)
   D.fields = want; const out = []; let last = 0;
   for (let i = 0; i < 300 && !D.stop; i++) { D.busy = `Lese Kunden aus etron … ${out.length}`; X.rerender();
     const r = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [...dom, ["id", ">", last]], fields: want, limit: 1000, order: "id" }));
-    out.push(...r); if (r.length < 1000) break; last = +r[r.length - 1].id; }
+    out.push(...r); if (!r.length) break; last = +r[r.length - 1].id; }
   if (D.stop) throw new Error("Abgebrochen.");
   D.list = out; D.byId = new Map(out.map(p => [+p.id, p]));
   D.busy = `Suche doppelte Konten unter ${out.length} Kunden …`; X.rerender(); await new Promise(r => setTimeout(r, 30));
   D.pairs = findPairs(out); D.cnt = null;
-  await counts(X, c);
+  await counts(X, c); if (D.stop) { D.cnt = null; throw new Error("Abgebrochen."); }
 }
 // Aufträge, Rechnungen und Kassenbelege je Konto (nur für Konten in Gruppen)
 async function counts(X, c) {
   const ids = [...new Set(D.pairs.flatMap(p => [p.a, p.b]))]; const cnt = new Map(ids.map(id => [id, { so: 0, inv: 0, pos: 0 }])); const miss = [];
   const one = async (model, dom, key, lbl) => { try { for (let i = 0; i < ids.length && !D.stop; i += 200) { D.busy = `Zähle ${lbl} … ${Math.min(i + 200, ids.length)}/${ids.length}`; X.rerender(); const part = ids.slice(i, i + 200); let last = 0;
         for (let k = 0; k < 100; k++) { const r = X.ewList(await X.ewCall(c, "GET", `/search_read/${model}`, { domain: [...dom, ["partner_id", "in", part], ["id", ">", last]], fields: ["id", "partner_id"], limit: 2000, order: "id" }));
-          for (const x of r) { const pid = +(Array.isArray(x.partner_id) ? x.partner_id[0] : x.partner_id); const e = cnt.get(pid); if (e) e[key]++; } if (r.length < 2000) break; last = +r[r.length - 1].id; } } }
+          for (const x of r) { const pid = +(Array.isArray(x.partner_id) ? x.partner_id[0] : x.partner_id); const e = cnt.get(pid); if (e) e[key]++; } if (!r.length) break; last = +r[r.length - 1].id; } } }
     catch (e) { miss.push(lbl); X.dlog("WARN", `Doppelte Kunden: ${lbl} nicht lesbar: ${String(e.message || e).slice(0, 200)}`); } };
   await one("sale.order", [["state", "!=", "cancel"]], "so", "Aufträge");
   await one("account.move", [["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"]], "inv", "Rechnungen");
@@ -133,7 +135,7 @@ export function renderEtKunden(app, X) {
   const nHid = all.filter(g => hid.has(hideKey(g.ids))).length;
   app.innerHTML = `<div class="panel"><h1>Doppelte Kunden in etron</h1>
     <p class="sub">Findet Kunden, die in etron mehrfach angelegt sind, z. B. „Muster Max“ (aus dem alten etron) und „Max Muster“ (neu, mit Cardmarket-Name in „Referenz“). Die Liste liest nur. Zusammenführen machst du in etron.</p>
-    <details class="note"><summary>So führst du in etron zusammen</summary><ol><li>Bei der Gruppe auf „… kopieren + Kontakte öffnen“ klicken. Die etron-Kontaktliste geht auf.</li><li>In der Suche mit Strg+V einfügen, die Konten der Gruppe anhaken, dann Aktion → Zusammenführen.</li><li>Als Ziel das Konto mit „bleibt“ wählen. Es hat den Cardmarket-Namen. etron hängt alle Aufträge, Rechnungen und Kassenbelege um und löscht danach die anderen Konten.</li><li>Hier „↻ Neu aus etron laden“: erledigte Gruppen verschwinden.</li></ol>
+    <details class="note" id="etd-help" ${D.help ? "open" : ""}><summary>So führst du in etron zusammen</summary><ol><li>Bei der Gruppe auf „… kopieren + Kontakte öffnen“ klicken. Die etron-Kontaktliste geht auf.</li><li>In der Suche mit Strg+V einfügen, die Konten der Gruppe anhaken, dann Aktion → Zusammenführen.</li><li>Als Ziel das Konto mit „bleibt“ wählen. Es hat den Cardmarket-Namen. etron hängt alle Aufträge, Rechnungen und Kassenbelege um und löscht danach die anderen Konten.</li><li>Hier „↻ Neu aus etron laden“: erledigte Gruppen verschwinden.</li></ol>
       <p class="muted">„sicher“ = gleiche Namensteile in beliebiger Reihenfolge, gleiche Referenz, oder ähnlicher Name mit gleicher E-Mail/Telefon. Gleicher Nachname mit anderem Vornamen ist kein Doppel. Firmen, Lieferanten, Lieferadressen und Mitarbeiter sind nicht dabei.</p></details>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0"><button class="sm pri" id="etd-load" ${D.busy ? "disabled" : ""}>${D.list ? "↻ Neu aus etron laden" : "Kunden aus etron laden"}</button>
       ${D.busy ? `<span class="muted">${esc(D.busy)}</span> <button class="sm" id="etd-stop">Stopp</button>` : ""}
@@ -146,6 +148,7 @@ export function renderEtKunden(app, X) {
   const $ = s => app.querySelector(s);
   const L = $("#etd-load"); if (L) L.onclick = async () => { D.err = ""; D.stop = false; D.busy = "Verbinde mit etron …"; X.rerender();
     try { await load(X); } catch (e) { D.err = String(e.message || e); X.dlog("ERROR", "Doppelte Kunden laden: " + D.err); } finally { D.busy = ""; X.rerender(); } };
+  const HD = $("#etd-help"); if (HD) HD.ontoggle = () => { D.help = HD.open; };
   const S = $("#etd-stop"); if (S) S.onclick = () => { D.stop = true; };
   const Q = $("#etd-q"); if (Q) Q.oninput = e => { D.q = e.target.value; clearTimeout(D.qt); D.qt = setTimeout(() => { X.rerender(); const n = app.querySelector("#etd-q"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); };
   app.querySelectorAll('input[name="etd-lvl"]').forEach(r => r.onchange = e => { D.lvl = +e.target.value; X.rerender(); });
