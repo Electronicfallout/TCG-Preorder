@@ -54,7 +54,7 @@ export function groupPairs(pairs, maxLvl) {
   const G = new Map(); for (const x of par.keys()) { const r = f(x); (G.get(r) || G.set(r, []).get(r)).push(x); }
   return [...G.values()].map(ids => { ids.sort((a, b) => a - b); const s = new Set(ids); const pr = use.filter(p => s.has(p.a)); return { ids, pairs: pr, lvl: Math.max(...pr.map(p => p.lvl)), why: [...new Set(pr.flatMap(p => p.why))] }; });
 }
-// Vorschlag, welches Konto bleibt: mit Cardmarket-Referenz, dann meiste Aufträge/Rechnungen/Kasse, dann neuestes
+// Vorschlag, welches Konto bleibt: mit Cardmarket-Name, dann neues vor altem Konto (IMPORT_EWIN_NO_), dann meiste Aufträge/Rechnungen/Kasse, dann neuestes
 export function keepOf(ids, byId, cnt) {
   const sc = id => { const p = byId.get(id) || {}, c = cnt?.get(id) || {}; return [cmRef(p.ref) ? 1 : 0, isOldRef(p.ref) ? 0 : 1, (c.so || 0) + (c.inv || 0) + (c.pos || 0), id]; };
   return [...ids].sort((a, b) => { const x = sc(a), y = sc(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; })[0];
@@ -120,7 +120,7 @@ function groupHtml(g, X, hid) {
       <td>${app.length ? app.map(a => `<a class="back" href="#kunde-${esc(a.id)}" title="Kunde in der App zeigt auf dieses etron-Konto">${esc(a.name)}</a>`).join(", ") : '<span class="muted">–</span>'}</td>
       <td class="mono">${id}${u ? ` <a class="back" href="${esc(u)}" target="_blank" rel="noopener">öffnen ↗</a>` : ""}</td></tr>`; }).join("");
   const warn = [refs.length > 1 ? `<div class="note bad">Verschiedene Cardmarket-Namen (${refs.length}): ins Feld „Referenz“ passt nur einer. Beim Zusammenführen geht der Name der anderen Konten verloren und die Sync-Software findet deren Aufträge nicht mehr. Erst klären.</div>` : "",
-    !cmRef(D.byId.get(keep)?.ref) && !isOldRef(D.byId.get(keep)?.ref) && g.ids.some(id => isOldRef(D.byId.get(id)?.ref)) ? `<p class="muted" style="font-size:.85em">Das bleibende Konto hat keinen Cardmarket-Namen: etron übernimmt beim Zusammenführen die Referenz „IMPORT_EWIN_NO_…“ des alten Kontos ins leere Feld. Das schadet nicht, du kannst sie danach in etron leeren.</p>` : "",
+    !String(D.byId.get(keep)?.ref || "").trim() && g.ids.some(id => isOldRef(D.byId.get(id)?.ref)) ? `<p class="muted" style="font-size:.85em">Das bleibende Konto hat keinen Cardmarket-Namen: etron übernimmt beim Zusammenführen die Referenz „IMPORT_EWIN_NO_…“ des alten Kontos ins leere Feld. Das schadet nicht, du kannst sie danach in etron leeren.</p>` : "",
     g.ids.length > 3 ? `<div class="note">etron führt höchstens 3 Konten auf einmal zusammen: in zwei Schritten, jedes Mal das Konto „bleibt“ als Ziel wählen.</div>` : "",
     g.ids.some(id => id !== keep && X.appByEtron(id).length) ? `<p class="muted" style="font-size:.85em">Nach dem Zusammenführen in der App beim verlinkten Kunden die etron-Nr. auf ${keep} ändern (das alte Konto gibt es dann nicht mehr).</p>` : ""].join("");
   return `<div class="panel etd-g"><div class="row spread"><div><b>${g.ids.length} Konten</b> <span class="muted">· ${esc(g.why.join(", "))}</span>${g.lvl > 1 ? ` <span class="pill s-Warteliste">${g.lvl === 2 ? "bitte prüfen" : "nur Kontaktdaten gleich"}</span>` : ""}</div>
