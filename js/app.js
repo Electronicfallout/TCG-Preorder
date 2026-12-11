@@ -267,7 +267,8 @@ function servedInfo(sib){ const ids=new Set(sib.map(p=>p.id)); const ck=[...ids]
 function oneSkip(p, extra, strict){ if(!S.one1||!p) return null; const sv=servedInfo(siblings(p));
   return o=>{ const k=sv.key(o.customerId); if(extra?.has(k)) return true; const g=sv.got.get(k); return !!g && (strict || g.some(x=>x.id!==o.id)); }; }
 // Offene Bestellungen (Offen/Warteliste ohne Zuteilung) von Kunden, die schon ein Produkt der Serie haben → „als erledigt markieren“
-function servedCands(sib){ const sv=servedInfo(sib); return sv.os.filter(o=>(o.status==="Offen"||o.status==="Warteliste")&&!((o.alloc||0)>0)&&sv.got.has(sv.key(o.customerId))&&!sv.got.get(sv.key(o.customerId)).some(x=>x.id===o.id))
+// vb-v330 (Tommy, 11.12.): Bestellungen mit Menge 0 (Kunde will das andere Produkt nicht mehr) gehören nicht in diese Liste
+function servedCands(sib){ const sv=servedInfo(sib); return sv.os.filter(o=>(o.status==="Offen"||o.status==="Warteliste")&&(o.qty||0)>0&&!((o.alloc||0)>0)&&sv.got.has(sv.key(o.customerId))&&!sv.got.get(sv.key(o.customerId)).some(x=>x.id===o.id))
   .map(o=>({o, by:sv.got.get(sv.key(o.customerId))})); }
 function servedHtml(sib){ const c=servedCands(sib); if(!c.length) return "";
   const n=new Set(c.map(x=>x.o.customerId)).size;
