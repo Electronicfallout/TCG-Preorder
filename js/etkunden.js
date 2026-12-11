@@ -105,10 +105,13 @@ async function counts(X, c) {
 // Auswahl je Gruppe: Ziel (bleibt) und welche Konten mitgehen (etron: höchstens 3 auf einmal)
 const selOf = (g) => { const k = hideKey(g.ids); let s = D.sel[k]; if (!s) { const keep = keepOf(g.ids, D.byId, D.cnt); s = D.sel[k] = { keep, with: new Set(g.ids.length <= 3 ? g.ids : [keep]) }; }
   if (!g.ids.includes(s.keep)) s.keep = keepOf(g.ids, D.byId, D.cnt); s.with.add(s.keep); return s; };
+// Referenz, die nach dem Zusammenführen im Ziel steht: eigene echte des Ziels, sonst die erste echte eines anderen Kontos
+export function refAfter(ids, keep, byId) { const k = String(byId.get(keep)?.ref || "").trim(); if (cmRef(k)) return k;
+  return (ids.map(id => byId.get(id)?.ref).find(r => cmRef(r)) || "").trim(); }
 // Warum (noch) nicht zusammenführen? leer = ok
 export function mergeBlock(ids, keep, byId) { if (!ids.includes(keep)) return "Ziel fehlt";
   if (ids.length < 2) return "mindestens 2 Konten anhaken"; if (ids.length > 3) return "etron führt höchstens 3 Konten auf einmal zusammen";
-  const refs = new Set(ids.map(id => cmRef(byId.get(id)?.ref)).filter(Boolean)); if (refs.size > 1) return "verschiedene Cardmarket-Namen";
+  // vb-v344 (Tommy 11.12.): verschiedene Referenzen sperren nicht mehr, er sichtet selbst; Warnung im Bestätigungsdialog
   return ""; }
 const idOf = r => { const v = r?.result ?? r; if (typeof v === "number") return v; if (Array.isArray(v)) return idOf(v[0]); if (v && typeof v === "object") return idOf(v.id ?? v.result ?? v.data); const n = parseInt(v, 10); return n > 0 ? n : null; };
 const today = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`; };
@@ -123,7 +126,7 @@ async function mergeNow(X, ids, keep) {
   const blk = mergeBlock(ids, keep, D.byId); if (blk) throw new Error(blk + " (laut etron)");
   const kp = D.byId.get(keep) || {}, keepRefBefore = String(kp.ref || "").trim();
   // Cardmarket-Name der Gruppe (höchstens einer, sonst blockiert) muss danach im Ziel stehen
-  const cmOrig = (ids.map(id => D.byId.get(id)?.ref).find(r => cmRef(r)) || "").trim();
+  const cmOrig = refAfter(ids, keep, D.byId);
   const names = src.map(id => `${nameOf(D.byId.get(id) || {})} (Nr. ${id}${isOldRef(D.byId.get(id)?.ref) ? ", altes etron" : ""})`);
   X.dlog("INFO", `Doppelte Kunden: führe ${src.join(", ")} in ${keep} zusammen`);
   const wid = idOf(await X.ewCall(c, "POST", "/create/base.partner.merge.automatic.wizard", null, { values: { partner_ids: [[6, 0, ids]], dst_partner_id: keep } }));
@@ -180,7 +183,7 @@ function groupHtml(g, X, hid) {
       <td>${fmtD(p.create_date)}</td><td class="num">${c ? `${c.so} / ${c.inv} / ${c.pos}` : "…"}</td>
       <td>${app.length ? app.map(a => `<a class="back" href="#kunde-${esc(a.id)}" title="Kunde in der App zeigt auf dieses etron-Konto">${esc(a.name)}</a>`).join(", ") : '<span class="muted">–</span>'}</td>
       <td class="mono">${id}${u ? ` <a class="back" href="${esc(u)}" target="_blank" rel="noopener">öffnen ↗</a>` : ""}</td></tr>`; }).join("");
-  const warn = [refs.length > 1 ? `<div class="note bad">Verschiedene Cardmarket-Namen (${refs.length}): ins Feld „Referenz“ passt nur einer. Beim Zusammenführen geht der Name der anderen Konten verloren und die Sync-Software findet deren Aufträge nicht mehr. Erst klären.</div>` : "",
+  const warn = [refs.length > 1 ? `<div class="note bad">Verschiedene Cardmarket-Namen (${refs.length}): ins Feld „Referenz“ passt nur einer. Beim Zusammenführen bleibt nur „${esc(refAfter(g.ids, keep, D.byId))}“ (die des Kontos „bleibt“), die anderen gehen verloren und die Sync-Software findet deren Aufträge nicht mehr. Bitte vorher prüfen.</div>` : "",
     !String(D.byId.get(keep)?.ref || "").trim() && g.ids.some(id => isOldRef(D.byId.get(id)?.ref)) ? `<p class="muted" style="font-size:.85em">Das bleibende Konto hat keinen Cardmarket-Namen: etron übernimmt beim Zusammenführen die Referenz „IMPORT_EWIN_NO_…“ des alten Kontos ins leere Feld. Das schadet nicht, du kannst sie danach in etron leeren.</p>` : "",
     g.ids.length > 3 ? `<div class="note">etron führt höchstens 3 Konten auf einmal zusammen: in zwei Schritten, jedes Mal das Konto „bleibt“ als Ziel wählen.</div>` : "",
     !boss && g.ids.some(id => id !== keep && X.appByEtron(id).length) ? `<p class="muted" style="font-size:.85em">Nach dem Zusammenführen in der App beim verlinkten Kunden die etron-Nr. auf ${keep} ändern (das alte Konto gibt es dann nicht mehr).</p>` : ""].join("");
@@ -225,7 +228,8 @@ export function renderEtKunden(app, X) {
   app.querySelectorAll("[data-etdwith]").forEach(r => r.onchange = () => { const [k, id] = r.dataset.etdwith.split("|"), g = grp(k); if (!g) return; const s = selOf(g); r.checked ? s.with.add(+id) : s.with.delete(+id); X.rerender(); });
   app.querySelectorAll("[data-etdmerge]").forEach(b => b.onclick = async () => { const k = b.dataset.etdmerge, g = grp(k); if (!g || D.merging || D.busy || !X.isBoss()) return; const s = selOf(g), ids = g.ids.filter(id => s.with.has(id));
     if (mergeBlock(ids, s.keep, D.byId)) return; const kp = D.byId.get(s.keep) || {}, del = ids.filter(id => id !== s.keep);
-    const msg = `In etron zusammenführen?\n\nBLEIBT: ${nameOf(kp)} (Nr. ${s.keep})${cmRef(kp.ref) ? ", Cardmarket: " + kp.ref : ""}\n\nWird GELÖSCHT, Aufträge/Rechnungen/Kassenbelege wandern zum Konto oben:\n${del.map(id => "• " + nameOf(D.byId.get(id) || {}) + " (Nr. " + id + ")").join("\n")}\n\nDas lässt sich nicht rückgängig machen.`;
+    const rs = [...new Set(ids.map(id => String(D.byId.get(id)?.ref || "").trim()).filter(r => cmRef(r)))], ra = refAfter(ids, s.keep, D.byId);
+    const msg = `${rs.length > 1 ? `ACHTUNG: verschiedene Referenzen (${rs.join(", ")}). Danach steht nur „${ra}“ im Konto, die anderen gehen verloren.\n\n` : ""}In etron zusammenführen?\n\nBLEIBT: ${nameOf(kp)} (Nr. ${s.keep})${cmRef(kp.ref) ? ", Cardmarket: " + kp.ref : ""}\n\nWird GELÖSCHT, Aufträge/Rechnungen/Kassenbelege wandern zum Konto oben:\n${del.map(id => "• " + nameOf(D.byId.get(id) || {}) + " (Nr. " + id + ")").join("\n")}\n\nDas lässt sich nicht rückgängig machen.`;
     if (!window.confirm(msg)) return;
     D.merging = k; D.err = ""; X.rerender();
     try { const r = await mergeNow(X, ids, s.keep); delete D.sel[k]; X.toast(`Zusammengeführt: ${del.length} Konto${del.length > 1 ? "en" : ""} in Nr. ${s.keep}${r.moved ? `, ${r.moved} App-Kunde(n) umgehängt` : ""}.${r.warn.length ? " Achtung: " + r.warn.join("; ") : ""}`, r.warn.length ? 9000 : 5000); }
