@@ -134,7 +134,10 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const headers = {};
   for (const [k, v] of Object.entries(msg.headers || {})) if (/^(authorization|content-type)$/i.test(k)) headers[k] = String(v);
   fetch(msg.url, { method, headers, body: method === 'GET' ? undefined : msg.body, credentials: 'omit', redirect: 'error' })
-    .then(async (r) => reply({ status: r.status, text: await r.text() }))
+    // 1.51: bei Cardmarket zusätzlich den Anfragezähler (X-Request-Limit-Count/-Max) und Retry-After zurückgeben
+    .then(async (r) => { const o = { status: r.status, text: await r.text() };
+      if (cmApi) { const h = {}; for (const k of ['x-request-limit-count', 'x-request-limit-max', 'retry-after']) { const v = r.headers.get(k); if (v != null) h[k] = String(v).slice(0, 40); } o.hdr = h; }
+      reply(o); })
     .catch((e) => reply({ error: String(e && e.message || e) }));
   return true; // Antwort kommt asynchron
 });

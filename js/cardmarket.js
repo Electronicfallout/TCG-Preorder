@@ -110,6 +110,9 @@ async function cmGetRaw(X, path, params) {
     const { header } = await oauthHeader(K, url); C.calls++; countCall();
     let r; try { r = await X.extSend({ type: "fetch", url, method: "GET", headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
     if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? "Die Chrome-Erweiterung ist zu alt (ab 1.50 nötig)." : r.error);
+    // ab Erweiterung 1.51: echter Tageszähler von Cardmarket (gilt für das ganze Konto, also auch die Sync-Software)
+    if (r.hdr) C.hdrSeen = true;
+    if (r.hdr) { const n = parseInt(r.hdr["x-request-limit-count"], 10), m = parseInt(r.hdr["x-request-limit-max"], 10); if (n >= 0 || m > 0) C.limit = { n: n >= 0 ? n : null, m: m > 0 ? m : null, at: new Date().toLocaleTimeString("de-AT") }; C.retry = r.hdr["retry-after"] || ""; }
     if (r.status === 204) return null;
     if (r.status === 429 || r.status >= 500) { last = r.status; lastTxt = String(r.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300); X.dlog("WARN", `Cardmarket HTTP ${r.status} (${path}): ${lastTxt}`); if (a < 4) { await sleep(2000 * 2 ** a); if (C.stop || !X.isPage()) break; } continue; }
     if (r.status === 401) C.halt = true;
@@ -117,7 +120,7 @@ async function cmGetRaw(X, path, params) {
     if (r.status >= 300) throw new Error(`Cardmarket HTTP ${r.status}: ${String(r.text || "").slice(0, 160)}`);
     try { return JSON.parse(r.text); } catch (e) { throw new Error("Cardmarket: unerwartete Antwort"); }
   }
-  C.halt = true; throw new Error(`Cardmarket antwortet gerade nicht (HTTP ${last}${last === 429 ? ": zu viele Anfragen, vermutlich fragt die Sync-Software gerade gleichzeitig oder das Tageslimit ist erreicht" : last === 503 ? ": Server ausgelastet" : ""}). Bitte später nochmal.${lastTxt ? ` Cardmarket sagt: „${lastTxt}“` : ""}`);
+  C.halt = true; throw new Error(`Cardmarket antwortet gerade nicht (HTTP ${last}${last === 429 ? ": zu viele Anfragen, vermutlich fragt die Sync-Software gerade gleichzeitig oder das Tageslimit ist erreicht" : last === 503 ? ": Server ausgelastet" : ""}). ${C.limit ? `Zähler laut Cardmarket: ${C.limit.n ?? "?"} von ${C.limit.m ?? "?"}. ` : ""}${/^\d+$/.test(C.retry || "") ? `Erneut versuchen in ${C.retry} s. ` : ""}Bitte später nochmal.${lastTxt ? ` Cardmarket sagt: „${lastTxt}“` : ""}`);
 }
 // Tageszähler der App-Anfragen (Cardmarket-Limit 30.000 Marktplatz-Anfragen/Tag, geteilt mit der Sync-Software)
 const CNT_KEY = "vb.cm.cnt"; const dayKey = () => new Date().toLocaleDateString("sv-SE");
@@ -231,7 +234,7 @@ export function renderCardmarket(app, X) {
     .sort((a, b) => b.qty * b.vk - a.qty * a.vk);
   const nTodo = rows.filter(todo).length;
   const head = `<h1>Cardmarket</h1><p class="sub">Hersteller-Link für die Cardmarket-Synchronisation prüfen und Preise mit gewerblichen Händlern aus Österreich und Deutschland vergleichen. Die App liest bei Cardmarket nur, Preise ändert nur etron.</p>
-    ${extOld ? `<div class="note bad">Für diese Seite braucht die Chrome-Erweiterung Version 1.50 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.50.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
+    ${extOld ? `<div class="note bad">Für diese Seite braucht die Chrome-Erweiterung Version 1.50 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.51.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
     ${C.keyErr ? `<div class="note bad">${esc(C.keyErr)} <details><summary>So legst du die Datei an</summary><p>Im Dropbox-Ordner der App eine Datei <span class="mono">${CM_FILE}</span> mit diesem Inhalt anlegen (Werte aus Cardmarket → Konto → API-Einstellungen, App „Horn of Greed“):</p><pre class="mono">{
   "appToken": "…",
   "appSecret": "…",
@@ -243,7 +246,7 @@ export function renderCardmarket(app, X) {
       <input id="cm-q" placeholder="Suchen (Name, Hersteller-Link, Art.-Nr.)" value="${esc(C.q)}" style="min-width:260px">
       ${C.busy ? `<span class="muted">${esc(C.busy)}</span> <button class="sm" id="cm-stop">Stopp</button>` : ""}</div>
     ${C.err ? `<div class="note bad">${esc(C.err)}</div>` : ""}${C.loadErr ? `<div class="note bad">${esc(C.loadErr)}</div>` : ""}
-    ${C.trunc ? `<div class="note bad">Mehr als 8000 lagernde Artikel: die Liste ist unvollständig.</div>` : ""}${C.field ? `<p class="muted" style="font-size:.85em">etron-Feld: „${esc(C.field.label)}“ (<span class="mono">${esc(C.field.name)}</span>) · ${rows.length} lagernde Artikel · Cardmarket-Anfragen in dieser Sitzung: ${C.calls}, heute von der App: ${callsToday()} (Limit 30.000/Tag, geteilt mit der Sync-Software)</p>` : ""}`;
+    ${C.trunc ? `<div class="note bad">Mehr als 8000 lagernde Artikel: die Liste ist unvollständig.</div>` : ""}${C.field ? `<p class="muted" style="font-size:.85em">etron-Feld: „${esc(C.field.label)}“ (<span class="mono">${esc(C.field.name)}</span>) · ${rows.length} lagernde Artikel · Cardmarket-Anfragen in dieser Sitzung: ${C.calls}, heute von der App: ${callsToday()}${C.limit ? ` · <b>laut Cardmarket heute ${C.limit.n ?? "?"} von ${C.limit.m ?? "?"}</b> (ganzes Konto inkl. Sync-Software, Stand ${esc(C.limit.at)})` : " (Limit 30.000/Tag, geteilt mit der Sync-Software)"} <button class="sm" id="cm-limit" ${C.busy || C.limitBusy ? "disabled" : ""} title="Eine Konto-Anfrage (keine Marktplatz-Anfrage); braucht Erweiterung 1.51">Zähler abfragen</button>${C.limitErr ? ` <span class="bad">${esc(C.limitErr)}</span>` : ""}</p>` : ""}`;
   let body = "";
   if (!C.rows) body = `<p class="muted">Lädt alle lagernden Artikel (Bestand &gt; 0) mit Hersteller-Link, VK und EK aus etron.</p>`;
   else if (C.tab === "link") body = `<div class="note">Die Sync-Software findet ein Produkt nur, wenn der Name exakt dem Cardmarket-Namen entspricht. Die Cardmarket-Suche ohne Spielangabe sucht nur im Magic-Katalog: Produkte, die es nur bei Yu-Gi-Oh, Pokémon, FaB usw. gibt (z. B. „60 Small Dragon Shield …“), findet sie vermutlich nicht. Mit „Prüfen“ siehst du, ob Cardmarket den Namen in Magic (bzw. im Spiel aus dem Artikelnamen) kennt; „in allen Spielen prüfen“ sucht überall.<br>Auf jeder Cardmarket-Produktseite gibt es außerdem unten rechts den Knopf „📋 Name kopieren“ (Erweiterung 1.49).</div>
@@ -376,6 +379,9 @@ function bind(app, X) {
   const qi = q("#cm-q"); if (qi) qi.oninput = () => { C.q = qi.value; clearTimeout(C.qt); C.qt = setTimeout(() => { X.rerender(); const el = document.getElementById("cm-q"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); };
   const ld = q("#cm-load"); if (ld) ld.onclick = async () => { C.busy = "Artikel aus etron laden …"; C.loadErr = ""; X.rerender();
     try { await loadRows(X); C.sales = null; C.price = {}; } catch (e) { C.loadErr = e.message || String(e); } C.busy = ""; X.rerender(); };
+  const lb = q("#cm-limit"); if (lb) lb.onclick = async () => { if (C.limitBusy) return; C.limitErr = ""; C.limitBusy = true; X.rerender();
+    try { const j = await cmGet(X, "account"); if (j?.account?.username) C.own = String(j.account.username); if (!C.limit) C.limitErr = !C.hdrSeen ? "Für den Zähler bitte Erweiterung 1.51 einspielen." : "Cardmarket hat keinen Zähler mitgeschickt."; }
+    catch (e) { C.limitErr = e.message || String(e); } finally { C.limitBusy = false; } X.rerender(); };
   const sp = q("#cm-stop"); if (sp) sp.onclick = () => { C.stop = true; };
   const kb = q("#cm-key"); if (kb) kb.onclick = () => { C.keyErr = ""; C.key = null; cmKey(X, true).then(() => X.rerender(), e => { C.keyErr = e.message || String(e); X.rerender(); }); };
   all('input[name="cm-only"]').forEach(i => i.onchange = () => { C.only = i.value; X.rerender(); });
