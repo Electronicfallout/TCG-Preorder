@@ -74,6 +74,7 @@ async function load(X) {
   const dom = [["is_company", "=", false], ["parent_id", "=", false]]; // keine Firmen, keine Lieferadressen/Ansprechpartner
   if (F.supplier_rank && F.customer_rank) dom.push("|", ["supplier_rank", "=", 0], ["customer_rank", ">", 0]); // reine Lieferanten nicht (Kunden mit Ankauf schon)
   if (F.partner_share) dom.push(["partner_share", "=", true]); // keine internen Benutzer (Mitarbeiter)
+  await contactsAction(X, c);
   D.fields = want; const out = []; let last = 0;
   for (let i = 0; i < 300 && !D.stop; i++) { D.busy = `Lese Kunden aus etron … ${out.length}`; X.rerender();
     const r = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [...dom, ["id", ">", last]], fields: want, limit: 1000, order: "id" }));
@@ -100,7 +101,12 @@ async function counts(X, c) {
 // ---------- Anzeige
 const fmtD = v => { const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}.${m[2]}.${m[1]}` : ""; };
 function etUrl(X, id) { const t = X.customerUrl(); if (/^https?:\/\//.test(t) && t.includes("{Nr}")) return t.replace(/\{Nr\}/g, id); return D.base ? `${D.base}/web#id=${id}&model=res.partner&view_type=form` : ""; }
-const listUrl = () => D.base ? `${D.base}/web#model=res.partner&view_type=list` : "";
+// Ohne action-Nummer öffnet etron die Startseite (bei Tommy „Anwesenheiten“, vb-v339). Deshalb die Aktion der Kontakte-App
+// (contacts.action_contacts) beim Laden nachschlagen; Rückfall 175 = bei Tommy gesehene Kontakte-Aktion (11.12.).
+const CONTACTS_ACTION = 175;
+const listUrl = () => D.base ? `${D.base}/web#action=${D.action || CONTACTS_ACTION}&model=res.partner&view_type=list` : "";
+async function contactsAction(X, c) { try { const r = X.ewList(await X.ewCall(c, "GET", "/search_read/ir.model.data", { domain: [["module", "=", "contacts"], ["name", "=", "action_contacts"]], fields: ["res_id"], limit: 1 }))[0];
+    if (+r?.res_id > 0) D.action = +r.res_id; } catch (e) { X.dlog("INFO", "Kontakte-Aktion nicht lesbar, nehme " + CONTACTS_ACTION); } }
 // Suchbegriff für die etron-Kontaktliste: der Namensteil, den alle Konten der Gruppe gemeinsam haben (meist der Nachname)
 function searchTerm(ids, keep) { const kp = D.byId.get(keep) || {}; if (String(kp.lastname || "").trim()) return String(kp.lastname).trim().split(/\s+/)[0];
   const ts = ids.map(id => toks(nameOf(D.byId.get(id) || {}))), kt = toks(nameOf(kp)); const common = (ts[0] || []).filter(t => ts.every(x => x.includes(t)));
