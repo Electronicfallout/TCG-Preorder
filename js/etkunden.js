@@ -19,7 +19,9 @@ export const mailKey = m => { const s = String(m || "").trim().toLowerCase(); re
 export const refKey = r => { const s = String(r || "").trim().toLowerCase(); return /[a-z0-9]/.test(s) ? s : ""; }; // Platzhalter wie „-“ zählen nicht
 // Tommy 11.12.: Referenz „IMPORT_EWIN_NO_…“ = Konto aus dem alten etron, KEIN Cardmarket-Name
 export const isOldRef = r => /^\s*IMPORT_EWIN_NO_/i.test(String(r || ""));
-export const cmRef = r => isOldRef(r) ? "" : refKey(r);
+// Tommy 11.12.: reine Ziffern (z. B. „0000649“) = Kundennummer des neuen etron, auch KEIN Cardmarket-Name
+export const isNumRef = r => /^\s*\d+\s*$/.test(String(r || ""));
+export const cmRef = r => isOldRef(r) || isNumRef(r) ? "" : refKey(r);
 export const nameOf = p => String(p.name || [p.firstname, p.lastname].filter(Boolean).join(" ") || "").trim();
 // „Muster Max“ → „Max Muster“ (erstes Wort ans Ende): für Vergleiche alt gegen neu
 const swap = s => { const t = String(s || "").trim().split(/\s+/); return t.length > 1 ? [...t.slice(1), t[0]].join(" ") : String(s || ""); };
@@ -179,7 +181,7 @@ function groupHtml(g, X, hid) {
     const tel = [p.phone, p.mobile].filter(Boolean).map(String).filter((v, i, a) => a.indexOf(v) === i).join(" / ");
     const pick = boss ? `<td style="white-space:nowrap"><label title="Ziel: dieses Konto bleibt"><input type="radio" name="etd-k-${gk}" data-etdkeep="${gk}|${id}" ${id === keep ? "checked" : ""}> bleibt</label><br><label title="Dieses Konto mit zusammenführen"><input type="checkbox" data-etdwith="${gk}|${id}" ${sel.with.has(id) ? "checked" : ""} ${id === keep ? "disabled" : ""}> mit</label></td>` : "";
     return `<tr${id === keep ? ' class="etd-keep"' : ""}>${pick}<td><b>${esc(nameOf(p))}</b>${id === keep ? ' <span class="pill s-Abgeholt" title="Vorschlag: dieses Konto bleibt (Cardmarket-Name, sonst neues vor altem Konto, dann die meisten Belege)">bleibt</span>' : ""}${(p.firstname || p.lastname) ? `<div class="muted" style="font-size:.8em">Vorname „${esc(p.firstname || "")}“, Nachname „${esc(p.lastname || "")}“</div>` : ""}</td>
-      <td${isOldRef(p.ref) ? "" : dc("ref")}>${isOldRef(p.ref) ? `<span class="pill" title="Konto aus dem alten etron (Referenz IMPORT_EWIN_NO_…), kein Cardmarket-Name">altes etron</span> <span class="muted mono" style="font-size:.75em">${esc(p.ref)}</span>` : p.ref ? esc(p.ref) : '<span class="muted">–</span>'}</td><td${dc("phone")}>${esc(tel) || '<span class="muted">–</span>'}</td><td${dc("email")}>${esc(p.email || "") || '<span class="muted">–</span>'}</td>
+      <td${isOldRef(p.ref) || isNumRef(p.ref) ? "" : dc("ref")}>${isNumRef(p.ref) ? `<span class="muted" title="Kundennummer des neuen etron, kein Cardmarket-Name">Kundennr. ${esc(String(p.ref).trim())}</span>` : isOldRef(p.ref) ? `<span class="pill" title="Konto aus dem alten etron (Referenz IMPORT_EWIN_NO_…), kein Cardmarket-Name">altes etron</span> <span class="muted mono" style="font-size:.75em">${esc(p.ref)}</span>` : p.ref ? esc(p.ref) : '<span class="muted">–</span>'}</td><td${dc("phone")}>${esc(tel) || '<span class="muted">–</span>'}</td><td${dc("email")}>${esc(p.email || "") || '<span class="muted">–</span>'}</td>
       <td>${fmtD(p.create_date)}</td><td class="num">${c ? `${c.so} / ${c.inv} / ${c.pos}` : "…"}</td>
       <td>${app.length ? app.map(a => `<a class="back" href="#kunde-${esc(a.id)}" title="Kunde in der App zeigt auf dieses etron-Konto">${esc(a.name)}</a>`).join(", ") : '<span class="muted">–</span>'}</td>
       <td class="mono">${id}${u ? ` <a class="back" href="${esc(u)}" target="_blank" rel="noopener">öffnen ↗</a>` : ""}</td></tr>`; }).join("");
