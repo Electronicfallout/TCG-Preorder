@@ -64,6 +64,20 @@ export function planRibbons(rib0, hand, elig, marked, { noUndo = false } = {}) {
   return { ops, foreign: [...foreign], n: { hand: hand.length, elig: elig.length, setHand: W.setHand.length, setAuto: W.setAuto.length, undoAuto: W.undoAuto.length, dropHand: W.dropHand.length, foreign: foreign.size } };
 }
 
+// Webshop-Kategorien alphabetisch (Tommy, 11.12.): etron sortiert nach „Reihenfolge“ (sequence), dann Name.
+// Neue Kategorien bekommen eine hohe Nummer und landen hinten. Darum setzt die App je Ebene (gleiche Oberkategorie)
+// die Reihenfolge 10, 20, 30 … nach dem Namen. Ergebnis: Liste { seq, ids } nur für geänderte Kategorien.
+const catKey = n => String(n || "").trim().replace(/^[^0-9A-Za-zÄÖÜäöüß]+/, "");
+export function planCatOrder(cats) {
+  const by = new Map(); for (const k of cats) { const p = k.parent || 0; if (!by.has(p)) by.set(p, []); by.get(p).push(k); }
+  const want = new Map();
+  for (const list of by.values()) {
+    list.sort((a, b) => catKey(a.name).localeCompare(catKey(b.name), "de", { sensitivity: "base", numeric: true }) || a.id - b.id);
+    list.forEach((k, i) => { const seq = (i + 1) * 10; if (+k.sequence !== seq) { if (!want.has(seq)) want.set(seq, []); want.get(seq).push(k.id); } });
+  }
+  return [...want.entries()].map(([seq, ids]) => ({ seq, ids }));
+}
+
 // ---------- etron
 const WS = { busy: false, res: null, err: "", cats: null, catsErr: "" };
 export function wsCfg(X) { return { on: true, cats: null, last: "", ...(X.config()?.webshop || {}) }; }
@@ -119,8 +133,20 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
       try { await X.ewCall(c, "POST", "/call/product.template/write", null, { ids, args: [op.vals], kwargs: {} }); done += ids.length; }
       catch (e) { errs.push(String(e.message || e).slice(0, 160)); }
     }
-    X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
-    WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length };
+    // Kategorien alphabetisch sortieren (je Ebene)
+    let catMoved = 0, catErr = "";
+    try {
+      const rows = await call(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id", "sequence"], limit: 2000 });
+      const co = planCatOrder(rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id), sequence: +r.sequence || 0 })));
+      catMoved = co.reduce((n, o) => n + o.ids.length, 0);
+      if (rows.length >= 2000) { catErr = "zu viele Kategorien, nicht sortiert"; catMoved = 0; }
+      else if (!dry) for (const o of co) for (const ids of chunks(o.ids, 200)) {
+        try { await X.ewCall(c, "POST", "/call/product.public.category/write", null, { ids, args: [{ sequence: o.seq }], kwargs: {} }); }
+        catch (e) { catErr = String(e.message || e).slice(0, 160); }
+      }
+    } catch (e) { catErr = "nicht lesbar: " + String(e.message || e).slice(0, 160); }
+    X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}, Kategorien umsortiert ${catMoved}${catErr ? " (Fehler: " + catErr + ")" : ""}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
+    WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length, catMoved, catErr };
     if (!dry && !errs.length) await X.writeConfig("webshop", { ...cfg, last: today() });
     return WS.res;
   } catch (e) { WS.err = String(e.message || e); X.dlog("WARN", "Webshop vorbestellbar: " + WS.err); return null; }
@@ -147,12 +173,14 @@ export function webshopPanel(X) {
   const add = WS.cats && canEdit ? `<select id="ws-add"><option value="">Kategorie hinzufügen …</option>${WS.cats.filter(k => !(sel || []).some(s => +s.id === k.id)).map(k => `<option value="${k.id}">${esc(k.full)}</option>`).join("")}</select>` : canEdit ? `<button id="ws-cats" class="sm">Kategorien ändern</button>` : "";
   const res = r ? `<div class="note ${r.errs.length ? "bad" : ""}" style="margin-top:8px"><b>${r.dry ? "Vorschau" : "Abgleich"} ${esc(r.at)}</b>: ${r.n.hand} Artikel mit „Verkauf fortsetzen“/Vorbestellung, ${r.n.elig} ausverkauft + beim Händler bestellt in ${r.cats} Kategorien.<br>
       ${r.ops.length ? r.ops.map(o => `${r.dry ? "würde" : "✓"} ${esc(o.why)}: <b>${o.count}</b>`).join("<br>") : "Alles aktuell, nichts zu ändern."}
+      <br>Webshop-Kategorien alphabetisch: ${r.catErr ? `<span class="bad">Fehler: ${esc(r.catErr)}</span>` : r.catMoved ? `${r.dry ? "würde" : "✓"} <b>${r.catMoved}</b> umsortieren` : "schon richtig sortiert"}
       ${r.n.foreign ? `<br>${r.n.foreign} Artikel haben ein anderes Band (z. B. „Sale“) und bleiben unverändert.` : ""}
       ${r.errs.length ? `<br>Fehler: ${r.errs.map(esc).join("<br>")}` : ""}</div>` : "";
   return `<div class="panel"><h2>Webshop: „vorbestellbar“</h2>
     <p class="muted">Im etron-Webshop steht unter dem Preis grün „lagernd“ oder rot „nicht lagernd“. Artikel, die man trotzdem bestellen kann, zeigen orange „vorbestellbar“:</p>
     <ul class="muted"><li>Artikel mit „Nicht vorrätig: Verkauf fortsetzen“ (von Hand gesetzt) oder etron-Vorbestellartikel, in jeder Kategorie.</li>
       <li>Artikel aus den Kategorien unten, die ausverkauft und beim Händler bestellt sind: Die App setzt „Verkauf fortsetzen“ selbst und nimmt es nach dem Wareneingang wieder weg.</li></ul>
+    <p class="muted">Außerdem sortiert der Abgleich die Webshop-Kategorien alphabetisch, jede Ebene für sich. Neue Kategorien sind spätestens am nächsten Tag richtig einsortiert.</p>
     <p class="muted">Läuft einmal täglich automatisch beim Öffnen der App${cfg.last ? ` (zuletzt ${esc(cfg.last.split("-").reverse().join("."))})` : ""}. Kommt Ware rein, zeigt der Shop sofort grün „lagernd“.</p>
     <div class="row" style="gap:6px;flex-wrap:wrap"><b>Kategorien:</b> ${catsHtml} ${add}</div>
     ${WS.catsErr ? `<div class="note bad">${esc(WS.catsErr)}</div>` : ""}
