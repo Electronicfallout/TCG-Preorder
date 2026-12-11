@@ -134,18 +134,19 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
       catch (e) { errs.push(String(e.message || e).slice(0, 160)); }
     }
     // Kategorien alphabetisch sortieren (je Ebene)
-    let catMoved = 0;
+    let catMoved = 0, catErr = "";
     try {
       const rows = await call(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id", "sequence"], limit: 2000 });
       const co = planCatOrder(rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id), sequence: +r.sequence || 0 })));
       catMoved = co.reduce((n, o) => n + o.ids.length, 0);
-      if (!dry) for (const o of co) for (const ids of chunks(o.ids, 200)) {
+      if (rows.length >= 2000) { catErr = "zu viele Kategorien, nicht sortiert"; catMoved = 0; }
+      else if (!dry) for (const o of co) for (const ids of chunks(o.ids, 200)) {
         try { await X.ewCall(c, "POST", "/call/product.public.category/write", null, { ids, args: [{ sequence: o.seq }], kwargs: {} }); }
-        catch (e) { errs.push("Kategorien: " + String(e.message || e).slice(0, 160)); }
+        catch (e) { catErr = String(e.message || e).slice(0, 160); }
       }
-    } catch (e) { errs.push("Kategorien nicht lesbar: " + String(e.message || e).slice(0, 160)); }
-    X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}, Kategorien umsortiert ${catMoved}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
-    WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length, catMoved };
+    } catch (e) { catErr = "nicht lesbar: " + String(e.message || e).slice(0, 160); }
+    X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}, Kategorien umsortiert ${catMoved}${catErr ? " (Fehler: " + catErr + ")" : ""}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
+    WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length, catMoved, catErr };
     if (!dry && !errs.length) await X.writeConfig("webshop", { ...cfg, last: today() });
     return WS.res;
   } catch (e) { WS.err = String(e.message || e); X.dlog("WARN", "Webshop vorbestellbar: " + WS.err); return null; }
@@ -172,7 +173,7 @@ export function webshopPanel(X) {
   const add = WS.cats && canEdit ? `<select id="ws-add"><option value="">Kategorie hinzufügen …</option>${WS.cats.filter(k => !(sel || []).some(s => +s.id === k.id)).map(k => `<option value="${k.id}">${esc(k.full)}</option>`).join("")}</select>` : canEdit ? `<button id="ws-cats" class="sm">Kategorien ändern</button>` : "";
   const res = r ? `<div class="note ${r.errs.length ? "bad" : ""}" style="margin-top:8px"><b>${r.dry ? "Vorschau" : "Abgleich"} ${esc(r.at)}</b>: ${r.n.hand} Artikel mit „Verkauf fortsetzen“/Vorbestellung, ${r.n.elig} ausverkauft + beim Händler bestellt in ${r.cats} Kategorien.<br>
       ${r.ops.length ? r.ops.map(o => `${r.dry ? "würde" : "✓"} ${esc(o.why)}: <b>${o.count}</b>`).join("<br>") : "Alles aktuell, nichts zu ändern."}
-      <br>Webshop-Kategorien alphabetisch: ${r.catMoved ? `${r.dry ? "würde" : "✓"} <b>${r.catMoved}</b> umsortieren` : "schon richtig sortiert"}
+      <br>Webshop-Kategorien alphabetisch: ${r.catErr ? `<span class="bad">Fehler: ${esc(r.catErr)}</span>` : r.catMoved ? `${r.dry ? "würde" : "✓"} <b>${r.catMoved}</b> umsortieren` : "schon richtig sortiert"}
       ${r.n.foreign ? `<br>${r.n.foreign} Artikel haben ein anderes Band (z. B. „Sale“) und bleiben unverändert.` : ""}
       ${r.errs.length ? `<br>Fehler: ${r.errs.map(esc).join("<br>")}` : ""}</div>` : "";
   return `<div class="panel"><h2>Webshop: „vorbestellbar“</h2>
