@@ -1201,13 +1201,13 @@ const EW_ACTIONS = {
       const nm=ids=>ids.map(i=>ewStr(all.find(y=>y.id===i)?.name||("ID "+i),90)).join(", ");
       rows.push({tid:t.id,name:ewStr(t.name,160),code:t.default_code||"",vk:t.list_price||0,old,nw,oldN:nm(old),newN:nm(nw),by:Array.isArray(t.create_uid)?ewStr(t.create_uid[1],60):"",byId:t0(t.create_uid),at:String(t.create_date||"").slice(0,10),active:t.active!==false}); }
     return {rows}; },
-  async tax_fix_apply(c,b){ const its=(b.items||[]).map(x=>({tid:parseInt(x.tid,10),old:(x.old||[]).map(Number),nw:(x.nw||[]).map(Number)})).filter(x=>x.tid>0&&x.nw.length).slice(0,100); const out=[], t0=v=>Array.isArray(v)?v[0]:v;
+  async tax_fix_apply(c,b){ if(!can("fix")) throw new Error("Dafür fehlt das Recht „Korrekturen“ (Einstellungen → Mitarbeiter)."); const its=(b.items||[]).map(x=>({tid:parseInt(x.tid,10),old:(x.old||[]).map(Number),nw:(x.nw||[]).map(Number)})).filter(x=>x.tid>0&&x.nw.length).slice(0,100); const out=[], t0=v=>Array.isArray(v)?v[0]:v;
     const T=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",["active","in",[true,false]],["id","in",its.map(x=>x.tid)]],fields:["id","taxes_id"],limit:200}));
     for(const x of its){ const t=T.find(y=>y.id===x.tid); if(!t){ out.push({tid:x.tid,err:"nicht gefunden"}); continue; } const cur=(t.taxes_id||[]).map(t0).sort().join(",");
       if(cur!==[...x.old].sort().join(",")){ out.push({tid:x.tid,skip:"Steuer inzwischen geändert"}); continue; }
       await ewCall(c,"POST","/call/product.template/write",null,{ids:[x.tid],args:[{taxes_id:[[6,0,x.nw]]}],kwargs:{}}); out.push({tid:x.tid,ok:true}); }
     dlog("INFO",`Steuer-Korrektur: ${out.filter(o=>o.ok).length} Artikel geändert`); return {out}; },
-  async art_setfix(c,b){ const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v; const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
+  async art_setfix(c,b){ if(Array.isArray(b.items)&&!can("fix")) throw new Error("Dafür fehlt das Recht „Korrekturen“ (Einstellungen → Mitarbeiter)."); const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v; const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
     const bi=await ewBundle(c); const D=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&","&",A,["name","ilike","display"],["create_date",">=",since+" 00:00:00"]],fields:bi?["id","name","bundle_line_ids"]:["id","name"],limit:60,order:"id"}));
     const items=[]; for(const d of D){ const bom=bi?(d.bundle_line_ids||[]).length>0:ewList(await ewCall(c,"GET","/search_read/mrp.bom",{domain:[["product_tmpl_id","=",d.id]],fields:["id"],limit:1}))[0];
       const bn=artBoosterName(d.name), cands=[...new Set([bn,bn.replace(/\bBooster\b(?!\s*Pack)/i,"Booster Pack")])];
@@ -1217,7 +1217,7 @@ const EW_ACTIONS = {
     const out=[]; for(const it of (b.items||[])){ const tmpl=parseInt(it.tmpl,10), comp=parseInt(it.comp,10), qty=parseInt(it.n,10); if(!(tmpl>0&&comp>0&&qty>1)) continue;
       try{ const r=await EW_ACTIONS.art_bom(c,{tmpl,comp,qty,type:b.type,kind:b.kind}); out.push({tmpl,ok:true,existed:!!r.existed,kindSet:r.kindSet||""}); }catch(e){ out.push({tmpl,err:String(e.message||e).slice(0,160)}); } }
     return {out}; },
-  async art_supfix(c,b){ const id=x=>parseInt(x,10)>0?parseInt(x,10):null, from=id(b.from), to=id(b.to), t0=v=>Array.isArray(v)?v[0]:v, M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
+  async art_supfix(c,b){ if(Array.isArray(b.ids)&&!can("fix")) throw new Error("Dafür fehlt das Recht „Korrekturen“ (Einstellungen → Mitarbeiter)."); const id=x=>parseInt(x,10)>0?parseInt(x,10):null, from=id(b.from), to=id(b.to), t0=v=>Array.isArray(v)?v[0]:v, M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"";
     if(!from||!to||from===to) throw new Error("Bitte falschen und richtigen Lieferanten wählen.");
     const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
     const L=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",from],["create_date",">=",since+" 00:00:00"]],fields:["id","product_tmpl_id","product_code","price"],limit:300,order:"id"}));
@@ -1503,7 +1503,7 @@ const EW_ACTIONS = {
         catch(e){ out.push({id:x.id,err:String(e.message||e).slice(0,200)}); continue; }
         const nt=ch.filter(k=>!(k==="VK"||(k==="EAN"&&w.barcode==null)||(k==="Lief.-Nr."&&lw.product_code==null)||(k==="Min"&&/^Fehler/.test(opCh))));
         if(w.list_price!=null) nt.unshift(`VK ${ewEur(p.list_price)} → ${ewEur(w.list_price)}`);
-        if(nt.length) await ewArtNote(c,tid,"Geändert",nt.join(", ")); }
+        if(nt.length&&!b.noNote) await ewArtNote(c,tid,"Geändert",nt.join(", ")); }
       out.push({id:x.id,name:ewStr(p.name,120),active:p.active!==false,oldVk:p.list_price,newVk:x.vk,oldEk:lineEk,newEk:newLineEk,cost:p.standard_price,stock:+p.qty_available||0,oldEan:String(p.barcode||""),newEan:x.ean,xbc:xb,oldCode:line?String(line.product_code||""):"",newCode:x.code,noLine:!line&&(x.ek!=null||x.ekList!=null),newName:x.name||"",oldDe:df&&(tid in DT)?String(DT[tid]||""):"",newDe:x.deName||"",oldHerst:hf&&(tid in HT)?String(HT[tid]||""):"",newHerst:x.herst||"",opCh,ch,line:!!line,lineCh:Object.keys(lw)}); }
     if(!b.dry) dlog("INFO",`Preisabgleich: ${out.filter(o=>o.ch?.length||o.lineCh?.length).length} Artikel geändert`);
     return {rows:out,xbc:X?X.label:""}; },
@@ -1544,7 +1544,7 @@ const EW_ACTIONS = {
 // vb-v326 (Tommy, 11.12.): etron kennt nur einen Benutzer → wer in der App angemeldet war, steht als interne Notiz (Chatter) am Artikel. Fehler hier brechen nichts ab.
 const ewEur = x => (Math.round((+x||0)*100)/100).toFixed(2).replace(".",",")+" €";
 function artWho(){ try{ const k=staff(), n=staffName(); return k?(n&&n!==k?`${n} (${k})`:k):"unbekannt"; }catch(e){ return "unbekannt"; } }
-async function ewArtNote(c,tid,what,detail){ if(!tid) return; const body=`${what} mit der App von ${artWho()} am ${fmtDate(today())}${detail?": "+String(detail).slice(0,400):""}`;
+async function ewArtNote(c,tid,what,detail){ if(!tid) return; const body=`${what} mit der App von ${artWho()} am ${fmtDate(today())}${detail?": "+String(detail).slice(0,400):""}`; /* reiner Text wie bei der Abholerinnerung (sale.order); Odoo maskiert ihn selbst */
   try{ await ewCall(c,"POST","/call/product.template/message_post",null,{ids:[tid],args:[],kwargs:{body,message_type:"comment",subtype_xmlid:"mail.mt_note"}}); }
   catch(e){ dlog("WARN",`Notiz am Artikel ${tid} nicht gespeichert: ${e.message||e}`); } }
 // vb-v326: welches Recht braucht eine Änderung an einem vorhandenen Artikel (null = „Artikel anlegen“ reicht)
@@ -1555,7 +1555,7 @@ function artOptRight(o){ const k=String(o?.k||""), lab=String(o?.lab||"");
   if((k==="img"||k==="gal")&&/ersetzen/.test(lab)) return "fix";
   return null; }
 async function etronWeb(action, data){ const c=await ewCfg(); if(!c||!c.key||!c.secret||!c.url) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
-  const f=EW_ACTIONS[action]; if(!f) throw new Error("unbekannte Aktion");
+  const f=EW_ACTIONS[action]; if(!f) throw new Error("unbekannte Aktion"); try{ touch(); }catch(e){} /* vb-v326: lange Listen-Läufe melden nicht mitten drin ab */
   try{ return await f(c,data); }catch(e){ dlog("ERROR",`ETRON ${action} FEHLER: ${e.message||e}`); throw e; } }
 // ---------- etron direkt (nur im Programm): Kunden suchen/anlegen, Aufträge anlegen
 // Antwort von create: Zahl, [Zahl] oder {id: Zahl}
@@ -2120,6 +2120,7 @@ function staffPanel(){
 function bindStaff(){
   const f=$("#snew"); if(f) f.onsubmit=async e=>{ e.preventDefault(); const k=$("#snk").value.toUpperCase().trim(), n=$("#snn").value.trim(); if(!k||!n) return;
     if(staffRec(k)) return toast(`Kürzel „${k}“ gibt es schon.`);
+    if(k==="TU"&&Object.keys(S.staff||{}).length&&!isAdmin()) return toast("Das Kürzel TU legt nur Tommy an.");
     if(await write("staff","s-"+k,{id:"s-"+k,kuerzel:k,name:n},"set")){ toast(`${n} (${k}) angelegt`); if(!staff()){ setStaff(k); } } };
   app.querySelectorAll("[data-ssave]").forEach(b=>b.onclick=()=>{ const id=b.dataset.ssave; const n=$("#sn-"+id).value.trim(); if(!n) return toast("Vorname fehlt."); write("staff",id,{name:n}).then(ok=>ok&&toast("Gespeichert")); });
   app.querySelectorAll("[data-spin]").forEach(b=>b.onclick=()=>{ const id=b.dataset.spin, m=S.staff[id]; if(!m) return; if(!isAdmin()&&!(m.kuerzel==="TU"&&staff()==="TU")) return toast("PINs vergibt nur Tommy (TU, mit PIN)."); const cell=b.parentElement;
@@ -2130,8 +2131,9 @@ function bindStaff(){
       if(nv && !/^\d{4,12}$/.test(nv)) return toast("PIN: 4 bis 12 Ziffern.");
       if(await write("staff",id,{pin:nv?await pinHash(m.id,nv):null})){ if(!nv && keepK()===m.kuerzel) try{ localStorage.removeItem(KEEP); }catch(e){} if(nv && staff()===m.kuerzel) setStaff(m.kuerzel,true); toast(nv?"PIN gespeichert":"PIN entfernt"); } }; });
   app.querySelectorAll("[data-sright]").forEach(cb=>cb.onchange=async()=>{ if(!isAdmin()){ cb.checked=!cb.checked; return toast("Rechte vergeben kann nur Tommy (TU, mit PIN)."); }
-    const [id,k]=cb.dataset.sright.split("|"), m=S.staff?.[id]; if(!m) return; const r={...(m.rights||{}),[k]:cb.checked};
-    if(await write("staff",id,{rights:r})){ toast(`${m.name||m.kuerzel}: „${RIGHTS.find(x=>x[0]===k)?.[1]||k}“ ${cb.checked?"freigeschaltet":"entzogen"}`); betaNav(); } else cb.checked=!cb.checked; });
+    const [id,k]=cb.dataset.sright.split("|"), m=S.staff?.[id]; if(!m) return; const r={}; app.querySelectorAll(`[data-sright^="${CSS.escape(id)}|"]`).forEach(x=>{ r[x.dataset.sright.split("|")[1]]=x.checked; x.disabled=true; });
+    const ok=await write("staff",id,{rights:r}); app.querySelectorAll(`[data-sright^="${CSS.escape(id)}|"]`).forEach(x=>x.disabled=false);
+    if(ok){ toast(`${m.name||m.kuerzel}: „${RIGHTS.find(x=>x[0]===k)?.[1]||k}“ ${cb.checked?"freigeschaltet":"entzogen"}`); betaNav(); } else cb.checked=!cb.checked; });
   app.querySelectorAll("[data-sdel]").forEach(b=>b.onclick=()=>{ if(!isAdmin()) return toast("Löschen kann nur Tommy (TU, mit PIN)."); const id=b.dataset.sdel; b.outerHTML=`<button class="sm danger" id="sdok-${id}">Wirklich löschen?</button>`; $("#sdok-"+id).onclick=()=>write("staff",id,{},"delete"); });
 }
 function templatesPanel(){
@@ -3468,7 +3470,7 @@ async function artGwImage(ss){ { const ext=String(S.extOk||""); if(ext&&ext!=="t
   catch(e){ ART.imgErr=`GW-Bild ${ss}: ${e.message||e}`; } dlog("WARN",ART.imgErr); return null; }
 
 function renderArtikel(pid){ pid=pid||null;
-  if(!can(ART.tab==="gw"?"gw":"art")){ app.innerHTML=`<div class="panel"><h1>${ART.tab==="gw"?"Games Workshop":"Artikel anlegen"}</h1><p class="muted">${staffRec()?`Dafür hat ${esc(staffName())} noch kein Recht „${ART.tab==="gw"?"Games Workshop":"Artikel anlegen"}“. Tommy kann es unter Einstellungen → Mitarbeiter freischalten.`:"Bitte zuerst oben rechts anmelden."}</p></div>`; return; }
+  if(!can(ART.tab==="gw"?"gw":"art")){ app.innerHTML=`<div class="panel"><h1>${ART.tab==="gw"?"Games Workshop":"Artikel anlegen"}</h1><p class="muted">${staffRec()?.kuerzel==="TU"&&!staffRec()?.pin?"Bitte zuerst unter Einstellungen → Mitarbeiter für TU eine PIN festlegen.":staffRec()?`Dafür hat ${esc(staffName())} noch kein Recht „${ART.tab==="gw"?"Games Workshop":"Artikel anlegen"}“. Tommy kann es unter Einstellungen → Mitarbeiter freischalten.`:"Bitte zuerst oben rechts anmelden."}</p></div>`; return; }
   if(!etronOn()){ app.innerHTML=`<div class="panel"><h1>Artikel anlegen</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; extCheck().then(v=>v&&render()); return; }
   if(pid!==ART.pid){ ART.pid=pid; ART.f={}; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; const p=S.products[pid];
     if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||"",vk:p.price!=null?String(p.price).replace(".",","):"",release:p.release||"",game:gameOf(p)}); }
@@ -4765,7 +4767,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
         const res=await artCreate(vals,img); if(!res.id) throw new Error("keine Artikel-ID zurück (Vorlage "+res.tmpl+")");
         let note=""; if(ART.f.app){ const a=await artAppProduct(r.name,res,r.vk,{release:r.release||"",supplierOrdered:r.qty}); note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
         r.resId=res.id; if(res.attrSet||res.attrMiss?.length) note+=" ·"+esc(artAttrNote(res));
-        if(r.gw){ const mq=artGwMinQ(r); if(mq!=null&&mq>0){ try{ const pr=await etronCall("art_prices",{supplier:ART.f.supplier||"",items:[{id:res.id,minq:mq}]}); const o=(pr.rows||[])[0]; if(o?.opCh) note+=` · ${esc(o.opCh)}`; }catch(e){ note+=` · <span class="bad">Nachbestellregel: ${esc(e.message||e)}</span>`; } } }
+        if(r.gw){ const mq=artGwMinQ(r); if(mq!=null&&mq>0){ try{ const pr=await etronCall("art_prices",{supplier:ART.f.supplier||"",noNote:true,items:[{id:res.id,minq:mq}]}); const o=(pr.rows||[])[0]; if(o?.opCh) note+=` · ${esc(o.opCh)}`; }catch(e){ note+=` · <span class="bad">Nachbestellregel: ${esc(e.message||e)}</span>`; } } }
         if(isD(r)){ const b=artListBoosterOf(L.rows,r); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
           note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
         r.done=true; r.on=false; r.st=`<span class="ok">✓ angelegt${res.code?" als "+esc(res.code):""}</span>${img?"":` <span class="muted">${r.img?esc(ART.imgErr):"kein Bild gefunden"}</span>`} <a href="${esc(res.link||"")}" target="_blank" rel="noopener">in etron öffnen</a>${note}${artPreBtn(res.id,res.code,r.name,r.vk,r.release)} `; ok++; }
