@@ -3,7 +3,7 @@
 // Cookies werden nie mitgeschickt; Zugangsdaten bringt die App selbst mit (aus der Dropbox).
 // Ab 1.1: heo-Artikelseiten lesen (Seite kurz im Hintergrund öffnen, angezeigte Artikeldaten auslesen, Tab wieder schließen) und heo-Produktbilder laden.
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
-const CM_API = /^https:\/\/api\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+)(\?[^#\s]*)?$/;
+const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+)(\?[^#\s]*)?$/;
 const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
 const HEO_TOKEN = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/(auth\/)?realms\/[a-z0-9-]+\/protocol\/openid-connect\/token$/i;
 const HEO_API = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/([a-z0-9-]+\/)?retailer-api\/v\d+\/(catalog|collections)(\/|\?|$)/i;
