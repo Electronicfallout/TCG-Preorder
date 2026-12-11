@@ -7,7 +7,8 @@
 // - Es werden keine Kundendaten gelesen: nur Artikel, Bestände, Preise und ausgelieferte Mengen.
 
 export const CM_FILE = "cardmarket-zugang.json";
-const API = "https://api.cardmarket.com/ws/v2.0/output.json/";
+// 11.12. abends: Cardmarket antwortet auf api.cardmarket.com mit HTTP 410 „Please switch to https://apiv2.cardmarket.com“
+const API = "https://apiv2.cardmarket.com/ws/v2.0/output.json/";
 const LANG = { EN: 1, FR: 2, DE: 3, ES: 4, IT: 5, JP: 7 };
 const LANG_NAME = { 1: "Englisch", 2: "Französisch", 3: "Deutsch", 4: "Spanisch", 5: "Italienisch", 7: "Japanisch" };
 const COUNTRIES = [[1, "AT"], [7, "DE"]];
@@ -100,7 +101,7 @@ async function cmGet(X, path, params) {
   for (let a = 0; a < 3; a++) {
     const { header } = await oauthHeader(K, url); C.calls++;
     let r; try { r = await X.extSend({ type: "fetch", url, method: "GET", headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
-    if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? "Die Chrome-Erweiterung ist zu alt (ab 1.49 nötig)." : r.error);
+    if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? "Die Chrome-Erweiterung ist zu alt (ab 1.50 nötig)." : r.error);
     if (r.status === 204) return null;
     if (r.status === 429 || r.status >= 500) { await sleep(1500 * (a + 1)); continue; }
     if (r.status === 401) C.halt = true;
@@ -196,7 +197,7 @@ async function loadSales(X, ids) {
 export function renderCardmarket(app, X) {
   const { esc } = X;
   if (!X.etronOn()) { app.innerHTML = `<div class="panel"><h1>Cardmarket</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; X.extCheck().then(v => v && X.rerender()); return; }
-  const ext = X.extVer(), extOld = ext && ext !== "true" && !/^1\.(49|[5-9]\d)|^[2-9]\./.test(ext);
+  const ext = X.extVer(), extOld = ext && ext !== "true" && !/^1\.([5-9]\d)|^[2-9]\./.test(ext);
   if (C.key === null && !C.keyErr && !C.keyBusy) { C.keyBusy = true; cmKey(X).then(() => { C.keyBusy = false; }, e => { C.keyBusy = false; C.keyErr = e.message || String(e); X.rerender(); }); }
   const boss = X.isBoss();
   const rows = C.rows || []; const q = C.q.trim().toLowerCase();
@@ -208,7 +209,7 @@ export function renderCardmarket(app, X) {
     .sort((a, b) => b.qty * b.vk - a.qty * a.vk);
   const nTodo = rows.filter(todo).length;
   const head = `<h1>Cardmarket</h1><p class="sub">Hersteller-Link für die Cardmarket-Synchronisation prüfen und Preise mit gewerblichen Händlern aus Österreich und Deutschland vergleichen. Die App liest bei Cardmarket nur, Preise ändert nur etron.</p>
-    ${extOld ? `<div class="note bad">Für diese Seite braucht die Chrome-Erweiterung Version 1.49 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.49.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
+    ${extOld ? `<div class="note bad">Für diese Seite braucht die Chrome-Erweiterung Version 1.50 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.50.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
     ${C.keyErr ? `<div class="note bad">${esc(C.keyErr)} <details><summary>So legst du die Datei an</summary><p>Im Dropbox-Ordner der App eine Datei <span class="mono">${CM_FILE}</span> mit diesem Inhalt anlegen (Werte aus Cardmarket → Konto → API-Einstellungen, App „Horn of Greed“):</p><pre class="mono">{
   "appToken": "…",
   "appSecret": "…",
