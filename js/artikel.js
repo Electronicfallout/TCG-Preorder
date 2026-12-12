@@ -1,5 +1,6 @@
 // Artikelanlage (etron): Lieferanten-Leser, Prüffeld, Listen, Games Workshop, Preisabgleich.
 // vb-v356: unverändert aus js/app.js herausgelöst (Etappe 0 des Umbaus).
+// Achtung (Kreis-Import mit app.js): oberste Ebene hier darf keine app.js-Werte (S, app, EXTQ …) lesen, nur in Funktionen.
 import { S, $, app, esc, priceOf, fmtPrice, toast, store, staffRec, staffName, NO_GAME, gameOptions, gameOf, relKey, write, render, isoFix, dlog, etronCall, etronOn, extSend, extQueuePoll, EXTQ, extCheck, ewTaxBad, ewTaxGood, heoCfg, heoProf, heoGet, heoMap, heoProduct, paExport, paPair, paDownload, paStatusHtml, n2, can, betaOk, loadXlsx, parseCsv } from './app.js';
 import { APP_VERSION } from './version.js';
 import { norm } from './namen.js';
