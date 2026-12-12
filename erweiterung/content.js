@@ -29,8 +29,11 @@
     const tbl = P.artikelnummer.tr.closest('table'), hk = Object.keys(P).find((x) => /^hersteller$/.test(x));
     const maker = hk ? (P[hk].v.split('\n')[0] || '').trim() : '';
     // Langtext: längster Textblock nach der Tabelle (ohne Fußzeile/Anmeldehinweis)
-    let desc = ''; for (const el of document.querySelectorAll('div,section,article,p,td')) { if (!tbl || el.contains(tbl) || !(tbl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) || el.closest('nav,header,footer,.modal,table')) continue;
+    const noDesc = [...document.querySelectorAll('div,p,td,span,em,i')].some((e) => !e.children.length && /^\(\s*keine beschreibung\s*\)$/i.test((e.textContent || '').trim())); /* 1.55: Burst zeigt „(keine Beschreibung)“ → kein Langtext */
+    let desc = ''; if (!noDesc) for (const el of document.querySelectorAll('div,section,article,p,td')) { if (!tbl || el.contains(tbl) || !(tbl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) || el.closest('nav,header,footer,.modal,table')) continue;
+      /* 1.55 (Tommy, 12.12.: P0044914 bekam „EK … · Marge … / Zur Liste / In etron anlegen“ als Langtext): unsere Leiste/Prüffeld nie lesen */ if (el.closest('[data-vbbox],[data-vbcheck],[data-vbnote]') || el.querySelector('[data-vbbox],[data-vbcheck],[data-vbnote]') || (box && (box.contains(el) || el.contains(box)))) continue;
       const t = (el.innerText || '').replace(/^\s*(Preise nur für Händler sichtbar\.?|Bitte anmelden|Merkliste|Bestellen)\s*$/gim, '').trim(); if (t.length > desc.length && t.length > 40 && !/Impressum|Datenschutz/.test(t)) desc = t; }
+    if (/^\(?\s*keine beschreibung\s*\)?$/i.test(desc.trim())) desc = '';
     // 1.44 (Tommy, 10.12.: Bilder anderer Artikel wie „Bordeaux“ landeten in der Galerie): nur Bilder im Bereich der Artikeltabelle
     // (erster Vorfahr der Tabelle mit Burst-Bildern) und nie Bilder, die auf eine andere Artikelseite verlinken
     const curId = new URLSearchParams(location.search).get('articleid') || '', isUp = (im) => { const a = im.closest('a'); return /\/uploadimg\//.test((a && a.href) || '') || /\/uploadimg\//.test(im.currentSrc || im.src || ''); };
@@ -186,7 +189,7 @@
     if (on && /pegasus\.de$/.test(location.host) && !(document.querySelector('.product-detail-buy') && /Artikelnummer/i.test(document.body.innerText || ''))) { if (box) { box.remove(); box = null; } return; }
     if (!on) { if (box) { box.remove(); box = null; } return; }
     if (box && document.body.contains(box)) return;
-    box = document.createElement('div');
+    box = document.createElement('div'); box.setAttribute('data-vbbox', '1');
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;gap:8px;align-items:stretch;font:14px/1.2 system-ui,sans-serif';
     const mk = (txt, mode, bg) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt;
       b.style.cssText = `padding:10px 14px;border:0;border-radius:8px;background:${bg};color:#fff;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)`;
