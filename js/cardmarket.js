@@ -85,6 +85,10 @@ export function parsePrice(t) { let s = String(t || "").replace(/[€\s]/g, "");
   if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
   else if (s.includes(",")) s = s.replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
   const n = parseFloat(s); return isFinite(n) ? Math.round(n * 100) / 100 : NaN; }
+const EXT_NEED = "1.51";
+// „1.9“ < „1.50“ < „1.51“ < „2.0“ (Teile als Zahlen vergleichen)
+export function verLess(a, b) { const A = String(a).split(".").map(n => parseInt(n, 10) || 0), B = String(b).split(".").map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(A.length, B.length); i++) { if ((A[i] || 0) !== (B[i] || 0)) return (A[i] || 0) < (B[i] || 0); } return false; }
 const eur = v => v == null || isNaN(v) ? "–" : (+v).toFixed(2).replace(".", ",") + " €";
 
 async function cmKey(X, force) {
@@ -222,7 +226,8 @@ async function loadSales(X, ids) {
 export function renderCardmarket(app, X) {
   const { esc } = X;
   if (!X.etronOn()) { app.innerHTML = `<div class="panel"><h1>Cardmarket</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; X.extCheck().then(v => v && X.rerender()); return; }
-  const ext = X.extVer(), extOld = ext && ext !== "true" && !/^1\.([5-9]\d)|^[2-9]\./.test(ext);
+  // Hinweis mit Download, sobald die installierte Erweiterung älter ist als die aktuelle (EXT_NEED); unter 1.50 geht die Seite gar nicht
+  const ext = X.extVer(), extOld = ext && ext !== "true" && verLess(ext, EXT_NEED), extDead = extOld && verLess(ext, "1.50");
   if (C.key === null && !C.keyErr && !C.keyBusy) { C.keyBusy = true; cmKey(X).then(() => { C.keyBusy = false; }, e => { C.keyBusy = false; C.keyErr = e.message || String(e); X.rerender(); }); }
   const boss = X.isBoss();
   const rows = C.rows || []; const q = C.q.trim().toLowerCase();
@@ -234,7 +239,7 @@ export function renderCardmarket(app, X) {
     .sort((a, b) => b.qty * b.vk - a.qty * a.vk);
   const nTodo = rows.filter(todo).length;
   const head = `<h1>Cardmarket</h1><p class="sub">Hersteller-Link für die Cardmarket-Synchronisation prüfen und Preise mit gewerblichen Händlern aus Österreich und Deutschland vergleichen. Die App liest bei Cardmarket nur, Preise ändert nur etron.</p>
-    ${extOld ? `<div class="note bad">Für diese Seite braucht die Chrome-Erweiterung Version 1.50 (jetzt: ${esc(ext)}). <a href="download/erweiterung-1.51.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
+    ${extOld ? `<div class="note${extDead ? " bad" : ""}">${extDead ? "Für diese Seite braucht die Chrome-Erweiterung mindestens Version 1.50" : `Neue Chrome-Erweiterung ${EXT_NEED} verfügbar (u. a. Cardmarket-Anfragezähler)`} (jetzt: ${esc(ext)}). <a href="download/erweiterung-${EXT_NEED}.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
     ${C.keyErr ? `<div class="note bad">${esc(C.keyErr)} <details><summary>So legst du die Datei an</summary><p>Im Dropbox-Ordner der App eine Datei <span class="mono">${CM_FILE}</span> mit diesem Inhalt anlegen (Werte aus Cardmarket → Konto → API-Einstellungen, App „Horn of Greed“):</p><pre class="mono">{
   "appToken": "…",
   "appSecret": "…",
