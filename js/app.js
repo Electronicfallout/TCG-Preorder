@@ -3294,7 +3294,15 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 // vb-v322 (Tommy, 10.12.): „TAP“ im Namen immer als „The Army Painter“ ausschreiben (Cubegolem liefert „TAP - …“)
 const artNameFix = n => String(n||"").replace(/^\s*TAP\s*[-–:]\s*/i,"The Army Painter - ").replace(/^\s*TAP\s+(?=\S)/,"The Army Painter - ");
-async function artScrape(url){ const o=await artScrape0(url); if(o&&o.name) o.name=artNameFix(o.name); return o; }
+// Zubehör-Marken vorne im Namen (Tommy, 12.12.: „Gamegenic - Slide Card Cases“, besser über Google zu finden): feste Liste, für alle Lieferanten
+const ART_BRANDS=[["Gamegenic",/game\s*genic/i],["Ultra Pro",/ultra[\s-]*pro\b/i],["Dragon Shield",/dragon\s*shield/i],["Ultimate Guard",/ultimate\s*guard/i]];
+const artBrand = (name,maker) => { for(const t of [maker,name]) for(const [b,re] of ART_BRANDS) if(re.test(String(t||""))) return b; return ""; };
+function artBrandName(name,maker){ const n=String(name||"").replace(/\s+/g," ").trim(), b=artBrand(n,maker); if(!b) return n; const re=ART_BRANDS.find(x=>x[0]===b)[1];
+  const rest=n.replace(re,"").replace(/\s+(by|von)\s*$/i,"").replace(/\s*[-–:|]\s*[-–:|]\s*/g," - ").replace(/\s{2,}/g," ").trim().replace(/^[-–:|]\s*/,"").replace(/\s*[-–:|]$/,"").trim();
+  return rest?`${b} - ${rest}`:n; }
+async function artScrape(url){ const o=await artScrape0(url); if(o&&o.name) o.name=artBrandName(artNameFix(o.name),o.maker);
+  /* Attribute (Alter/Spieler/Dauer) nur für Brettspiele (Tommy, 11.12./12.12.): Zubehör und TCG bekommen keine */ if(o&&Array.isArray(o.attrs)&&o.attrs.length&&(o.board===false||artBrand(o.name,o.maker))) o.attrs=[];
+  return o; }
 async function artScrape0(url){ let r;
   // vb-v256: heo-Artikel zuerst über die heo-API (wenn ein Zugang gespeichert ist), sonst wie bisher die heo-Seite lesen
   if(isHeo(url)&&!isAmigo(url)){ const nr=decodeURIComponent((String(url).match(/\/product\/([^/?#]+)/i)||["",""])[1]); let c=null; try{ c=await heoCfg(); }catch(e){}
@@ -3901,7 +3909,7 @@ async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="tru
   return pick(await ask(r.wotcEan||r.ean)) || pick(await ask(words(r.name).filter(w=>w!=="the").join(" "))); }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
-  v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
+  v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext",String(v.name||"").length>100&&`Name zu lang (${String(v.name).length}/100 Zeichen, Anybill)`].filter(Boolean); }
 function artVals(f){ const vk=priceOf(f.vk), ekList=priceOf(f.ekList), disc=priceOf(f.disc); let ek=priceOf(f.ek); if(ek==null&&ekList!=null) ek=r2(ekList*(1-(disc||0)/100));
   return { ...(parseInt(f.minQty,10)>1?{minQty:parseInt(f.minQty,10)}:{}), ...(f.note?{note:String(f.note).slice(0,300)}:{}), ...(f.imgOn!==false&&Array.isArray(f.imgs)&&f.imgs.length>1?{imgs:f.imgs.slice(0,12)}:{}), name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), mfr:String(f.mfrNo||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
   imgReplace:!!ART.f.imgRepl&&can("fix"), supRepl:!!ART.supRepl&&can("fix"), publish:!!ART.f.publish, oos:!!ART.f.oos&&betaOk(), supplier:ART.f.supplier||"", resp:ART.f.resp||"", respName:ART.f.respName||"", maker:String(f.maker||"").trim(), categ:ART.f.categ==="auto"?artCategFor(f.name||"",f.maker):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:[ART.f.pub,ART.f.pub2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","), type:ART.f.type||"product", attrs:Array.isArray(f.attrs)?f.attrs:[], map:artMap() }; }
@@ -4676,7 +4684,7 @@ function artSupReFor(u){ return isBurst(u)?/\bburst\b/i:isAmigo(u)?/amigo/i:isAs
 /* vb-v323: Zeilen, deren Link zu einem anderen Lieferanten gehört als oben gewählt → Anlegen/Übernehmen sperren */
 function artSupClash(rows){ const sel=String(ART.f.supplier||""); const bad=[]; for(const r of rows){ if(!r.url) continue; const id=artSupIdFor(r.url); if(id==null){ if(!(ART.lists?.sup||[]).length) bad.push({r,why:"Lieferantenliste noch nicht geladen"}); continue; } if(String(id)!==sel&&!artSupReFor(r.url)?.test(artSupName())) bad.push({r,id}); } return bad; }
 function artSupClashMsg(bad){ if(!bad.length) return ""; const nm=id=>((ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>String(x.id)===String(id))?.name)||"?"; const ex=bad.find(b=>b.id!=null); return `Achtung: ${bad.length} Zeile(n) gehören laut Link ${ex?`zu „${nm(ex.id)}“`:"zu einem anderen Lieferanten"}, oben gewählt ist „${artSupName()}“. Bitte oben den richtigen Lieferanten wählen (bei gemischten Links die Liste je Lieferant aufteilen).`; }
-function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),bf:/^Blackfire/.test(kind),asm:/^Asmodee/.test(kind),rows:rows.map(r=>({...r,on:r.on!==false,st:r.st||""})),checked:false};
+function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),bf:/^Blackfire/.test(kind),asm:/^Asmodee/.test(kind),rows:rows.map(r=>({...r,...(r.name?{name:artBrandName(r.name,r.maker)}:{}),on:r.on!==false,st:r.st||""})),checked:false}; /* Zubehör-Marke vorne (Tommy, 12.12.) */
   if(ART.L.bf) for(const r of ART.L.rows){ const n=artListDispN(r.name); if(n>1&&r.dispN==null) r.dispN=n; } /* vb-v331 (Tommy 11.12., Naruto): Blackfire-Displays „(24 Packs)“ als Set aus N Einheiten (Booster/Deck/Double Pack), vorher Einzelartikel */ if(/^Blackfire/.test(kind)) artPickSup(/blackfire/i); if(/^Asmodee/.test(kind)) artPickSup(/asmodee/i); if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
   if(/^heo/.test(kind)) setTimeout(()=>$("#artl-det")?.click(),300); }
