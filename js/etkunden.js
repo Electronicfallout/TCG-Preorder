@@ -75,7 +75,7 @@ async function load(X) {
   const c = await X.ewCfg(); if (!c) throw new Error("etron-Zugang fehlt (Einstellungen → etron-Schnittstelle).");
   D.base = String(c.url || "").trim().replace(/\/+$/, "").replace(/\/api\/.*$/, "");
   const fg = await X.ewCall(c, "POST", "/call/res.partner/fields_get", null, { args: [], kwargs: { attributes: ["type"] } }); const F = fg?.result ?? fg ?? {};
-  const want = ["id", "name", "firstname", "lastname", "ref", "phone", "mobile", "email", "create_date"].filter(k => F[k]);
+  const want = ["id", "name", "firstname", "lastname", "ref", "phone", "mobile", "email", "street", "zip", "city", "country_id", "create_date"].filter(k => F[k]);
   const dom = [["is_company", "=", false], ["parent_id", "=", false]]; // keine Firmen, keine Lieferadressen/Ansprechpartner
   if (F.supplier_rank && F.customer_rank) dom.push("|", ["supplier_rank", "=", 0], ["customer_rank", ">", 0]); // reine Lieferanten nicht (Kunden mit Ankauf schon)
   if (F.partner_share) dom.push(["partner_share", "=", true]); // keine internen Benutzer (Mitarbeiter)
@@ -85,7 +85,7 @@ async function load(X) {
     const r = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner", { domain: [...dom, ["id", ">", last]], fields: want, limit: 1000, order: "id" }));
     out.push(...r); if (!r.length) break; last = +r[r.length - 1].id; }
   if (D.stop) throw new Error("Abgebrochen.");
-  D.list = out; D.byId = new Map(out.map(p => [+p.id, p]));
+  D.byId = new Map(out.map(p => [+p.id, p])); D.list = [...D.byId.values()]; // doppelt gelieferte Datensätze nur einmal
   D.busy = `Suche doppelte Konten unter ${out.length} Kunden …`; X.rerender(); await new Promise(r => setTimeout(r, 30));
   D.pairs = findPairs(out); D.cnt = null; D.sel = {};
   await counts(X, c); D.sel = {}; if (D.stop) { D.cnt = null; throw new Error("Abgebrochen."); }
@@ -110,6 +110,26 @@ const selOf = (g) => { const k = hideKey(g.ids); let s = D.sel[k]; if (!s) { con
 // Referenz, die nach dem Zusammenführen im Ziel steht: eigene echte des Ziels, sonst die erste echte eines anderen Kontos
 export function refAfter(ids, keep, byId) { const k = String(byId.get(keep)?.ref || "").trim(); if (cmRef(k)) return k;
   return (ids.map(id => byId.get(id)?.ref).find(r => cmRef(r)) || "").trim(); }
+// vb-v345 (Tommy 12.12.): bei zwei verschiedenen Cardmarket-Namen Merkmale vergleichen (Adresse, Telefon, E-Mail, PLZ/Ort)
+// Straße inkl. Hausnummer (norm() würde Ziffern entfernen): „Hauptstraße 5“ = „Hauptstr. 5“, aber ≠ „Hauptstr. 7“
+const strK = s => String(s || "").toLowerCase().replace(/ß/g, "ss").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/strasse\b|str\./g, "str").replace(/[^a-z0-9]/g, "");
+export const addrKey = p => { const st = strK(p?.street), z = String(p?.zip || "").replace(/\s+/g, ""); return st && z ? st + "|" + z : ""; };
+export const placeKey = p => String(p?.zip || "").replace(/\s+/g, "") || norm(p?.city).replace(/\s+/g, "");
+const telsOf = p => [...new Set([telKey(p?.phone), telKey(p?.mobile)].filter(Boolean))];
+// je Merkmal: "ja" (alle angegeben und gleich), "nein" (angegeben, aber verschieden), "?" (fehlt bei einem Konto)
+export function traits(ids, byId) {
+  const P = ids.map(id => byId.get(id) || {});
+  const one = f => { const v = P.map(f); if (v.some(x => !x)) return "?"; return v.every(x => x === v[0]) ? "ja" : "nein"; };
+  const tel = (() => { const v = P.map(telsOf); if (v.some(x => !x.length)) return "?"; return v.every(x => x.some(t => v[0].includes(t))) ? "ja" : "nein"; })();
+  const t = { addr: one(addrKey), tel, mail: one(p => mailKey(p.email)), place: one(placeKey) };
+  t.same = t.addr === "ja" || t.tel === "ja" || t.mail === "ja";
+  return t;
+}
+// Konten mit (verschiedenen) echten Cardmarket-Namen
+export const cmIds = (ids, byId) => { const seen = new Map(); for (const id of ids) { const r = cmRef(byId.get(id)?.ref); if (r && !seen.has(r)) seen.set(r, id); } return [...seen.values()]; };
+const TR = [["addr", "Straße + PLZ"], ["tel", "Telefon"], ["mail", "E-Mail"], ["place", "PLZ/Ort"]];
+const trText = t => TR.map(([k, l]) => `${l} ${t[k] === "ja" ? "✓" : t[k] === "nein" ? "✗" : "?"}`).join(" · ");
+const verdict = t => t.same ? "wahrscheinlich dieselbe Person (2 Cardmarket-Konten)" : "vermutlich verschiedene Personen";
 // Warum (noch) nicht zusammenführen? leer = ok
 export function mergeBlock(ids, keep, byId) { if (!ids.includes(keep)) return "Ziel fehlt";
   if (ids.length < 2) return "mindestens 2 Konten anhaken"; if (ids.length > 3) return "etron führt höchstens 3 Konten auf einmal zusammen";
@@ -174,18 +194,19 @@ function searchTerm(ids, keep) { const kp = D.byId.get(keep) || {}; if (String(k
 function groupHtml(g, X, hid) {
   const boss = X.isBoss(), sel = selOf(g), gk = hideKey(g.ids), keep = sel.keep, wIds = g.ids.filter(id => sel.with.has(id)), block = mergeBlock(wIds, keep, D.byId);
   const { esc } = X, refs = [...new Set(wIds.map(id => cmRef(D.byId.get(id)?.ref)).filter(Boolean))];
-  const val = (id, k) => String(D.byId.get(id)?.[k] || "").trim(); const diff = k => new Set(g.ids.map(id => k === "phone" ? telKey(val(id, "phone") || val(id, "mobile")) : k === "ref" ? cmRef(val(id, "ref")) : val(id, k).toLowerCase()).filter(Boolean)).size > 1;
+  const val = (id, k) => String(D.byId.get(id)?.[k] || "").trim(); const diff = k => new Set(g.ids.map(id => k === "phone" ? telKey(val(id, "phone") || val(id, "mobile")) : k === "ref" ? cmRef(val(id, "ref")) : k === "addr" ? addrKey(D.byId.get(id)) : val(id, k).toLowerCase()).filter(Boolean)).size > 1;
   const dc = k => diff(k) ? ' class="etd-diff" title="unterscheidet sich"' : "";
   const term = searchTerm(g.ids, keep);
   const rows = g.ids.map(id => { const p = D.byId.get(id) || {}, c = D.cnt?.get(id), app = X.appByEtron(id), u = etUrl(X, id);
     const tel = [p.phone, p.mobile].filter(Boolean).map(String).filter((v, i, a) => a.indexOf(v) === i).join(" / ");
     const pick = boss ? `<td style="white-space:nowrap"><label title="Ziel: dieses Konto bleibt"><input type="radio" name="etd-k-${gk}" data-etdkeep="${gk}|${id}" ${id === keep ? "checked" : ""}> bleibt</label><br><label title="Dieses Konto mit zusammenführen"><input type="checkbox" data-etdwith="${gk}|${id}" ${sel.with.has(id) ? "checked" : ""} ${id === keep ? "disabled" : ""}> mit</label></td>` : "";
     return `<tr${id === keep ? ' class="etd-keep"' : ""}>${pick}<td><b>${esc(nameOf(p))}</b>${id === keep ? ' <span class="pill s-Abgeholt" title="Vorschlag: dieses Konto bleibt (Cardmarket-Name, sonst neues vor altem Konto, dann die meisten Belege)">bleibt</span>' : ""}${(p.firstname || p.lastname) ? `<div class="muted" style="font-size:.8em">Vorname „${esc(p.firstname || "")}“, Nachname „${esc(p.lastname || "")}“</div>` : ""}</td>
-      <td${isOldRef(p.ref) || isNumRef(p.ref) ? "" : dc("ref")}>${isNumRef(p.ref) ? `<span class="muted" title="Kundennummer des neuen etron, kein Cardmarket-Name">Kundennr. ${esc(String(p.ref).trim())}</span>` : isOldRef(p.ref) ? `<span class="pill" title="Konto aus dem alten etron (Referenz IMPORT_EWIN_NO_…), kein Cardmarket-Name">altes etron</span> <span class="muted mono" style="font-size:.75em">${esc(p.ref)}</span>` : p.ref ? esc(p.ref) : '<span class="muted">–</span>'}</td><td${dc("phone")}>${esc(tel) || '<span class="muted">–</span>'}</td><td${dc("email")}>${esc(p.email || "") || '<span class="muted">–</span>'}</td>
+      <td${isOldRef(p.ref) || isNumRef(p.ref) ? "" : dc("ref")}>${isNumRef(p.ref) ? `<span class="muted" title="Kundennummer des neuen etron, kein Cardmarket-Name">Kundennr. ${esc(String(p.ref).trim())}</span>` : isOldRef(p.ref) ? `<span class="pill" title="Konto aus dem alten etron (Referenz IMPORT_EWIN_NO_…), kein Cardmarket-Name">altes etron</span> <span class="muted mono" style="font-size:.75em">${esc(p.ref)}</span>` : p.ref ? esc(p.ref) : '<span class="muted">–</span>'}</td><td${dc("phone")}>${esc(tel) || '<span class="muted">–</span>'}</td><td${dc("addr")}>${(() => { const a = [p.street, [p.zip, p.city].filter(Boolean).join(" "), Array.isArray(p.country_id) ? p.country_id[1] : ""].map(x => String(x || "").trim()).filter(Boolean); return a.length ? a.map(esc).join("<br>") : '<span class="muted">–</span>'; })()}</td><td${dc("email")}>${esc(p.email || "") || '<span class="muted">–</span>'}</td>
       <td>${fmtD(p.create_date)}</td><td class="num">${c ? `${c.so} / ${c.inv} / ${c.pos}` : "…"}</td>
       <td>${app.length ? app.map(a => `<a class="back" href="#kunde-${esc(a.id)}" title="Kunde in der App zeigt auf dieses etron-Konto">${esc(a.name)}</a>`).join(", ") : '<span class="muted">–</span>'}</td>
       <td class="mono">${id}${u ? ` <a class="back" href="${esc(u)}" target="_blank" rel="noopener">öffnen ↗</a>` : ""}</td></tr>`; }).join("");
-  const warn = [refs.length > 1 ? `<div class="note bad">Verschiedene Cardmarket-Namen (${refs.length}): ins Feld „Referenz“ passt nur einer. Beim Zusammenführen bleibt nur „${esc(refAfter(wIds, keep, D.byId))}“, die anderen gehen verloren und die Sync-Software findet deren Aufträge nicht mehr. Bitte vorher prüfen.</div>` : "",
+  const ci = cmIds(wIds, D.byId), tr = ci.length > 1 ? traits(ci, D.byId) : null;
+  const warn = [tr ? `<div class="note ${tr.same ? "ok" : "bad"}" style="margin-bottom:4px"><b>${verdict(tr)}</b> · Merkmale der Konten mit Cardmarket-Namen: ${trText(tr)}</div>` : "", refs.length > 1 ? `<div class="note bad">Verschiedene Cardmarket-Namen (${refs.length}): ins Feld „Referenz“ passt nur einer. Beim Zusammenführen bleibt nur „${esc(refAfter(wIds, keep, D.byId))}“, die anderen gehen verloren und die Sync-Software findet deren Aufträge nicht mehr. Bitte vorher prüfen.</div>` : "",
     !String(D.byId.get(keep)?.ref || "").trim() && g.ids.some(id => isOldRef(D.byId.get(id)?.ref)) ? `<p class="muted" style="font-size:.85em">Das bleibende Konto hat keinen Cardmarket-Namen: etron übernimmt beim Zusammenführen die Referenz „IMPORT_EWIN_NO_…“ des alten Kontos ins leere Feld. Mit dem Knopf „Zusammenführen“ leert die App sie danach selbst, sonst bitte in etron leeren.</p>` : "",
     g.ids.length > 3 ? `<div class="note">etron führt höchstens 3 Konten auf einmal zusammen: in zwei Schritten, jedes Mal das Konto „bleibt“ als Ziel wählen.</div>` : "",
     !boss && g.ids.some(id => id !== keep && X.appByEtron(id).length) ? `<p class="muted" style="font-size:.85em">Nach dem Zusammenführen in der App beim verlinkten Kunden die etron-Nr. auf ${keep} ändern (das alte Konto gibt es dann nicht mehr).</p>` : ""].join("");
@@ -193,7 +214,7 @@ function groupHtml(g, X, hid) {
     <div class="row" style="gap:6px">${term ? `<button class="sm" data-etdcopy="${esc(term)}" title="Kopiert „${esc(term)}“ und öffnet die etron-Kontaktliste: dort mit Strg+V suchen, Konten anhaken, Aktion → Zusammenführen">„${esc(term)}“ kopieren + Kontakte öffnen</button>` : ""}
     ${boss ? `<button class="sm pri" data-etdmerge="${gk}" ${block || D.merging || D.busy ? "disabled" : ""} title="${esc(block || "Kontakte in etron zusammenführen: das Konto „bleibt“ bleibt, die angehakten anderen löscht etron, alle Belege wandern mit")}">${D.merging === gk ? "Führe zusammen …" : `Zusammenführen (${wIds.length})`}</button>` : ""}
     <button class="sm" data-etdhide="${hideKey(g.ids)}">${hid ? "Wieder anzeigen" : "Kein Doppel"}</button></div></div>
-    <div class="tablebox"><table><thead><tr>${boss ? "<th>Auswahl</th>" : ""}<th>Name</th><th>Referenz (Cardmarket)</th><th>Telefon</th><th>E-Mail</th><th>angelegt</th><th title="Aufträge / Rechnungen / Kassenbelege">Auftr. / Rechn. / Kasse</th><th>in der App</th><th>etron-Nr.</th></tr></thead><tbody>${rows}</tbody></table></div>${warn}</div>`;
+    <div class="tablebox"><table><thead><tr>${boss ? "<th>Auswahl</th>" : ""}<th>Name</th><th>Referenz (Cardmarket)</th><th>Telefon</th><th>Adresse</th><th>E-Mail</th><th>angelegt</th><th title="Aufträge / Rechnungen / Kassenbelege">Auftr. / Rechn. / Kasse</th><th>in der App</th><th>etron-Nr.</th></tr></thead><tbody>${rows}</tbody></table></div>${warn}</div>`;
 }
 
 export function renderEtKunden(app, X) {
@@ -231,7 +252,8 @@ export function renderEtKunden(app, X) {
   app.querySelectorAll("[data-etdmerge]").forEach(b => b.onclick = async () => { const k = b.dataset.etdmerge, g = grp(k); if (!g || D.merging || D.busy || !X.isBoss()) return; const s = selOf(g), ids = g.ids.filter(id => s.with.has(id));
     if (mergeBlock(ids, s.keep, D.byId)) return; const kp = D.byId.get(s.keep) || {}, del = ids.filter(id => id !== s.keep);
     const rs = [...new Map(ids.map(id => String(D.byId.get(id)?.ref || "").trim()).filter(r => cmRef(r)).map(r => [cmRef(r), r])).values()], ra = refAfter(ids, s.keep, D.byId);
-    const msg = `${rs.length > 1 ? `ACHTUNG: verschiedene Referenzen (${rs.join(", ")}). Danach steht nur „${ra}“ im Konto, die anderen gehen verloren.\n\n` : ""}In etron zusammenführen?\n\nBLEIBT: ${nameOf(kp)} (Nr. ${s.keep})${cmRef(kp.ref) ? ", Cardmarket: " + kp.ref : ""}\n\nWird GELÖSCHT, Aufträge/Rechnungen/Kassenbelege wandern zum Konto oben:\n${del.map(id => "• " + nameOf(D.byId.get(id) || {}) + " (Nr. " + id + ")").join("\n")}\n\nDas lässt sich nicht rückgängig machen.`;
+    const ci = cmIds(ids, D.byId), tr = ci.length > 1 ? traits(ci, D.byId) : null;
+    const msg = `${rs.length > 1 ? `ACHTUNG: verschiedene Referenzen (${rs.join(", ")}). Danach steht nur „${ra}“ im Konto, die anderen gehen verloren.\n${tr ? `Merkmale: ${trText(tr)} → ${verdict(tr)}.\n` : ""}\n` : ""}In etron zusammenführen?\n\nBLEIBT: ${nameOf(kp)} (Nr. ${s.keep})${cmRef(kp.ref) ? ", Cardmarket: " + kp.ref : ""}\n\nWird GELÖSCHT, Aufträge/Rechnungen/Kassenbelege wandern zum Konto oben:\n${del.map(id => "• " + nameOf(D.byId.get(id) || {}) + " (Nr. " + id + ")").join("\n")}\n\nDas lässt sich nicht rückgängig machen.`;
     if (!window.confirm(msg)) return;
     D.merging = k; D.err = ""; X.rerender();
     try { const r = await mergeNow(X, ids, s.keep); delete D.sel[k]; X.toast(`Zusammengeführt: ${del.length} Konto${del.length > 1 ? "en" : ""} in Nr. ${s.keep}${r.moved ? `, ${r.moved} App-Kunde(n) umgehängt` : ""}.${r.warn.length ? " Achtung: " + r.warn.join("; ") : ""}`, r.warn.length ? 9000 : 5000); }
