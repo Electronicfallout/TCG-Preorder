@@ -75,7 +75,7 @@ export async function oauthHeader(K, url, nonce, ts) {
 
 // ---------- Zustand der Seite (nur im Speicher; Produkt-IDs der Cardmarket-Suche im localStorage)
 const C = { tab: "link", busy: "", err: "", key: null, keyErr: "", own: "", games: null, field: null, rows: null, neg: [], loadErr: "", q: "",
-  only: "todo", pOnly: "all", sales: null, salesErr: "", sugg: {}, price: {}, stop: false, calls: 0, edit: {}, lang: {}, vkIn: {}, confirm: null, halt: false, keyBusy: false, trunc: false };
+  only: "todo", pOnly: "all", sales: null, salesErr: "", sugg: {}, price: {}, stop: false, calls: 0, edit: {}, lang: {}, vkIn: {}, confirm: null, halt: false, keyBusy: false, trunc: false, ord: null, ordErr: "", ordView: "ship" };
 const PID_KEY = "vb.cm.pid";
 const pidCache = () => { try { return JSON.parse(localStorage.getItem(PID_KEY) || "{}"); } catch (e) { return {}; } };
 const pidSave = (k, v) => { try { const o = pidCache(); o[k] = v; localStorage.setItem(PID_KEY, JSON.stringify(o)); } catch (e) {} };
@@ -85,7 +85,7 @@ export function parsePrice(t) { let s = String(t || "").replace(/[€\s]/g, "");
   if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
   else if (s.includes(",")) s = s.replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
   const n = parseFloat(s); return isFinite(n) ? Math.round(n * 100) / 100 : NaN; }
-const EXT_NEED = "1.51";
+const EXT_NEED = "1.52";
 // „1.9“ < „1.50“ < „1.51“ < „2.0“ (Teile als Zahlen vergleichen)
 export function verLess(a, b) { const A = String(a).split(".").map(n => parseInt(n, 10) || 0), B = String(b).split(".").map(n => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(A.length, B.length); i++) { if ((A[i] || 0) !== (B[i] || 0)) return (A[i] || 0) < (B[i] || 0); } return false; }
@@ -113,7 +113,7 @@ async function cmGetRaw(X, path, params) {
   for (let a = 0; a < 5; a++) {
     const { header } = await oauthHeader(K, url); C.calls++; countCall();
     let r; try { r = await X.extSend({ type: "fetch", url, method: "GET", headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
-    if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? "Die Chrome-Erweiterung ist zu alt (ab 1.50 nötig)." : r.error);
+    if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? `Die Chrome-Erweiterung ist zu alt (bitte Version ${EXT_NEED} einspielen).` : r.error);
     // ab Erweiterung 1.51: echter Tageszähler von Cardmarket (gilt für das ganze Konto, also auch die Sync-Software)
     if (r.hdr) C.hdrSeen = true;
     if (r.hdr) { const n = parseInt(r.hdr["x-request-limit-count"], 10), m = parseInt(r.hdr["x-request-limit-max"], 10); if (n >= 0 || m > 0) C.limit = { n: n >= 0 ? n : null, m: m > 0 ? m : null, at: new Date().toLocaleTimeString("de-AT") }; C.retry = r.hdr["retry-after"] || ""; }
@@ -121,7 +121,7 @@ async function cmGetRaw(X, path, params) {
     if (r.status === 429 || r.status >= 500) { last = r.status; lastTxt = String(r.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300); X.dlog("WARN", `Cardmarket HTTP ${r.status} (${path}): ${lastTxt}`); if (a < 4) { await sleep(2000 * 2 ** a); if (C.stop || !X.isPage()) break; } continue; }
     if (r.status === 401) C.halt = true;
     if (r.status === 401) throw new Error("Cardmarket lehnt den Zugang ab (HTTP 401). Bitte die vier Werte in " + CM_FILE + " prüfen.");
-    if (r.status >= 300) throw new Error(`Cardmarket HTTP ${r.status}: ${String(r.text || "").slice(0, 160)}`);
+    if (r.status >= 300) throw Object.assign(new Error(`Cardmarket HTTP ${r.status}: ${String(r.text || "").slice(0, 160)}`), { status: r.status });
     try { return JSON.parse(r.text); } catch (e) { throw new Error("Cardmarket: unerwartete Antwort"); }
   }
   C.halt = true; throw new Error(`Cardmarket antwortet gerade nicht (HTTP ${last}${last === 429 ? ": zu viele Anfragen, vermutlich fragt die Sync-Software gerade gleichzeitig oder das Tageslimit ist erreicht" : last === 503 ? ": Server ausgelastet" : ""}). ${C.limit ? `Zähler laut Cardmarket: ${C.limit.n ?? "?"} von ${C.limit.m ?? "?"}. ` : ""}${/^\d+$/.test(C.retry || "") ? `Erneut versuchen in ${C.retry} s. ` : ""}Bitte später nochmal.${lastTxt ? ` Cardmarket sagt: „${lastTxt}“` : ""}`);
@@ -247,6 +247,77 @@ async function loadSales(X, ids) {
   return by;
 }
 
+// ---------- Offene Aufträge (Tommy 12.12.): Cardmarket-Bestellung schon versendet/angekommen/storniert, aber im etron-Auftrag
+// fehlt Rechnung, Zahlung oder validierte Lieferung (am Hermes-Abschluss vorbeigelaufen = Altlasten). Nur lesen, nichts ändern.
+// Die Sync-Software schreibt die Cardmarket-Bestellnummer in die Kundenreferenz (client_order_ref, z. B. 1319832775).
+// Die Erweiterung (1.52) gibt von einer Bestellung nur Nummer + Status weiter, keine Käuferdaten.
+export const CM_REF = /^\s*(\d{6,12})\s*$/;
+export const SHIPPED = new Set(["sent", "received", "evaluated", "lost"]);
+const FINAL = new Set(["received", "evaluated", "lost", "cancelled"]); // „versendet“ kann noch angekommen/verloren werden → nicht merken
+const OST_KEY = "vb.cm.ost";
+const ostCache = () => { try { return JSON.parse(localStorage.getItem(OST_KEY) || "{}"); } catch (e) { return {}; } };
+const ostSave = o => { try { localStorage.setItem(OST_KEY, JSON.stringify(o)); } catch (e) {} };
+const ostGet = (ca, ref) => { const v = ca[ref]; if (!v || !v.s) return null; if (v.s === "?" && Date.now() - (v.t || 0) > 7 * 864e5) return null; return v; };
+export const CM_STATE_DE = { bought: "gekauft (nicht bezahlt)", paid: "bezahlt (nicht versendet)", sent: "versendet", received: "angekommen", evaluated: "angekommen", lost: "verloren gemeldet", cancelled: "storniert", "?": "nicht gefunden" };
+const PAID = new Set(["paid", "in_payment", "reversed"]);
+// Was fehlt in etron? mv = Map id → {type, state, pay} (Rechnungen/Gutschriften des Auftrags), pk = Lieferungen des Auftrags [{state, code}]
+export function ordFlags(o, mv, pk) {
+  const posted = (o.inv || []).map(i => mv.get(i)).filter(m => m && m.type === "out_invoice" && m.state === "posted"); // Gutschriften/Entwürfe/stornierte zählen nicht
+  const out = (pk || []).filter(p => p.state !== "cancel" && (!p.code || p.code === "outgoing")); // Retouren zählen nicht
+  const rech = posted.length > 0, bez = rech && posted.every(m => PAID.has(m.pay)), lief = out.length > 0 && out.every(p => p.state === "done");
+  return { rech, bez, lief, noPick: !out.length, ok: rech && bez && lief };
+}
+async function readChunked(X, c, model, field, ids, fields, label) {
+  const R = [];
+  for (let i = 0; i < ids.length; i += 200) { R.push(...X.ewList(await X.ewCall(c, "GET", "/search_read/" + model, { domain: [[field, "in", ids.slice(i, i + 200)]], fields, limit: 5000 })));
+    C.busy = `${label} … ${Math.min(i + 200, ids.length)}/${ids.length}`; X.rerender(); }
+  return R;
+}
+async function loadOrders(X) {
+  C.busy = "etron-Aufträge lesen …"; X.rerender();
+  const c = await X.ewCfg(); if (!c) throw new Error("etron-Zugang fehlt (Einstellungen → etron-Schnittstelle).");
+  { let u = String(c.url || "").trim().replace(/\/+$/, ""); const i = u.indexOf("/api/"); if (i > 0) u = u.slice(0, i); C.base = u; }
+  const so = X.ewList(await X.ewCall(c, "GET", "/search_read/sale.order", { domain: [["client_order_ref", "!=", false], ["state", "in", ["sale", "done"]]], fields: ["id", "name", "client_order_ref", "date_order", "amount_total", "invoice_ids"], limit: 50000 }));
+  const cm = so.map(o => ({ id: +o.id, name: String(o.name || ""), ref: (String(o.client_order_ref || "").match(CM_REF) || [])[1], date: String(o.date_order || "").slice(0, 10), amount: +o.amount_total || 0, inv: (o.invoice_ids || []).map(Number) })).filter(o => o.ref);
+  // Rechnungen und Lieferungen nur zu diesen Aufträgen lesen (in Blöcken), damit nichts abgeschnitten wird
+  const mv = new Map((await readChunked(X, c, "account.move", "id", [...new Set(cm.flatMap(o => o.inv))], ["id", "move_type", "state", "payment_state"], "Rechnungen lesen")).map(m => [+m.id, { type: m.move_type, state: m.state, pay: m.payment_state }]));
+  const pk = new Map(); for (const p of await readChunked(X, c, "stock.picking", "sale_id", cm.map(o => o.id), ["sale_id", "state", "picking_type_code"], "Lieferungen lesen")) { const sid = Array.isArray(p.sale_id) ? +p.sale_id[0] : +p.sale_id; if (!pk.has(sid)) pk.set(sid, []); pk.get(sid).push({ state: p.state, code: p.picking_type_code }); }
+  const todo = cm.map(o => ({ ...o, ...ordFlags(o, mv, pk.get(o.id)) })).filter(o => !o.ok).sort((a, b) => a.date.localeCompare(b.date));
+  const ca = ostCache(); for (const o of todo) { const v = ostGet(ca, o.ref); if (v) { o.cm = v.s; o.merged = v.m || null; } }
+  C.ord = todo; C.ordAll = cm.length; C.ordTrunc = so.length >= 50000;
+}
+async function checkOrders(X, list) {
+  const ca = ostCache(), seen = new Map(); C.err = "";
+  await runAll(X, list, async o => {
+    if (seen.has(o.ref)) { Object.assign(o, seen.get(o.ref)); return; }
+    try { const j = await cmGet(X, "order/" + o.ref); const s = String(j?.order?.state?.state || "").toLowerCase() || "?"; o.cm = s; o.merged = j?.order?.merged || null;
+      // endgültige Zustände merken (spart Anfragen), „nicht gefunden“ 7 Tage; versendet/gekauft/bezahlt jedes Mal neu fragen
+      if (FINAL.has(s) || s === "?") { ca[o.ref] = { s, t: Date.now(), ...(o.merged ? { m: o.merged } : {}) }; ostSave(ca); } }
+    catch (e) { if ([400, 403, 404].includes(e.status)) { o.cm = "?"; ca[o.ref] = { s: "?", t: Date.now() }; ostSave(ca); }
+      else { C.err = e.message || String(e); if (!e.status) C.halt = true; } } // Erweiterung/Zugang fehlt: nicht weiter durch die Liste laufen
+    seen.set(o.ref, { cm: o.cm, merged: o.merged });
+  }, "Cardmarket-Status");
+}
+function ordShown() { const L = C.ord || []; return C.ordView === "cancel" ? L.filter(o => o.cm === "cancelled") : C.ordView === "rest" ? L.filter(o => !o.cm || o.cm === "?" || !(SHIPPED.has(o.cm) || o.cm === "cancelled")) : L.filter(o => SHIPPED.has(o.cm)); }
+function ordHtml(X) {
+  const esc = X.esc, L = C.ord, ext = X.extVer(), extLow = ext && ext !== "true" && verLess(ext, "1.52");
+  const intro = `<div class="note">Hier stehen etron-Aufträge mit Cardmarket-Bestellnummer in der Kundenreferenz, bei denen <b>Rechnung, Zahlung oder validierte Lieferung fehlen</b>, obwohl Cardmarket die Bestellung schon als versendet, angekommen oder storniert führt. Ab „versendet“ braucht jeder Auftrag Rechnung und validierte Lieferung. Bitte den Auftrag über den Link öffnen und mit Hermes abschließen. Die App ändert hier nichts. Auf Cardmarket noch offene Bestellungen (gekauft/bezahlt) werden ausgelassen.</div>`;
+  if (!L) return intro + `<div class="row" style="gap:6px;margin:6px 0"><button class="sm pri" id="cm-ordload" ${C.busy ? "disabled" : ""}>Offene Aufträge aus etron laden</button></div>${C.ordErr ? `<div class="note bad">${esc(C.ordErr)}</div>` : ""}`;
+  const n = s => L.filter(s).length, unk = L.filter(o => !o.cm);
+  const tick = v => v ? `<span style="color:var(--ok)">✓</span>` : `<span class="bad">✗ fehlt</span>`;
+  const S = ordShown();
+  return intro + `<div class="row" style="gap:8px;margin:6px 0;flex-wrap:wrap"><button class="sm" id="cm-ordload" ${C.busy ? "disabled" : ""}>↻ Neu aus etron laden</button>
+    <button class="sm pri" id="cm-ordchk" ${C.busy || !unk.length || extLow ? "disabled" : ""} ${extLow ? `title="Braucht Chrome-Erweiterung 1.52"` : ""}>Cardmarket-Status abfragen (${unk.length})</button>
+    <label class="row" style="gap:4px"><input type="radio" name="cm-ov" value="ship" ${C.ordView === "ship" ? "checked" : ""}> versendet/angekommen (${n(o => SHIPPED.has(o.cm))})</label>
+    <label class="row" style="gap:4px"><input type="radio" name="cm-ov" value="cancel" ${C.ordView === "cancel" ? "checked" : ""}> auf Cardmarket storniert (${n(o => o.cm === "cancelled")})</label>
+    <label class="row" style="gap:4px"><input type="radio" name="cm-ov" value="rest" ${C.ordView === "rest" ? "checked" : ""}> noch offen / ungeprüft / nicht gefunden (${n(o => !o.cm || o.cm === "?" || !(SHIPPED.has(o.cm) || o.cm === "cancelled"))})</label></div>
+    ${C.ordErr ? `<div class="note bad">${esc(C.ordErr)}</div>` : ""}${C.ordTrunc ? `<div class="note bad">Sehr viele Einträge: die Liste kann unvollständig sein.</div>` : ""}
+    <p class="muted" style="font-size:.85em">${C.ordAll} etron-Aufträge mit Cardmarket-Nummer, davon ${L.length} unvollständig. Eine Cardmarket-Anfrage pro Auftrag (nacheinander, ca. 2 s Abstand); angekommene, stornierte und nicht gefundene merkt sich die App.${extLow ? ` <span class="bad">Für den Cardmarket-Status braucht es die Chrome-Erweiterung 1.52 (siehe Hinweis oben).</span>` : ""}</p>
+    <div class="tablebox"><table><thead><tr><th>etron-Auftrag</th><th>Cardmarket-Nr.</th><th>Datum</th><th>Betrag</th><th>Cardmarket</th><th>Rechnung</th><th>Bezahlt</th><th>Lieferung validiert</th></tr></thead><tbody>${S.slice(0, 500).map(o => `<tr>
+      <td>${C.base ? `<a href="${esc(C.base)}/web#id=${o.id}&model=sale.order&view_type=form" target="_blank" rel="noopener">${esc(o.name)}</a>` : esc(o.name)}</td><td class="mono">${esc(o.ref)}</td><td>${esc(o.date.split("-").reverse().join("."))}</td><td>${eur(o.amount)}</td>
+      <td>${o.cm ? esc(CM_STATE_DE[o.cm] || o.cm) + (o.merged ? ` (zusammengelegt mit ${esc(o.merged)})` : "") : `<span class="muted">ungeprüft</span>`}</td><td>${tick(o.rech)}</td><td>${o.rech ? tick(o.bez) : "–"}</td><td>${o.noPick ? `<span class="bad">✗ keine Lieferung</span>` : tick(o.lief)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">${unk.length && C.ordView === "ship" ? "Bitte zuerst den Cardmarket-Status abfragen." : "Keine."}</td></tr>`}</tbody></table></div>${S.length > 500 ? `<p class="muted">${S.length - 500} weitere.</p>` : ""}`;
+}
+
 // ---------- Seite
 export function renderCardmarket(app, X) {
   const { esc } = X;
@@ -265,7 +336,7 @@ export function renderCardmarket(app, X) {
     .sort((a, b) => b.qty * b.vk - a.qty * a.vk);
   const nTodo = rows.filter(todo).length;
   const head = `<h1>Cardmarket</h1><p class="sub">Hersteller-Link für die Cardmarket-Synchronisation prüfen und Preise mit gewerblichen Händlern aus Österreich und Deutschland vergleichen. Die App liest bei Cardmarket nur, Preise ändert nur etron.</p>
-    ${extOld ? `<div class="note${extDead ? " bad" : ""}">${extDead ? "Für diese Seite braucht die Chrome-Erweiterung mindestens Version 1.50" : `Neue Chrome-Erweiterung ${EXT_NEED} verfügbar (u. a. Cardmarket-Anfragezähler)`} (jetzt: ${esc(ext)}). <a href="download/erweiterung-${EXT_NEED}.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
+    ${extOld ? `<div class="note${extDead ? " bad" : ""}">${extDead ? "Für diese Seite braucht die Chrome-Erweiterung mindestens Version 1.50" : `Neue Chrome-Erweiterung ${EXT_NEED} verfügbar (Anfragezähler, Status der Cardmarket-Bestellungen)`} (jetzt: ${esc(ext)}). <a href="download/erweiterung-${EXT_NEED}.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
     ${C.keyErr ? `<div class="note bad">${esc(C.keyErr)} <details><summary>So legst du die Datei an</summary><p>Im Dropbox-Ordner der App eine Datei <span class="mono">${CM_FILE}</span> mit diesem Inhalt anlegen (Werte aus Cardmarket → Konto → API-Einstellungen, App „Horn of Greed“):</p><pre class="mono">{
   "appToken": "…",
   "appSecret": "…",
@@ -273,14 +344,15 @@ export function renderCardmarket(app, X) {
   "accessSecret": "…"
 }</pre><p class="muted">Die Werte nie in einen Chat oder ins Repository kopieren.</p><button class="sm" id="cm-key">Erneut prüfen</button></details></div>` : ""}
     ${catsHtml(X)}
-    <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0"><button class="sm ${C.tab === "link" ? "pri" : ""}" data-cmtab="link">Hersteller-Link${C.rows ? ` (${nTodo})` : ""}</button><button class="sm ${C.tab === "price" ? "pri" : ""}" data-cmtab="price">Preisabgleich</button><button class="sm ${C.tab === "neg" ? "pri" : ""}" data-cmtab="neg">Negativer Bestand${C.rows ? ` (${C.neg.length})` : ""}</button>
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0"><button class="sm ${C.tab === "link" ? "pri" : ""}" data-cmtab="link">Hersteller-Link${C.rows ? ` (${nTodo})` : ""}</button><button class="sm ${C.tab === "price" ? "pri" : ""}" data-cmtab="price">Preisabgleich</button><button class="sm ${C.tab === "neg" ? "pri" : ""}" data-cmtab="neg">Negativer Bestand${C.rows ? ` (${C.neg.length})` : ""}</button><button class="sm ${C.tab === "ord" ? "pri" : ""}" data-cmtab="ord">Offene Aufträge${C.ord ? ` (${ordShown().length})` : ""}</button>
       <button class="sm" id="cm-load" ${C.busy ? "disabled" : ""}>${C.rows ? "↻ Neu aus etron laden" : "Artikel aus etron laden"}</button>
       <input id="cm-q" placeholder="Suchen (Name, Hersteller-Link, Art.-Nr.)" value="${esc(C.q)}" style="min-width:260px">
       ${C.busy ? `<span class="muted">${esc(C.busy)}</span> <button class="sm" id="cm-stop">Stopp</button>` : ""}</div>
     ${C.err ? `<div class="note bad">${esc(C.err)}</div>` : ""}${C.loadErr ? `<div class="note bad">${esc(C.loadErr)}</div>` : ""}
     ${C.trunc ? `<div class="note bad">Mehr als 8000 lagernde Artikel: die Liste ist unvollständig.</div>` : ""}${C.field ? `<p class="muted" style="font-size:.85em">etron-Feld: „${esc(C.field.label)}“ (<span class="mono">${esc(C.field.name)}</span>) · ${rows.length} lagernde Artikel · Cardmarket-Anfragen in dieser Sitzung: ${C.calls}, heute von der App: ${callsToday()}${C.limit ? ` · <b>laut Cardmarket heute ${C.limit.n ?? "?"} von ${C.limit.m ?? "?"}</b> (ganzes Konto inkl. Sync-Software, Stand ${esc(C.limit.at)})` : " (Limit 30.000/Tag, geteilt mit der Sync-Software)"} <button class="sm" id="cm-limit" ${C.busy || C.limitBusy ? "disabled" : ""} title="Eine Konto-Anfrage (keine Marktplatz-Anfrage); braucht Erweiterung 1.51">Zähler abfragen</button>${C.limitErr ? ` <span class="bad">${esc(C.limitErr)}</span>` : ""}</p>` : ""}`;
   let body = "";
-  if (!C.rows) body = `<p class="muted">Lädt alle lagernden Artikel (Bestand &gt; 0) mit Hersteller-Link, VK und EK aus etron.</p>`;
+  if (C.tab === "ord") body = ordHtml(X);
+  else if (!C.rows) body = `<p class="muted">Lädt alle lagernden Artikel (Bestand &gt; 0) mit Hersteller-Link, VK und EK aus etron.</p>`;
   else if (C.tab === "link") body = `<div class="note">Die Sync-Software findet ein Produkt nur, wenn der Name exakt dem Cardmarket-Namen entspricht. Die Cardmarket-Suche ohne Spielangabe sucht nur im Magic-Katalog: Produkte, die es nur bei Yu-Gi-Oh, Pokémon, FaB usw. gibt (z. B. „60 Small Dragon Shield …“), findet sie vermutlich nicht. Mit „Prüfen“ siehst du, ob Cardmarket den Namen in Magic (bzw. im Spiel aus dem Artikelnamen) kennt; „in allen Spielen prüfen“ sucht überall.<br>Auf jeder Cardmarket-Produktseite gibt es außerdem unten rechts den Knopf „📋 Name kopieren“ (Erweiterung 1.49).</div>
     <div class="row" style="gap:8px;margin:6px 0"><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="todo" ${C.only === "todo" ? "checked" : ""}> nur zu erledigen (leer, Link, nicht gefunden)</label><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="all" ${C.only === "all" ? "checked" : ""}> alle lagernden</label>
       <button class="sm" id="cm-chkall" ${C.busy ? "disabled" : ""}>Alle eingetragenen Namen prüfen (${rows.filter(r => r.kind === "name" && !st(r) && match(r)).length})</button></div>
@@ -422,6 +494,9 @@ function bind(app, X) {
   const cs = q("#cm-catsave"); if (cs) cs.onclick = async () => { cs.disabled = true; const ids = [...C.catSel].sort((a, b) => a - b);
     const ok = await X.writeConfig("cardmarket", { ...(X.config()?.cardmarket || {}), cats: ids }); if (ok) { C.catDefault = false; X.toast("Kategorien gespeichert. Bitte „Neu aus etron laden“."); } X.rerender(); };
   const sp = q("#cm-stop"); if (sp) sp.onclick = () => { C.stop = true; };
+  const ol = q("#cm-ordload"); if (ol) ol.onclick = async () => { if (C.busy) return; C.ordErr = ""; try { await loadOrders(X); } catch (e) { C.ordErr = "etron-Aufträge nicht lesbar: " + (e.message || e); } C.busy = ""; X.rerender(); };
+  const oc = q("#cm-ordchk"); if (oc) oc.onclick = () => checkOrders(X, (C.ord || []).filter(o => !o.cm));
+  all('input[name="cm-ov"]').forEach(i => i.onchange = () => { C.ordView = i.value; X.rerender(); });
   const kb = q("#cm-key"); if (kb) kb.onclick = () => { C.keyErr = ""; C.key = null; cmKey(X, true).then(() => X.rerender(), e => { C.keyErr = e.message || String(e); X.rerender(); }); };
   all('input[name="cm-only"]').forEach(i => i.onchange = () => { C.only = i.value; X.rerender(); });
   all('input[name="cm-pon"]').forEach(i => i.onchange = () => { C.pOnly = i.value; X.rerender(); });

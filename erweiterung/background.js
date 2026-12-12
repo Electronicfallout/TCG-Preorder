@@ -3,7 +3,7 @@
 // Cookies werden nie mitgeschickt; Zugangsdaten bringt die App selbst mit (aus der Dropbox).
 // Ab 1.1: heo-Artikelseiten lesen (Seite kurz im Hintergrund öffnen, angezeigte Artikeldaten auslesen, Tab wieder schließen) und heo-Produktbilder laden.
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
-const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+)(\?[^#\s]*)?$/;
+const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+)(\?[^#\s]*)?$/;
 const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
 const HEO_TOKEN = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/(auth\/)?realms\/[a-z0-9-]+\/protocol\/openid-connect\/token$/i;
 const HEO_API = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/([a-z0-9-]+\/)?retailer-api\/v\d+\/(catalog|collections)(\/|\?|$)/i;
@@ -127,7 +127,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   }
   // 1.35: heo Retailer-API, nur lesen: Token holen (POST) und Katalog/Verfügbarkeit/Collections (nur GET). Bestellen geht damit nicht.
   const heoTok = typeof msg.url === 'string' && HEO_TOKEN.test(msg.url) && msg.method === 'POST', heoApi = typeof msg.url === 'string' && HEO_API.test(msg.url) && (msg.method || 'GET') === 'GET';
-  // 1.49: Cardmarket-API (Dedicated App), nur lesen: Spiele, Produktsuche, Angebote zu einem Produkt, eigenes Konto. Keine Artikel anlegen/ändern (Tommy, 11.12.).
+  // 1.49: Cardmarket-API (Dedicated App), nur lesen (1.52: auch Status einer eigenen Bestellung): Spiele, Produktsuche, Angebote zu einem Produkt, eigenes Konto. Keine Artikel anlegen/ändern (Tommy, 11.12.).
   const cmApi = typeof msg.url === 'string' && CM_API.test(msg.url) && (msg.method || 'GET') === 'GET';
   if (!msg || msg.type !== 'fetch' || typeof msg.url !== 'string' || !(ALLOWED_URL.test(msg.url) || heoTok || heoApi || cmApi)) { reply({ error: 'Adresse nicht erlaubt' }); return; }
   const method = ['GET', 'POST', 'PUT'].includes(msg.method) ? msg.method : 'GET';
@@ -136,6 +136,8 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   fetch(msg.url, { method, headers, body: method === 'GET' ? undefined : msg.body, credentials: 'omit', redirect: 'error' })
     // 1.51: bei Cardmarket zusätzlich den Anfragezähler (X-Request-Limit-Count/-Max) und Retry-After zurückgeben
     .then(async (r) => { const o = { status: r.status, text: await r.text() };
+      // 1.52: einzelne Cardmarket-Bestellung (nur lesen) – die Antwort enthält Käuferdaten; an die App geht NUR Bestellnummer + Status
+      if (cmApi && /\/order\/\d+(\?|$)/.test(msg.url) && r.status < 300) { try { const j = JSON.parse(o.text); const od = j && j.order; const st = od && od.state; o.text = JSON.stringify({ order: { idOrder: od ? od.idOrder : null, state: st ? { state: String(st.state || ''), dateSent: st.dateSent || null, dateReceived: st.dateReceived || null, dateCanceled: st.dateCanceled || st.dateCancelled || null } : null, merged: od && /^\d{1,12}$/.test(String(od.wasMergedInto || '')) ? String(od.wasMergedInto) : null } }); } catch (e) { o.text = '{}'; } }
       if (cmApi) { const h = {}; for (const k of ['x-request-limit-count', 'x-request-limit-max', 'retry-after']) { const v = r.headers.get(k); if (v != null) h[k] = String(v).slice(0, 40); } o.hdr = h; }
       reply(o); })
     .catch((e) => reply({ error: String(e && e.message || e) }));
