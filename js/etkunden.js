@@ -87,7 +87,7 @@ async function load(X) {
   if (D.stop) throw new Error("Abgebrochen.");
   D.byId = new Map(out.map(p => [+p.id, p])); D.list = [...D.byId.values()]; // doppelt gelieferte Datensätze nur einmal
   D.busy = `Suche doppelte Konten unter ${out.length} Kunden …`; X.rerender(); await new Promise(r => setTimeout(r, 30));
-  D.pairs = findPairs(out); D.cnt = null; D.sel = {};
+  D.pairs = findPairs(D.list); D.cnt = null; D.sel = {};
   await counts(X, c); D.sel = {}; if (D.stop) { D.cnt = null; throw new Error("Abgebrochen."); }
 }
 // Aufträge, Rechnungen und Kassenbelege je Konto (nur für Konten in Gruppen)
@@ -112,16 +112,21 @@ export function refAfter(ids, keep, byId) { const k = String(byId.get(keep)?.ref
   return (ids.map(id => byId.get(id)?.ref).find(r => cmRef(r)) || "").trim(); }
 // vb-v345 (Tommy 12.12.): bei zwei verschiedenen Cardmarket-Namen Merkmale vergleichen (Adresse, Telefon, E-Mail, PLZ/Ort)
 // Straße inkl. Hausnummer (norm() würde Ziffern entfernen): „Hauptstraße 5“ = „Hauptstr. 5“, aber ≠ „Hauptstr. 7“
-const strK = s => String(s || "").toLowerCase().replace(/ß/g, "ss").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/strasse\b|str\./g, "str").replace(/[^a-z0-9]/g, "");
-export const addrKey = p => { const st = strK(p?.street), z = String(p?.zip || "").replace(/\s+/g, ""); return st && z ? st + "|" + z : ""; };
-export const placeKey = p => String(p?.zip || "").replace(/\s+/g, "") || norm(p?.city).replace(/\s+/g, "");
+const strK = s => String(s || "").toLowerCase().replace(/ß/g, "ss").replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/strasse|str\./g, "str").replace(/gasse|g\.(?=\s*\d)/g, "g").replace(/[^a-z0-9]/g, "");
+const zipK = z => String(z || "").replace(/\D/g, "");
+export const addrKey = p => { const st = strK(p?.street), z = zipK(p?.zip); return st && z ? st + "|" + z : ""; };
 const telsOf = p => [...new Set([telKey(p?.phone), telKey(p?.mobile)].filter(Boolean))];
 // je Merkmal: "ja" (alle angegeben und gleich), "nein" (angegeben, aber verschieden), "?" (fehlt bei einem Konto)
 export function traits(ids, byId) {
   const P = ids.map(id => byId.get(id) || {});
   const one = f => { const v = P.map(f); if (v.some(x => !x)) return "?"; return v.every(x => x === v[0]) ? "ja" : "nein"; };
-  const tel = (() => { const v = P.map(telsOf); if (v.some(x => !x.length)) return "?"; return v.every(x => x.some(t => v[0].includes(t))) ? "ja" : "nein"; })();
-  const t = { addr: one(addrKey), tel, mail: one(p => mailKey(p.email)), place: one(placeKey) };
+  // Telefon: alle Konten über gemeinsame Nummern verbunden (A–B und B–C reicht)
+  const tel = (() => { const v = P.map(telsOf); if (v.some(x => !x.length)) return "?"; const seen = new Set([0]); let grow = true;
+    while (grow) { grow = false; v.forEach((x, i) => { if (!seen.has(i) && [...seen].some(j => x.some(t => v[j].includes(t)))) { seen.add(i); grow = true; } }); } return seen.size === v.length ? "ja" : "nein"; })();
+  // PLZ/Ort: PLZ, wenn alle eine haben, sonst Ort, wenn alle einen haben
+  const place = P.every(p => zipK(p.zip)) ? one(p => zipK(p.zip)) : P.every(p => norm(p.city)) ? one(p => norm(p.city).replace(/\s+/g, "")) : "?";
+  const t = { addr: one(addrKey), tel, mail: one(p => mailKey(p.email)), place };
   t.same = t.addr === "ja" || t.tel === "ja" || t.mail === "ja";
   return t;
 }
@@ -194,7 +199,7 @@ function searchTerm(ids, keep) { const kp = D.byId.get(keep) || {}; if (String(k
 function groupHtml(g, X, hid) {
   const boss = X.isBoss(), sel = selOf(g), gk = hideKey(g.ids), keep = sel.keep, wIds = g.ids.filter(id => sel.with.has(id)), block = mergeBlock(wIds, keep, D.byId);
   const { esc } = X, refs = [...new Set(wIds.map(id => cmRef(D.byId.get(id)?.ref)).filter(Boolean))];
-  const val = (id, k) => String(D.byId.get(id)?.[k] || "").trim(); const diff = k => new Set(g.ids.map(id => k === "phone" ? telKey(val(id, "phone") || val(id, "mobile")) : k === "ref" ? cmRef(val(id, "ref")) : k === "addr" ? addrKey(D.byId.get(id)) : val(id, k).toLowerCase()).filter(Boolean)).size > 1;
+  const val = (id, k) => String(D.byId.get(id)?.[k] || "").trim(); const diff = k => new Set(g.ids.map(id => k === "phone" ? telKey(val(id, "phone") || val(id, "mobile")) : k === "ref" ? cmRef(val(id, "ref")) : k === "addr" ? (p => p.street || p.zip || p.city ? [strK(p.street), zipK(p.zip), norm(p.city), Array.isArray(p.country_id) ? p.country_id[0] : ""].join("|") : "")(D.byId.get(id) || {}) : val(id, k).toLowerCase()).filter(Boolean)).size > 1;
   const dc = k => diff(k) ? ' class="etd-diff" title="unterscheidet sich"' : "";
   const term = searchTerm(g.ids, keep);
   const rows = g.ids.map(id => { const p = D.byId.get(id) || {}, c = D.cnt?.get(id), app = X.appByEtron(id), u = etUrl(X, id);
