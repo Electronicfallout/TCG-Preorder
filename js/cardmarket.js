@@ -193,11 +193,36 @@ async function linkField(X, c) {
   if (!k) throw new Error("Das etron-Feld „Hersteller-Link“ wurde nicht gefunden.");
   C.field = { name: k, label: String(F[k].string || k) }; return C.field;
 }
+// Produktkategorien (Tommy 12.12.): nur TCG + Zubehör abgleichen. Auswahl gilt für alle PCs (config.cardmarket.cats), Unterkategorien inklusive.
+const CAT_DEFAULT = /sammelkart|\btcg\b|trading ?card|magic|pok[eé]mon|one ?piece|lorcana|yu-?gi|riftbound|flesh|star wars unl|digimon|dragon ?ball|zubeh|sleeve|h[üu]llen|deck ?box|binder|ordner|playmat|spielmatt|toploader/i;
+const leaf = n => String(n).split(" / ").pop().trim();
+function catIds(X) { const v = X.config()?.cardmarket?.cats; return Array.isArray(v) ? v.map(Number).filter(n => n > 0) : []; }
+async function loadCats(X) {
+  const c = await X.ewCfg(); const L = X.ewList(await X.ewCall(c, "GET", "/search_read/product.category", { domain: [], fields: ["id", "complete_name", "parent_id"], limit: 3000 }));
+  C.cats = L.map(x => ({ id: +x.id, name: String(x.complete_name || ""), parent: Array.isArray(x.parent_id) ? +x.parent_id[0] : 0 })).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  const known = new Set(C.cats.map(x => x.id)), saved = catIds(X).filter(id => known.has(id)); // in etron gelöschte Kategorien weglassen
+  if (saved.length) C.catSel = new Set(saved);
+  else { const byId = new Map(C.cats.map(x => [x.id, x])), hit = new Set(C.cats.filter(x => CAT_DEFAULT.test(leaf(x.name))).map(x => x.id));
+    // nur die oberste passende Kategorie haken (Unterkategorien kommen automatisch mit)
+    C.catSel = new Set([...hit].filter(id => { for (let p = byId.get(id)?.parent; p; p = byId.get(p)?.parent) if (hit.has(p)) return false; return true; })); C.catDefault = true; }
+}
+function catsHtml(X) {
+  const esc = X.esc, saved = catIds(X);
+  if (!C.cats) return `<details class="cm-cats"><summary>Kategorien: ${saved.length ? `${saved.length} gewählt` : "alle"} </summary><p class="muted">${C.catErr ? `<span class="bad">${esc(C.catErr)}</span> <button class="sm" id="cm-catretry">Erneut laden</button>` : "lädt …"}</p></details>`;
+  const byId = new Map(C.cats.map(x => [x.id, x])), inSel = id => { for (let p = id; p; p = byId.get(p)?.parent) if (C.catSel.has(p)) return true; return false; };
+  const dirty = [...C.catSel].sort().join() !== [...saved].sort().join();
+  return `<details class="cm-cats" ${C.catOpen ? "open" : ""}><summary>Kategorien: ${saved.length ? `${saved.length} gewählt (mit Unterkategorien)` : "alle"}${dirty ? ` <span class="bad">· Auswahl nicht gespeichert</span>` : ""}</summary>
+    <p class="muted" style="font-size:.85em">Nur Artikel aus den gehakten Kategorien werden geladen (Unterkategorien automatisch mit). Gilt für alle PCs.${C.catDefault ? " Vorauswahl nach Namen (TCG, Zubehör …), bitte prüfen und speichern." : ""}</p>
+    <div class="row" style="gap:6px;margin:4px 0"><button class="sm pri" id="cm-catsave" ${dirty ? "" : "disabled"}>Auswahl speichern</button><button class="sm" id="cm-catnone">Alle abwählen</button></div>
+    <div id="cm-catbox" style="max-height:320px;overflow:auto;border:1px solid #ddd;border-radius:6px;padding:6px">${C.cats.map(x => { let d = 0; for (let p = x.parent; p && d < 12; p = byId.get(p)?.parent) d++; const on = C.catSel.has(x.id), inh = !on && inSel(x.parent);
+      return `<label class="row" style="gap:4px;margin-left:${d * 16}px;${inh ? "opacity:.6" : ""}"><input type="checkbox" data-cmcat="${x.id}" ${on || inh ? "checked" : ""} ${inh ? "disabled" : ""}> ${esc(leaf(x.name))}</label>`; }).join("")}</div></details>`;
+}
 async function loadRows(X) {
   const c = await X.ewCfg(); const f = await linkField(X, c);
   const F = ["id", "product_tmpl_id", "name", "default_code", "qty_available", "list_price", "standard_price", "taxes_id", "create_date", f.name];
-  const rows = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", ">", 0], ["type", "=", "product"]], fields: F, limit: 8000 }));
-  const neg = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", "<", 0], ["type", "=", "product"]], fields: ["id", "name", "qty_available", f.name], limit: 500 }));
+  const known = C.cats ? new Set(C.cats.map(x => x.id)) : null, cat = catIds(X).filter(id => !known || known.has(id)), cd = cat.length ? [["categ_id", "child_of", cat]] : [];
+  const rows = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", ">", 0], ["type", "=", "product"], ...cd], fields: F, limit: 8000 }));
+  const neg = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", "<", 0], ["type", "=", "product"], ...cd], fields: ["id", "name", "qty_available", f.name], limit: 500 }));
   const taxIds = [...new Set(rows.flatMap(r => r.taxes_id || []))]; const tax = new Map();
   if (taxIds.length) for (const t of X.ewList(await X.ewCall(c, "GET", "/search_read/account.tax", { domain: [["id", "in", taxIds]], fields: ["id", "amount", "price_include"], limit: 200 }))) tax.set(+t.id, t);
   C.rows = rows.map(r => { const v = r[f.name] === false ? "" : String(r[f.name] ?? "").trim(); const t = (r.taxes_id || []).map(i => tax.get(+i)).find(Boolean);
@@ -229,6 +254,7 @@ export function renderCardmarket(app, X) {
   // Hinweis mit Download, sobald die installierte Erweiterung älter ist als die aktuelle (EXT_NEED); unter 1.50 geht die Seite gar nicht
   const ext = X.extVer(), extOld = ext && ext !== "true" && verLess(ext, EXT_NEED), extDead = extOld && verLess(ext, "1.50");
   if (C.key === null && !C.keyErr && !C.keyBusy) { C.keyBusy = true; cmKey(X).then(() => { C.keyBusy = false; }, e => { C.keyBusy = false; C.keyErr = e.message || String(e); X.rerender(); }); }
+  if (!C.cats && !C.catBusy && !C.catErr) { C.catBusy = true; loadCats(X).catch(e => { C.catErr = "Kategorien nicht ladbar: " + (e.message || e); }).finally(() => { C.catBusy = false; X.rerender(); }); }
   const boss = X.isBoss();
   const rows = C.rows || []; const q = C.q.trim().toLowerCase();
   const match = r => !q || r.name.toLowerCase().includes(q) || r.link.toLowerCase().includes(q) || String(r.code).toLowerCase().includes(q);
@@ -246,6 +272,7 @@ export function renderCardmarket(app, X) {
   "accessToken": "…",
   "accessSecret": "…"
 }</pre><p class="muted">Die Werte nie in einen Chat oder ins Repository kopieren.</p><button class="sm" id="cm-key">Erneut prüfen</button></details></div>` : ""}
+    ${catsHtml(X)}
     <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0"><button class="sm ${C.tab === "link" ? "pri" : ""}" data-cmtab="link">Hersteller-Link${C.rows ? ` (${nTodo})` : ""}</button><button class="sm ${C.tab === "price" ? "pri" : ""}" data-cmtab="price">Preisabgleich</button><button class="sm ${C.tab === "neg" ? "pri" : ""}" data-cmtab="neg">Negativer Bestand${C.rows ? ` (${C.neg.length})` : ""}</button>
       <button class="sm" id="cm-load" ${C.busy ? "disabled" : ""}>${C.rows ? "↻ Neu aus etron laden" : "Artikel aus etron laden"}</button>
       <input id="cm-q" placeholder="Suchen (Name, Hersteller-Link, Art.-Nr.)" value="${esc(C.q)}" style="min-width:260px">
@@ -387,6 +414,13 @@ function bind(app, X) {
   const lb = q("#cm-limit"); if (lb) lb.onclick = async () => { if (C.limitBusy) return; C.limitErr = ""; C.limitBusy = true; X.rerender();
     try { const j = await cmGet(X, "account"); if (j?.account?.username) C.own = String(j.account.username); if (!C.limit) C.limitErr = !C.hdrSeen ? "Für den Zähler bitte Erweiterung 1.51 einspielen." : "Cardmarket hat keinen Zähler mitgeschickt."; }
     catch (e) { C.limitErr = e.message || String(e); } finally { C.limitBusy = false; } X.rerender(); };
+  const cd = app.querySelector("details.cm-cats"); if (cd) cd.ontoggle = () => { C.catOpen = cd.open; };
+  const box = q("#cm-catbox"); if (box && C.catScroll) box.scrollTop = C.catScroll;
+  all("[data-cmcat]").forEach(i => i.onchange = () => { const id = +i.dataset.cmcat; if (i.checked) C.catSel.add(id); else C.catSel.delete(id); C.catOpen = true; C.catScroll = q("#cm-catbox")?.scrollTop || 0; X.rerender(); });
+  const cr = q("#cm-catretry"); if (cr) cr.onclick = () => { C.catErr = ""; X.rerender(); };
+  const cn = q("#cm-catnone"); if (cn) cn.onclick = () => { C.catSel = new Set(); C.catOpen = true; X.rerender(); };
+  const cs = q("#cm-catsave"); if (cs) cs.onclick = async () => { cs.disabled = true; const ids = [...C.catSel].sort((a, b) => a - b);
+    const ok = await X.writeConfig("cardmarket", { ...(X.config()?.cardmarket || {}), cats: ids }); if (ok) { C.catDefault = false; X.toast("Kategorien gespeichert. Bitte „Neu aus etron laden“."); } X.rerender(); };
   const sp = q("#cm-stop"); if (sp) sp.onclick = () => { C.stop = true; };
   const kb = q("#cm-key"); if (kb) kb.onclick = () => { C.keyErr = ""; C.key = null; cmKey(X, true).then(() => X.rerender(), e => { C.keyErr = e.message || String(e); X.rerender(); }); };
   all('input[name="cm-only"]').forEach(i => i.onchange = () => { C.only = i.value; X.rerender(); });
