@@ -1,2 +1,2 @@
 // Muss zur VERSION in sw.js passen
-export const APP_VERSION = 'vb-v348';
+export const APP_VERSION = 'vb-v349';
