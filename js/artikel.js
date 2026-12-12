@@ -834,7 +834,7 @@ async function artRespPlan(name, maker, addr){ if(!addr||!addr.name) return {res
 const artExt154 = () => /^1\.(5[4-9]|[6-9]\d)/.test(String(S.extOk||""));
 // vb-v358 (Tommy 12.12.: alles über die Lieferantenseite, Mitarbeiter sehen EK/Marge): ab 1.56 VK im Prüffeld eintragen/ändern, VK unter EK nur mit Haken
 const artExt156 = () => /^1\.(5[6-9]|[6-9]\d)/.test(String(S.extOk||""));
-const artVat = v => { const t=(ART.lists?.tax||[]).find(x=>String(x.id)===String(v.tax)); const a=t?(t.amount!=null?+t.amount:+((String(t.name).match(/(?:^|[^\d,.])(\d{1,2})\s*%/)||[])[1]||0)):0; return a>0&&a<30?1+a/100:1.2; };
+const artVat = v => { const t=(ART.lists?.tax||[]).find(x=>String(x.id)===String(v.tax)); const a=t?(t.amount!=null&&!isNaN(+t.amount)?+t.amount:+((String(t.name).match(/(?:^|[^\d,.])(\d{1,2})\s*%/)||[])[1]||0)):0; return a>0&&a<30?1+a/100:1.2; };
 async function artFirmsLoad(){ if(!artExt154()) return []; if(ART.firms&&Date.now()-ART.firms.t<600e3) return ART.firms.items; try{ const r=await etronCall("art_firms",{}); ART.firms={t:Date.now(),items:(r&&r.items)||[]}; }catch(e){ ART.firms={t:Date.now()-540e3,items:ART.firms?.items||[]}; } return ART.firms.items; }
 async function artRespMake(addr){ const r=await etronCall("art_resp_create",addr); if(!r||!r.id) throw new Error("keine ID"); artRespRemember("",addr.name,r.id,r.name||addr.name); if(ART.firms&&!ART.firms.items.some(x=>+x.id===+r.id)) ART.firms.items.push({id:+r.id,name:String(r.name||addr.name)}); return {id:+r.id,name:String(r.name||addr.name),existed:!!r.existed}; }
 // Liste (ohne Prüffeld): fehlt die Firma und gibt es keine ähnliche, wird sie angelegt; bei ähnlichen bleibt es beim bisherigen Vorschlag
@@ -905,7 +905,7 @@ export async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSe
 const artCatMiss = v => [!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Webshop-Kategorie"].filter(Boolean);
 // Daten fürs Prüffeld; GPSR-Auswahl (Tommy, 08.12.): bisher verwendete Verantwortliche (vb.respmap) + Vorschlag
 const artAutoPv = (vals,f) => { const R=new Map(); for(const v of Object.values(artRespMap())) if(v&&v.id) R.set(+v.id,String(v.name||"ID "+v.id)); for(const v of f.respSim||[]) if(v&&v.id) R.set(+v.id,String(v.name||"ID "+v.id)); if(artExt154()) for(const v of ART.firms?.items||[]) if(v&&v.id&&(!R.has(+v.id)||/^(ID \d+)?$/.test(R.get(+v.id)))) R.set(+v.id,String(v.name)); if(vals.resp) R.set(+vals.resp,String(vals.respName||f.respName||R.get(+vals.resp)||"ID "+vals.resp));
-  return {vat:artVat(vals),name:vals.name,categ:String(vals.categ||""),pub:String(f.pub||""),pub2:String(f.pub2||""),publish:!!vals.publish,oos:!!vals.oos,oosOk:betaOk()&&!!artMap().oos,vk:vals.vk,ek:vals.ek,img:!!f.img,imgUrl:/^https:\/\//.test(String(f.img||""))?f.img:"",resp:String(vals.resp||""),maker:String(f.maker||""),resps:[...R].map(([id,name])=>({id,name})).sort((a,b)=>a.name.localeCompare(b.name,"de")).slice(0,3000),
+  return {vat:artVat(vals),vkEdit:artExt156(),name:vals.name,categ:String(vals.categ||""),pub:String(f.pub||""),pub2:String(f.pub2||""),publish:!!vals.publish,oos:!!vals.oos,oosOk:betaOk()&&!!artMap().oos,vk:vals.vk,ek:vals.ek,img:!!f.img,imgUrl:/^https:\/\//.test(String(f.img||""))?f.img:"",resp:String(vals.resp||""),maker:String(f.maker||""),resps:[...R].map(([id,name])=>({id,name})).sort((a,b)=>a.name.localeCompare(b.name,"de")).slice(0,3000),
   /* vb-v315 (Tommy, 10.12.): Galerie-Bilder im Prüffeld zeigen, falsche mit ✕ herausnehmen (wie artGalleryB64: höchstens 9) */ respNew:f.respNew?artMfrLine(f.respNew).slice(0,300):"",respSim:(f.respSim||[]).map(x=>+x.id),hints:(f.hints||[]).slice(0,4).map(String),gal:(Array.isArray(vals.imgs)?vals.imgs.slice(1,10):[]).filter(u=>/^https:\/\//.test(String(u))).map(String)}; };
 // vb-v354: Hersteller mit Adresse auf der Seite, aber keine Firma gewählt und kein Haken „neu anlegen“ → nicht anlegen (vorher wurde still der Lieferant eingetragen)
 const artRespMiss = (P,it) => P.vals.respReq&&!P.vals.resp&&!(it.respNew&&P.respNew)?[`Verantwortliche Person (GPSR) für „${P.vals.respReq}“ (Firma wählen oder Haken „Hersteller neu in etron anlegen“ setzen)`]:[];
@@ -922,7 +922,7 @@ async function artAutoUpdate(url,P,it,put){ const v=P.vals; try{ await put({ok:f
     /* vb-v316: Grund nennen statt nur „Bild: nicht ladbar“ */ const sk=(d.skip||[]).map(x=>/^Bild: nicht ladbar$/.test(x)&&ART.imgErr?"Bild: "+ART.imgErr:x);
     return put({ok:true,msg:`✓ „${P.exist.name}“ ergänzt: ${d.changes?.join(", ")||"nichts geändert"}${sk.length?` (nicht: ${sk.join(" · ")})`:""}.`,link:d.link||""}); }
   catch(e){ return put({ok:false,msg:"Fehler beim Ergänzen: "+String(e.message||e).slice(0,200)}); } }
-async function artAutoCreate(url,P,put){ const {vals,miss}=P; try{
+async function artAutoCreate(url,P,put){ const {vals}=P, miss=(P.miss||[]).filter(m=>!(m==="Verkaufspreis"&&vals.vk!=null)&&!(m==="Produktkategorie"&&vals.categ)); /* vb-v358: im Prüffeld ergänzt → nicht mehr als fehlend melden */ try{
     await put({ok:false,done:false,msg:"lege an"}); const img=P.img?await artImage(P.img):null; const res=await artCreate(vals,img);
     if(!res.id) return put({ok:false,msg:"etron hat keine Artikel-ID zurückgegeben. Bitte in etron prüfen, nicht nochmal klicken."});
     dlog("INFO",`Direkt angelegt: ID ${res.id}`);
