@@ -1,7 +1,7 @@
 // 1.12: Knöpfe „In etron anlegen“ und „Zur Liste“ auf Produktseiten von heo und Cubegolem (Tommy, 29.11.), ab 1.13 auch Blackfire.
 // Übergeben wird nur der Link der Seite und der angezeigte Produktname, an die eigene Erweiterung; nichts geht an Dritte.
 (() => {
-  const PRODUCT = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*)([?#].*)?$/i;
+  const PRODUCT = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?)([?#].*)?$/i;
   let box = null;
   // 1.41: Burst (Tommy, 08.12.): Produktseite index.php?page=article&action=details&articleid=… mit Tabelle Name/Artikelnummer/EAN/…/HP/Rabatt/Ihr Preis (angemeldet)
   const isBs = /(^|\.)burstspiele\.de$/.test(location.host);
@@ -63,6 +63,8 @@
     if (/asmodee\.de/.test(location.host)) { const m = T.match(/(\d{1,5}(?:\.\d{3})*,\d{2})\s*€\s*\n?\s*Exkl/i); if (!m) return null; const d = T.match(/Rabatt von (\d{1,2}(?:,\d+)?)\s*%/i); const p = pr(m[1]); return d ? Math.round(p * (100 - pr(d[1])) ) / 100 : p; }
     // 1.41: Burst „Ihr Preis 8,51 €“ (HP − Rabatt)
     if (isBs) { const P = bsPairs(); return pr(((P['ihr preis'] || P.hp || {}).v || '').replace(/[^\d,.]/g, '')); }
+    // 1.53: Pegasus „Dein Preis: 14,29 € (-12 %)“ (angemeldet, exkl. MwSt.)
+    if (/pegasus\.de$/.test(location.host)) { const m = T.match(/Dein\s*Preis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i); return m ? pr(m[1]) : null; }
     // 1.31: Amigo „Nettoeinzelpreis 13,49 €“
     if (/amigo-webshop\.de/.test(location.host)) { const m = T.match(/Nettoeinzelpreis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i); return m ? pr(m[1]) : null; }
     // 1.30: Cubegolem „9,82 € Base Price: 13,09 €“ → EK = erster Preis vor „Base Price“ (Tommy, 30.11.)
@@ -126,6 +128,7 @@
         const sp0 = t('span'); sp0.appendChild(t('b', 'Hersteller neu in etron anlegen (Firma)' + ((pv.respSim || []).length ? ', oder oben eine ähnliche Firma wählen' : '') + ': ')); sp0.appendChild(t('span', pv.respNew)); l.appendChild(sp0); d.appendChild(l);
         const sync = () => { sr.style.opacity = cNew.checked ? '0.5' : '1'; }; sync(); cNew.addEventListener('change', () => { if (cNew.checked) sr.value = ''; sync(); }); sr.addEventListener('change', () => { if (sr.value) { cNew.checked = false; sync(); } }); }
       const respNewArg = () => (cNew && cNew.checked ? { respNew: true } : {});
+      for (const h of (pv.hints || []).slice(0, 4)) d.appendChild(t('div', h, 'margin-top:6px;padding:4px 6px;border-radius:4px;background:#fff4ce;color:#6b4e00;font-size:12px')); /* 1.53 */
       const missO = (pv.miss || []).filter((m) => !/kategorie/i.test(m)); if (missO.length) d.appendChild(t('div', 'Fehlt noch: ' + missO.join(', '), 'margin-top:6px;color:#b00;font-size:12px'));
       const catW = t('div', '', 'margin-top:6px;color:#b00;font-size:12px;font-weight:600'); if (!ex) d.appendChild(catW);
       const catMiss = () => [!sc.value && 'Produktkategorie', !sp.value && 'Webshop-Kategorie'].filter(Boolean);
@@ -178,6 +181,8 @@
     // Asmodee: .html sind auch Kategorieseiten → nur mit „SKU#“ und Warenkorb-Knopf
     const on = PRODUCT.test(location.href) && (!/asmodee\.de$/.test(location.host) || (!!document.querySelector('.product-info-main,.product.attribute.sku,[itemprop="sku"]') || /\bSKU\b|Artikelnummer/i.test(document.body.innerText || '')) && (/in den warenkorb|vorbestellen|exkl\.?\s*\d+\s*%/i.test(document.body.innerText || '') || !!document.querySelector('#product-addtocart-button')));
     if (on && isBs && !bsPairs().artikelnummer) { if (box) { box.remove(); box = null; } return; }
+    // 1.53: Pegasus – nur echte Produktseiten (Kaufbereich mit Artikelnummer), keine Kategorie-/Kontoseiten
+    if (on && /pegasus\.de$/.test(location.host) && !(document.querySelector('.product-detail-buy') && /Artikelnummer/i.test(document.body.innerText || ''))) { if (box) { box.remove(); box = null; } return; }
     if (!on) { if (box) { box.remove(); box = null; } return; }
     if (box && document.body.contains(box)) return;
     box = document.createElement('div');

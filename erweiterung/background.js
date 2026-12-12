@@ -9,15 +9,15 @@ const HEO_TOKEN = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/(auth\/)?realms\/[a-z0-9-
 const HEO_API = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/([a-z0-9-]+\/)?retailer-api\/v\d+\/(catalog|collections)(\/|\?|$)/i;
 // 1.13: Artikelseiten von blackfire.eu (Knöpfe, Auslesen inkl. Specifications/Staffel)
 // 1.4: zusätzlich Artikelseiten von cubegolem.si und Produktseiten von wpn.wizards.com (Booster-EAN)
-const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+)([?#].*)?$/i;
-const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|([a-z0-9-]+\.)?cubegolem\.de|([a-z0-9-]+\.)*blackfire\.eu|images\.ctfassets\.net|([a-z0-9-]+\.)*asmodee\.de|([a-z0-9-]+\.)*amigo-webshop\.de|(www\.)?burstspiele\.de)\//i;
+const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?)([?#].*)?$/i;
+const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|([a-z0-9-]+\.)?cubegolem\.de|([a-z0-9-]+\.)*blackfire\.eu|images\.ctfassets\.net|([a-z0-9-]+\.)*asmodee\.de|([a-z0-9-]+\.)*amigo-webshop\.de|(www\.)?burstspiele\.de|([a-z0-9-]+\.)*pegasus\.de)\//i;
 
 // 1.12: Warteschlange von den Lieferanten-Seiten (content.js) -> App holt sie ab
 const APP_URL = 'https://electronicfallout.github.io/TCG-Preorder/';
 // 1.46: Bildart am Dateianfang (JPG, PNG, GIF, WebP, AVIF)
 const imgSniff = (u) => { const a = (i, n) => String.fromCharCode.apply(null, u.subarray(i, i + n)); if (u[0] === 0xFF && u[1] === 0xD8 && u[2] === 0xFF) return 'image/jpeg'; if (u[0] === 0x89 && a(1, 3) === 'PNG') return 'image/png'; if (a(0, 4) === 'GIF8') return 'image/gif';
   if (a(0, 4) === 'RIFF' && a(8, 4) === 'WEBP') return 'image/webp'; if (a(4, 4) === 'ftyp' && /^avi[fs]$/.test(a(8, 4))) return 'image/avif'; return ''; };
-const PRODUCT_URL = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*)([?#].*)?$/i;
+const PRODUCT_URL = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?)([?#].*)?$/i;
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'queue_add' || sender.id !== chrome.runtime.id) return;
   if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
@@ -71,7 +71,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     chrome.storage.local.set({ auto: !!msg.auto, ...(pubs ? { pubs } : {}), ...(cats ? { cats } : {}) }).then(() => reply({ ok: true }), (e) => reply({ error: String(e) })); return true; }
   if (msg && msg.type === 'result_put') { if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
     (async () => { const o = await chrome.storage.local.get('res'); const res = o.res || {}; for (const k of Object.keys(res)) if (Date.now() - (res[k].t || 0) > 3600e3) delete res[k];
-      const pv = msg.preview && typeof msg.preview === 'object' ? { name: String(msg.preview.name || '').slice(0, 200), categ: String(msg.preview.categ || '').replace(/\D/g, '').slice(0, 9), pub: String(msg.preview.pub || '').replace(/\D/g, '').slice(0, 9), pub2: String(msg.preview.pub2 || '').replace(/\D/g, '').slice(0, 9), publish: !!msg.preview.publish, oos: !!msg.preview.oos, oosOk: !!msg.preview.oosOk, vk: Number(msg.preview.vk) || null, ek: Number(msg.preview.ek) || null, img: !!msg.preview.img, imgUrl: typeof msg.preview.imgUrl === 'string' && /^https:\/\//.test(msg.preview.imgUrl) ? msg.preview.imgUrl.slice(0, 500) : '', miss: Array.isArray(msg.preview.miss) ? msg.preview.miss.slice(0, 8).map((x) => String(x).slice(0, 40)) : [],
+      const pv = msg.preview && typeof msg.preview === 'object' ? { name: String(msg.preview.name || '').slice(0, 200), categ: String(msg.preview.categ || '').replace(/\D/g, '').slice(0, 9), pub: String(msg.preview.pub || '').replace(/\D/g, '').slice(0, 9), pub2: String(msg.preview.pub2 || '').replace(/\D/g, '').slice(0, 9), publish: !!msg.preview.publish, oos: !!msg.preview.oos, oosOk: !!msg.preview.oosOk, vk: Number(msg.preview.vk) || null, ek: Number(msg.preview.ek) || null, img: !!msg.preview.img, imgUrl: typeof msg.preview.imgUrl === 'string' && /^https:\/\//.test(msg.preview.imgUrl) ? msg.preview.imgUrl.slice(0, 500) : '', miss: Array.isArray(msg.preview.miss) ? msg.preview.miss.slice(0, 8).map((x) => String(x).slice(0, 40)) : [], hints: Array.isArray(msg.preview.hints) ? msg.preview.hints.slice(0, 4).map((x) => String(x).slice(0, 200)) : [] /* 1.53: Hinweise (z. B. Pegasus-Rabatt geschätzt) */,
         // 1.42 (Tommy, 08.12.): GPSR-Auswahl, Hersteller; vorhandener Artikel mit Abweichungen zum Anhaken
         resp: String(msg.preview.resp || '').replace(/\D/g, '').slice(0, 9), maker: String(msg.preview.maker || '').slice(0, 80), resps: Array.isArray(msg.preview.resps) ? msg.preview.resps.slice(0, 150).map((x) => ({ id: +x.id || 0, name: String(x.name || '').slice(0, 100) })).filter((x) => x.id > 0) : [],
         ...(msg.preview.exists && typeof msg.preview.exists === 'object' ? { exists: { id: +msg.preview.exists.id || 0, name: String(msg.preview.exists.name || '').slice(0, 200), why: String(msg.preview.exists.why || '').slice(0, 80), link: typeof msg.preview.exists.link === 'string' && /^https:\/\//.test(msg.preview.exists.link) ? msg.preview.exists.link.slice(0, 300) : '' } } : {}),
@@ -106,7 +106,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     asmFind(q, msg.base).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
   if (msg && msg.type === 'scrape') {
-    if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si, blackfire.eu, retail.asmodee.de, amigo-webshop.de und wpn.wizards.com können gelesen werden.' }); return; }
+    if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si, blackfire.eu, retail.asmodee.de, amigo-webshop.de, b2b.pegasus.de und wpn.wizards.com können gelesen werden.' }); return; }
     scrape(msg.url).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
   if (msg && msg.type === 'img') {
@@ -300,9 +300,26 @@ async function scrape(url) {
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extract });
     if (bfDesc && res && res.result) res.result.bfDesc = bfDesc;
     if (asm && res && res.result) res.result.asm = asm;
+    // 1.53: Pegasus (b2b.pegasus.de, Shopware): Tabelle Artikelnummer/EAN/Sprache (Flagge), Preisblock, Reiter „Beschreibung“/„Produktsicherheit“, Galerie
+    if (/pegasus\.de|127\.0\.0\.1:8792\/pg\//i.test(url) && res && res.result) { try { const [g0] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pgRead }); if (g0 && g0.result) res.result.pg = g0.result; } catch (e) {} }
     return { ...(res && res.result || {}), timeout: !ready };
   } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
 }
+// 1.53: Pegasus-Produktseite lesen (läuft in der Seite). Versteckte Reiter (Produktsicherheit) über textContent mit Zeilenumbrüchen.
+function pgRead() { const T = (e) => (e && (e.innerText || e.textContent) || '').replace(/[ \t\u00a0]+/g, ' ').trim();
+  const txt = (el) => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('script,style,button,svg,.offcanvas-header').forEach((x) => x.remove()); c.querySelectorAll('br').forEach((b) => b.replaceWith('\n')); c.querySelectorAll('p,div,li,tr,h1,h2,h3,h4,h5,ul,ol,b,strong').forEach((b) => { if (/^(B|STRONG)$/.test(b.tagName) && !/^\s*(hersteller|importeur|eu-?\s?importeur|verantwortliche person|inverkehrbringer|wichtige hinweise)\s*:?\s*$/i.test(b.textContent || '')) return; b.before('\n'); b.after('\n'); });
+    return (c.textContent || '').replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim(); };
+  const pane = (k) => document.querySelector('[id^="' + k + '-tab-"][id$="-pane"]'); const inner = (el) => el && (el.querySelector('.product-detail-description') || el);
+  const rows = {}; for (const tr of document.querySelectorAll('tr')) { const c = tr.querySelectorAll('td,th'); if (c.length < 2) continue; const k = T(c[0]).replace(/:$/, '').toLowerCase(); if (!k || k.length > 40 || k in rows) continue;
+    const fl = [...c[1].querySelectorAll('img')].map((i) => ((i.getAttribute('alt') || '').trim() || ((i.getAttribute('src') || '').match(/flags\/([a-z]{2})\./i) || [])[1] || '').toLowerCase()).filter(Boolean); rows[k] = fl.length ? fl.join('/') : T(c[1]).slice(0, 200); }
+  const by = new Map(); for (const im of document.querySelectorAll('.gallery-slider-item img, .gallery-slider-image, .product-detail-media img')) {
+    const ss = (im.getAttribute('srcset') || im.getAttribute('data-srcset') || '').split(',').map((x) => x.trim().split(/\s+/)).filter((x) => x[0]).map((x) => ({ u: x[0], w: parseInt(x[1], 10) || 0 }));
+    const src = im.currentSrc || im.getAttribute('src') || ''; if (src) ss.push({ u: src, w: im.naturalWidth || 1 }); for (const x of ss) { let u; try { u = new URL(x.u, location.href).href; } catch (e) { continue; } if (!/^https:/.test(u) && !/^http:\/\/127\.0\.0\.1:8792\//.test(u)) continue;
+      const key = u.split('?')[0].replace(/_\d{2,4}x\d{2,4}(?=\.[a-z]{3,4}$)/i, '').split('/').pop().toLowerCase(), cur = by.get(key); if (!cur || x.w > cur.w) by.set(key, { u, w: x.w, n: (key.match(/_(\d{1,2})(?:_web)?\.[a-z]{3,4}$/) || [])[1] }); } }
+  // Hauptbild (<EAN>.png ohne _01/_02) zuerst, dann nach Nummer (der Slider beginnt teils mit einer Kopie des letzten Bildes)
+  const galL = [...by.values()].sort((a, b) => (a.n == null ? -1 : +a.n) - (b.n == null ? -1 : +b.n));
+  const buy = document.querySelector('.product-detail-buy') || document.querySelector('.product-detail-price-container');
+  return { rows, gal: galL.map((x) => x.u).slice(0, 12), buy: buy ? txt(buy).slice(0, 2000) : '', desc: txt(inner(pane('description'))).slice(0, 6000), gpsr: txt(inner(pane('gprs') || pane('gpsr'))).slice(0, 2000) }; }
 async function scrapeTabs(url) {
   const tab = await chrome.tabs.create({ url, active: false });
   try {
