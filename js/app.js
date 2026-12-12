@@ -3093,7 +3093,7 @@ async function cgWpnVars(L,url){ if(!isWpn(url)) return toast("Bitte einen Link 
 function cgVkRows(rows, vk){ vk=priceOf(vk); if(vk==null) return rows; const disp=rows.some(r=>r.dispN);
   return rows.map(r=>r.boosterOf?{...r,vk}:disp?r:artPackN(r.name)>1?(/\((\d+)\s*(decks?|tins?|bundles?|blister)\)/i.test(r.name)||artStarterDeck(r.name)?{...r,vk:vkRound(vk)}:r):{...r,vk}); }
 function cgLoad(rows, src, add){ artPickCgDe();
-  if(add&&ART.L?.cg&&ART.L.rows){ const k=r=>(r.ean||"")+"|"+norm(r.name), have=new Set(ART.L.rows.map(k)); const nw=rows.filter(r=>!have.has(k(r))); ART.L.rows.push(...nw.map(r=>({...r}))); ART.L.checked=false; toast(`${nw.length} Cubegolem.de-Artikel zur Liste hinzugefügt.`,4000); }
+  if(add&&ART.L?.cg&&ART.L.rows){ const k=r=>(r.ean||"")+"|"+norm(r.name), have=new Set(ART.L.rows.map(k)); const nw=rows.map(r=>r.name?{...r,name:artBrandName(r.name,r.maker)}:r).filter(r=>!have.has(k(r))); ART.L.rows.push(...nw.map(r=>({...r}))); ART.L.checked=false; toast(`${nw.length} Cubegolem.de-Artikel zur Liste hinzugefügt.`,4000); }
   else { artListSet(rows,"Cubegolem.de",src); ART.L.cg=true; toast(`${rows.length} Zeilen von Cubegolem.de gelesen. Lieferant: ${CG_DE_NAME}. Jetzt wird mit etron abgeglichen.`,6000); }
   render(); if(etronOn()) setTimeout(()=>{ const b=$("#artl-chk"); if(b&&!b.disabled) b.click(); },400); }
 // ---------- Burst (Tommy, 08.12.): Gesamt-CSV „Artikelliste.csv“ (angemeldet: www.burstspiele.de/burst/files/Artikelliste.csv) und Knopf auf den Produktseiten (Erweiterung 1.41)
@@ -3136,7 +3136,7 @@ function bsConv(g){ const nm0=g("name").replace(/\s+/g," ").trim(), sc=g("artike
   return [row]; }
 const bsRowsAll = P => P?P.raw.flatMap(r=>bsConv(bsGet(P.H,r))):[];
 function bsLoad(rows, src, add){ artPickBs();
-  if(add&&ART.L?.bs&&ART.L.rows){ const k=r=>(r.ean||"")+"|"+norm(r.name), have=new Set(ART.L.rows.map(k)); const nw=rows.filter(r=>!have.has(k(r))); ART.L.rows.push(...nw.map(r=>({...r}))); ART.L.checked=false; toast(`${nw.length} Burst-Artikel zur Liste hinzugefügt.`,4000); }
+  if(add&&ART.L?.bs&&ART.L.rows){ const k=r=>(r.ean||"")+"|"+norm(r.name), have=new Set(ART.L.rows.map(k)); const nw=rows.map(r=>r.name?{...r,name:artBrandName(r.name,r.maker)}:r).filter(r=>!have.has(k(r))); ART.L.rows.push(...nw.map(r=>({...r}))); ART.L.checked=false; toast(`${nw.length} Burst-Artikel zur Liste hinzugefügt.`,4000); }
   else { artListSet(rows,"Burst",src); ART.L.bs=true; toast(`${rows.length} Zeilen von Burst übernommen. Lieferant: ${BS_NAME}. Jetzt wird mit etron abgeglichen.`,6000); }
   render(); if(etronOn()) setTimeout(()=>{ const b=$("#artl-chk"); if(b&&!b.disabled) b.click(); },400); }
 // Auswahl aus der Gesamt-CSV (ca. 19.500 Artikel): Suche, Kategorie, Sprache, neu seit, EAN-/Nummern-Liste
@@ -3296,7 +3296,18 @@ const artSel = (key, list, empty) => { const v=ART.f[key]; if(!list) return `<se
 // Daten einer heo-Seite über die Erweiterung holen (die Seite wird kurz im Hintergrund in Chrome geöffnet, mit deinem heo-Login)
 // vb-v322 (Tommy, 10.12.): „TAP“ im Namen immer als „The Army Painter“ ausschreiben (Cubegolem liefert „TAP - …“)
 const artNameFix = n => String(n||"").replace(/^\s*TAP\s*[-–:]\s*/i,"The Army Painter - ").replace(/^\s*TAP\s+(?=\S)/,"The Army Painter - ");
-async function artScrape(url){ const o=await artScrape0(url); if(o&&o.name) o.name=artNameFix(o.name); return o; }
+// Zubehör-Marken vorne im Namen (Tommy, 12.12.: „Gamegenic - Slide Card Cases“, besser über Google zu finden): feste Liste, für alle Lieferanten
+const ART_BRANDS=[["Gamegenic",/\bgame\s*genic\b(?!-)(?:\s*[®™]|'s\b)?/i],["Ultra Pro",/\bultra[\s-]*pro\b(?!-)(?:\s*[®™]|'s\b)?/i],["Dragon Shield",/\bdragon\s*shield\b(?!-)(?:\s*[®™]|'s\b)?/i],["Ultimate Guard",/\bultimate\s*guard\b(?!-)(?:\s*[®™]|'s\b)?/i]];
+/* erst der Name, dann der Hersteller (nur wenn er mit der Marke beginnt, z. B. „Gamegenic GmbH“) */
+const artBrand = (name,maker) => { for(const [b,re] of ART_BRANDS) if(re.test(String(name||""))) return b; const m=String(maker||"").trim(); for(const [b,re] of ART_BRANDS){ const x=m.match(re); if(x&&x.index===0) return b; } return ""; };
+function artBrandName(name,maker){ const n=String(name||"").replace(/\s+/g," ").trim(), b=artBrand(n,maker); if(!b) return n; const re=ART_BRANDS.find(x=>x[0]===b)[1];
+  const rest=n.replace(re,"").replace(/\(\s*\)|\[\s*\]/g,"").replace(/\s+(by|von)\s*$/i,"").replace(/\s*[-–:|]\s*[-–:|]\s*/g," - ").replace(/\s{2,}/g," ").trim().replace(/^[-–:|]\s*/,"").replace(/\s*[-–:|]$/,"").trim();
+  return rest?`${b} - ${rest}`:n; }
+/* Sammelkarten-Erkennung für die Attribut-Sperre (ohne Star Wars/Herr der Ringe, da gibt es auch Brettspiele; Star Wars Unlimited ist TCG) */
+const ART_TCG=/\btcg\b|\bccg\b|sammelkart|trading card|booster|starter\s*deck|pok[eé]mon|yu-?gi-?oh|one piece|\bmagic\b|\bmtg\b|lorcana|digimon|flesh (and|&) blood|riftbound|sorcery|dragon ?ball|weiss|union arena|altered|gundam|vanguard|star wars:? unlimited/i;
+async function artScrape(url){ const o=await artScrape0(url); if(o&&o.name) o.name=artBrandName(artNameFix(o.name),o.maker);
+  /* Attribute (Alter/Spieler/Dauer) nur für Brettspiele (Tommy, 11.12./12.12.): Zubehör und TCG bekommen keine */ if(o&&Array.isArray(o.attrs)&&o.attrs.length&&(o.board===false||artBrand(o.name,o.maker)||ART_TCG.test(artAlias(o.name)))) o.attrs=[];
+  return o; }
 async function artScrape0(url){ let r;
   // vb-v256: heo-Artikel zuerst über die heo-API (wenn ein Zugang gespeichert ist), sonst wie bisher die heo-Seite lesen
   if(isHeo(url)&&!isAmigo(url)){ const nr=decodeURIComponent((String(url).match(/\/product\/([^/?#]+)/i)||["",""])[1]); let c=null; try{ c=await heoCfg(); }catch(e){}
@@ -3835,7 +3846,7 @@ async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({typ
   const saved=ART.f; try{
     await put({ok:false,done:false,msg:"lese Seite"}); if(!ART.lists||ART.lists.err) await artLoadLists(); if(ART.lists?.err) return put({ok:false,msg:"etron-Auswahllisten nicht ladbar: "+ART.lists.err});
     const d=artDef(), f={}; for(const k of ART_COMMON) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; ART.f=f;
-    const o=cg?{...cg.r,mfrNo:cg.r.mfrNo||"",img:cg.r.img,ekNet:cg.r.ek}:await artScrape(url); if(!o.name) return open("Auf der Seite wurden keine Artikeldaten gefunden"+(o.login?" (angemeldet?)":"")+". App geöffnet.");
+    const o=cg?{...cg.r,name:artBrandName(cg.r.name,cg.r.maker),mfrNo:cg.r.mfrNo||"",img:cg.r.img,ekNet:cg.r.ek}:await artScrape(url); if(!o.name) return open("Auf der Seite wurden keine Artikeldaten gefunden"+(o.login?" (angemeldet?)":"")+". App geöffnet.");
     for(const k of ["name","ean","supcode","desc","img","release","imgs"]) if(o[k]) f[k]=o[k]; f.mfrNo=o.mfrNo||""; f.maker=o.maker||""; f.minQty=o.minQty||""; f.note=o.note||""; f.hints=isPg(url)?artPgHints(o):[];
     if(o.vk!=null) f.vk=String(vkRound(o.vk)).replace(".",","); if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; } else if(o.ek!=null) f.ekList=String(o.ek).replace(".",",");
     artPickFor(url); f.attrs=o.attrs||[];
@@ -3943,7 +3954,7 @@ async function artCubeFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="tru
   return pick(await ask(r.wotcEan||r.ean)) || pick(await ask(words(r.name).filter(w=>w!=="the").join(" "))); }
 // Was beim Anlegen fehlen würde (Tommy, 28.11.: bei allen fehlenden Daten warnen)
 function artMissing(v, hasImg){ return [!v.name&&"Name",!v.categ&&"Produktkategorie",artMap().pub&&!v.pub&&"Onlineshop-Kategorie",!v.ean&&!artNoEan(v.name)&&"EAN",!v.supplier&&"Lieferant",!v.supcode&&"Lieferanten-Nr.",
-  v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext"].filter(Boolean); }
+  v.vk==null&&"Verkaufspreis",v.ek==null&&v.ekList==null&&"Einkaufspreis",!v.tax&&"Steuer",!hasImg&&"Bild",!v.desc&&"Langtext",String(v.name||"").length>100&&`Name zu lang (${String(v.name).length}/100 Zeichen, Anybill)`].filter(Boolean); }
 function artVals(f){ const vk=priceOf(f.vk), ekList=priceOf(f.ekList), disc=priceOf(f.disc); let ek=priceOf(f.ek); if(ek==null&&ekList!=null) ek=r2(ekList*(1-(disc||0)/100));
   return { ...(parseInt(f.minQty,10)>1?{minQty:parseInt(f.minQty,10)}:{}), ...(f.note?{note:String(f.note).slice(0,300)}:{}), ...(f.imgOn!==false&&Array.isArray(f.imgs)&&f.imgs.length>1?{imgs:f.imgs.slice(0,12)}:{}), name:String(f.name||"").trim(), code:String(f.code||"").trim(), ean:String(f.ean||"").replace(/\D/g,""), supcode:String(f.supcode||"").trim(), mfr:String(f.mfrNo||"").trim(), vk, ek, ekList, disc, desc:String(f.desc||"").trim(),
   imgReplace:!!ART.f.imgRepl&&can("fix"), supRepl:!!ART.supRepl&&can("fix"), publish:!!ART.f.publish, oos:!!ART.f.oos&&betaOk(), supplier:ART.f.supplier||"", resp:ART.f.resp||"", respName:ART.f.respName||"", maker:String(f.maker||"").trim(), categ:ART.f.categ==="auto"?artCategFor(f.name||"",f.maker):(ART.f.categ||""), tax:ART.f.tax||"", pos:ART.f.pos||"", pub:[ART.f.pub,ART.f.pub2].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(","), type:ART.f.type||"product", attrs:Array.isArray(f.attrs)?f.attrs:[], map:artMap() }; }
@@ -4718,7 +4729,7 @@ function artSupReFor(u){ return isPg(u)?/pegasus/i:isBurst(u)?/\bburst\b/i:isAmi
 /* vb-v323: Zeilen, deren Link zu einem anderen Lieferanten gehört als oben gewählt → Anlegen/Übernehmen sperren */
 function artSupClash(rows){ const sel=String(ART.f.supplier||""); const bad=[]; for(const r of rows){ if(!r.url) continue; const id=artSupIdFor(r.url); if(id==null){ if(!(ART.lists?.sup||[]).length) bad.push({r,why:"Lieferantenliste noch nicht geladen"}); continue; } if(String(id)!==sel&&!artSupReFor(r.url)?.test(artSupName())) bad.push({r,id}); } return bad; }
 function artSupClashMsg(bad){ if(!bad.length) return ""; const nm=id=>((ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>String(x.id)===String(id))?.name)||"?"; const ex=bad.find(b=>b.id!=null); return `Achtung: ${bad.length} Zeile(n) gehören laut Link ${ex?`zu „${nm(ex.id)}“`:"zu einem anderen Lieferanten"}, oben gewählt ist „${artSupName()}“. Bitte oben den richtigen Lieferanten wählen (bei gemischten Links die Liste je Lieferant aufteilen).`; }
-function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),bf:/^Blackfire/.test(kind),asm:/^Asmodee/.test(kind),rows:rows.map(r=>({...r,on:r.on!==false,st:r.st||""})),checked:false};
+function artListSet(rows, kind, from){ ART.L={src:kind+(from?" ("+from+")":""),setName:from||"",heo:/^heo/.test(kind),bf:/^Blackfire/.test(kind),asm:/^Asmodee/.test(kind),rows:rows.map(r=>({...r,...(r.name?{name:artBrandName(r.name,r.maker)}:{}),on:r.on!==false,st:r.st||""})),checked:false}; /* Zubehör-Marke vorne (Tommy, 12.12.) */
   if(ART.L.bf) for(const r of ART.L.rows){ const n=artListDispN(r.name); if(n>1&&r.dispN==null) r.dispN=n; } /* vb-v331 (Tommy 11.12., Naruto): Blackfire-Displays „(24 Packs)“ als Set aus N Einheiten (Booster/Deck/Double Pack), vorher Einzelartikel */ if(/^Blackfire/.test(kind)) artPickSup(/blackfire/i); if(/^Asmodee/.test(kind)) artPickSup(/asmodee/i); if(/^heo/.test(kind)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); } render();
   // heo: gekürzte Namen und fehlende EAN gleich von den heo-Seiten holen (Tommy, 28.11.)
   if(/^heo/.test(kind)) setTimeout(()=>$("#artl-det")?.click(),300); }
