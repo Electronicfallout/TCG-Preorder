@@ -11,7 +11,7 @@ const artDefSave = o => store("vb.artdef", JSON.stringify({...artDef(),...o}));
 const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl","resp","respName","publish","oos"];
 const artMapStored = () => { try{ return JSON.parse(store("vb.artmap")||"{}")||{}; }catch(e){ return {}; } };
 // Erkannte Felder; fehlt etwas, gilt was etron von sich aus hat (z. B. Herstellercode = manufacturer_pref)
-const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:M.desc||A.desc||"", resp:M.resp||A.resp||"", publ:M.publ||A.publ||"", oos:M.oos||A.oos||"", disc:!!(M.disc||A.disc)}; };
+const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:(k=>/^description(_sale|_purchase|_picking\w*)?$/.test(k)?"":k)(M.desc||A.desc||"")||A.desc||"", short:M.short||A.short||"", resp:M.resp||A.resp||"", publ:M.publ||A.publ||"", oos:M.oos||A.oos||"", disc:!!(M.disc||A.disc)}; };
 // Verkaufspreis: x,95 bis x,99 wird auf den nächsten Euro aufgerundet (Tommy, 28.11.: 19,99 → 20)
 const vkRound = x => x==null?null:(Math.round(x*100)%100>=95?Math.ceil(x):x);
 const HEO_BASE = location.hostname==="localhost" ? "http://127.0.0.1:8792" : "https://www.heo.com";   // localhost: nur zum Testen mit einer nachgebauten heo-Seite
@@ -606,6 +606,7 @@ export function renderArtikel(pid){ pid=pid||null;
       ${ART.fix?.items?(ART.fix.items.length?`<div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>Lief.-Nr.</th><th>EK</th></tr></thead><tbody>${ART.fix.items.map((x,i)=>`<tr><td><input type="checkbox" data-fixi="${i}" ${x.skip?"disabled":x.off?"":"checked"}></td><td>${esc(x.name)}${x.skip?' <span class="muted">(hat den richtigen Lieferanten schon)</span>':""}</td><td class="mono">${esc(x.code)}</td><td>${x.price!=null?esc(String(x.price).replace(".",",")):""}</td></tr>`).join("")}</tbody></table></div>
       <p><button type="button" class="pri" id="fix-go">${ART.fix.items.filter(x=>!x.skip&&!x.off).length} Artikel umstellen</button></p>`:`<p class="muted">Keine Einkaufszeilen dieses Lieferanten ab ${esc(ART.fix.since)} gefunden.</p>`):""}
     </details>`:""}
+    ${can("fix")?`<details class="notgw" id="art-vsd" ${ART.vs?"open":""}><summary><b>Verkaufsbeschreibung leeren</b> <span class="muted">(wird sonst auf Bons gedruckt)</span></summary>${artVsHtml()}</details>`:""}
     <details id="art-taxfixd" style="display:none" ${ART.taxfix?"open":""}><!-- ausgeblendet: alle Artikel korrigiert (Tommy, 30.11.) --><summary><b>Steuer korrigieren</b> <span class="muted">(Artikel mit „exkludiert in Preis“, angelegt bis vb-v246)</span></summary>
       <p class="muted">Bis vb-v246 hat die App „UST_022 … (Sonstige Leistungen) (exkludiert in Preis)“ als Kundensteuer gesetzt, dadurch schlägt etron 20 % auf den Brutto-VK drauf. Hier werden Artikel ab dem Datum mit einer „exkludiert“-Steuer gezeigt, mit dem Vorschlag, sie gegen die gleiche Steuer „im Preis inbegriffen“ zu tauschen. Der Verkaufspreis bleibt, wie er ist. Bitte nur Artikel anhaken, die mit der App angelegt wurden (Spalte „angelegt von“). Geändert wird erst mit dem Knopf.</p>
       <div class="row" style="gap:6px"><label>angelegt ab: <input type="date" id="taxfix-since" value="${esc(ART.taxfix?.since||"2026-11-28")}"></label><button type="button" id="taxfix-find">Artikel suchen</button></div>
@@ -933,7 +934,7 @@ async function artBfFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"
     const hit=H.find(h=>h.no===String(q)||new RegExp("\\b"+String(q).replace(/[^A-Za-z0-9-]/g,"")+"\\b","i").test(h.info))||(H.length===1?H[0]:null); if(hit) return hit.url; }
   return ""; }
 // Attribute nach dem Anlegen: gesetzt / fehlende Werte (nur Hinweis, Tommy 30.11.)
-const artAttrNote = r => (r&&r.attrSet?` Attribute gesetzt: ${r.attrSet}.`:"")+(r&&r.attrMiss&&r.attrMiss.length?` Nicht gesetzt (bitte in etron ergänzen): ${r.attrMiss.join("; ")}.`:"");
+const artAttrNote = r => (r&&r.hint&&r.hint.length?` ${r.hint.join("; ")}.`:"")+(r&&r.attrSet?` Attribute gesetzt: ${r.attrSet}.`:"")+(r&&r.attrMiss&&r.attrMiss.length?` Nicht gesetzt (bitte in etron ergänzen): ${r.attrMiss.join("; ")}.`:"");
 // Hinweis-Text nach dem Lesen einer Asmodee-Seite
 function artAsmNote(o,f){ const A=o.attrs||[]; return ` ${A.length?`<b>Attribute:</b> ${A.map(x=>esc(x.a+" "+x.v)).join(", ")} (werden nur beim Neuanlegen gesetzt).`:"Keine Spieldauer/Spieleranzahl/Alter gefunden."}${o.disc===0?" <b>Kein Rabatt</b> auf der Seite angegeben (0 %).":""}${!f.resp?" Verantwortliche Person: keine gefunden, es wird der Lieferant eingetragen.":""}${o.gpsrName&&!f.resp?` (GPSR: ${esc(o.gpsrName)})`:""}`; }
 // Asmodee-Suche (Erweiterung 1.22): erst EAN, dann Artikelnummer (SKU)
@@ -981,7 +982,7 @@ function artMapHtml(){ const M=artMap(), R=ART.ref;
     <p class="muted">Einmalig: die etron-Artikel-ID oder Lieferanten-Nr. eines fertig angelegten heo-Artikels eintragen (z. B. PCI14745). Die App liest diesen Artikel und erkennt, in welchen etron-Feldern Herstellercode, Onlineshop-Kategorie, Langtext, verantwortliche Person und Rabatt stehen.</p>
     <div class="row" style="gap:6px"><input id="art-refq" placeholder="z. B. PCI14745" style="max-width:220px"><button type="button" class="sm" id="art-ref">Erkennen</button></div>
     ${R?`<p class="${R.err?"bad":"ok"}">${esc(R.err||`Gelesen: „${R.name}“`)}</p>`:""}
-    <div class="form">${[["herst","Herstellercode (= Lieferanten-Art.-Nr.)"],["pub","Onlineshop-Kategorie"],["desc","Langtext"],["resp","Verantwortliche Person (= Lieferant)"]].map(([k,l])=>`<label>${l}<input data-amap="${k}" value="${esc(M[k]||"")}" placeholder="nicht erkannt" class="mono">${ART.lists?.auto?.labels?.[k]&&M[k]===ART.lists.auto[k]?`<span class="muted">in etron: „${esc(ART.lists.auto.labels[k])}“</span>`:""}</label>`).join("")}
+    <div class="form">${[["herst","Herstellercode (= Lieferanten-Art.-Nr.)"],["pub","Onlineshop-Kategorie"],["desc","Langtext (Webshop)"],["short","Kurztext (Webshop, für Release-Zeile)"],["resp","Verantwortliche Person (= Lieferant)"]].map(([k,l])=>`<label>${l}<input data-amap="${k}" value="${esc(M[k]||"")}" placeholder="nicht erkannt" class="mono">${ART.lists?.auto?.labels?.[k]&&M[k]===ART.lists.auto[k]?`<span class="muted">in etron: „${esc(ART.lists.auto.labels[k])}“</span>`:""}</label>`).join("")}
       <label class="row" style="gap:8px"><input type="checkbox" data-amap="disc" ${M.disc?"checked":""}> Einkauf mit Listenpreis + Rabatt % (sonst nur Nettopreis)</label></div>
     ${R?.fields?.length?`<details><summary>Alle gelesenen Felder</summary><table>${R.fields.map(([k,x])=>`<tr><td class="mono">${esc(k)}</td><td>${esc(x)}</td></tr>`).join("")}</table></details>`:""}</details>`; }
 // Neues App-Produkt (oder vorhandenes gleichen Namens ohne etron-Verknüpfung) mit dem etron-Artikel verknüpfen
@@ -1055,6 +1056,34 @@ function bindSupFix(){ const g=k=>$("#fix-"+k)?.value||""; const rd=()=>{ ART.fi
   app.querySelectorAll("[data-fixi]").forEach(cb=>cb.onchange=()=>{ ART.fix.items[+cb.dataset.fixi].off=!cb.checked; render(); });
   const go=$("#fix-go"); if(go) go.onclick=async()=>{ const ids=ART.fix.items.filter(x=>!x.skip&&!x.off).map(x=>x.id); if(!ids.length) return; if(go.dataset.ok!=="1"){ go.dataset.ok="1"; go.textContent=`Wirklich ${ids.length} Artikel auf den richtigen Lieferanten umstellen? Nochmal klicken`; return; }
     go.disabled=true; try{ const r=await etronCall("art_supfix",{from:ART.fix.from,to:ART.fix.to,since:ART.fix.since,ids,map:artMap()}); ART.fix.msg=`✓ ${r.n} Artikel umgestellt.`; ART.fix.items=null; }catch(e){ ART.fix.err=String(e.message||e); } render(); }; }
+// ===== vb-v359 (Tommy, 15.12.): Verkaufsbeschreibung bei allen Artikeln leeren (kommt auf Bons). Text → leerer Webshop-Langtext, „Release: …“ → Webshop-Kurztext =====
+function artVsHtml(){ const V=ART.vs||{}, R=V.rows, MAX=1000;
+  return `<p class="muted">Sucht alle Artikel (auch archivierte), bei denen im Reiter „Verkauf“ die Verkaufsbeschreibung gefüllt ist. Beim Leeren wird der Text in den Webshop-Langtext verschoben, wenn der leer ist, sonst verworfen. Eine Zeile „Release: …“ kommt in den Webshop-Kurztext. Vorher speichert die App eine Sicherung als Excel (Dropbox, Ordner preisaenderungen). Artikel werden nicht gelöscht.</p>
+    <p><button type="button" id="vs-find" ${V.busy?"disabled":""}>${R?"Neu suchen":"Artikel suchen"}</button></p>
+    ${V.err?`<p class="bad">${esc(V.err)}</p>`:""}${V.msg?`<p>${V.msg}</p>`:""}${V.xl?paStatusHtml(V.xl,"vs-xl"):""}
+    ${R?(R.length?`<p><label><input type="checkbox" id="vs-all" ${R.every(r=>r.on||r.done)?"checked":""}> alle</label> · ${R.filter(r=>r.on).length} von ${R.length} ausgewählt
+      <button type="button" class="pri" id="vs-go" ${R.some(r=>r.on&&!r.done)&&!V.busy?"":"disabled"}>${V.ask?`Ja, bei ${R.filter(r=>r.on&&!r.done).length} Artikeln jetzt leeren`:"Ausgewählte leeren"}</button></p>
+      <div class="tablebox"><table><thead><tr><th></th><th>Artikel</th><th>Verkaufsbeschreibung jetzt</th><th>Was passiert</th><th>Status</th></tr></thead><tbody>
+      ${R.slice(0,MAX).map((r,i)=>`<tr${r.active?"":' class="dim"'}><td><input type="checkbox" data-vs="${i}" ${r.on?"checked":""} ${r.done?"disabled":""}></td><td>${esc(r.name)}${r.code?` <span class="muted">${esc(r.code)}</span>`:""}${r.active?"":' <span class="muted">archiviert</span>'}</td><td class="muted">${esc(r.ds.length>140?r.ds.slice(0,139)+"…":r.ds)}</td><td>${esc(r.act)}</td><td>${r.st||""}</td></tr>`).join("")}
+      </tbody></table></div>${R.length>MAX?`<p class="muted">… und ${R.length-MAX} weitere (werden mit bearbeitet, wenn „alle“ angehakt ist).</p>`:""}`:`<p class="ok">✓ Keine Artikel mit Verkaufsbeschreibung gefunden.</p>`):""}`; }
+function bindVs(){ const V=()=>ART.vs;
+  const fd=$("#vs-find"); if(fd) fd.onclick=async()=>{ ART.vs={busy:true}; render(); try{ if(!ART.lists?.auto) await artLoadLists(); const r=await etronCall("desc_sale_list",{map:artMap()}); ART.vs={rows:(r.rows||[]).map(x=>({...x,on:true})),msg:`${(r.rows||[]).length} Artikel gefunden.`}; }catch(e){ ART.vs={err:String(e.message||e)}; } render(); };
+  app.querySelectorAll("[data-vs]").forEach(cb=>cb.onchange=()=>{ V().rows[+cb.dataset.vs].on=cb.checked; V().ask=false; render(); });
+  const all=$("#vs-all"); if(all) all.onchange=()=>{ V().rows.forEach(r=>{ if(!r.done) r.on=all.checked; }); V().ask=false; render(); };
+  const xb=$("#vs-xl"); if(xb) xb.onclick=()=>{ const x=V()?.xl; if(x?.blob) paDownload(x.blob,x.fn); };
+  const go=$("#vs-go"); if(go) go.onclick=async()=>{ const S0=V(), sel=S0.rows.filter(r=>r.on&&!r.done); if(!sel.length) return;
+    if(!S0.ask){ S0.ask=true; render(); return toast(`Bei ${sel.length} Artikeln die Verkaufsbeschreibung leeren: bitte zum Bestätigen noch einmal klicken.`,6000); }
+    S0.ask=false; S0.busy=true; S0.err=""; render(); let ok=0, sk=0;
+    // Sicherung zuerst: ohne Sicherung wird nichts geändert
+    try{ const H=["Artikel","Art.-Nr.","etron-ID","archiviert","Verkaufsbeschreibung (alt)","Webshop-Langtext vorher","Webshop-Kurztext vorher","Was passiert"];
+      S0.xl=await paExport("Verkaufsbeschreibung",H,sel.map(r=>[r.name,r.code,r.tid,r.active?"":"ja",r.ds,r.curL,r.curS,r.act]),[]);
+      if(!S0.xl.saved){ paDownload(S0.xl.blob,S0.xl.fn); toast("Sicherung nicht in der Dropbox gespeichert, darum als Datei heruntergeladen.",8000); } }
+    catch(e){ S0.err="Sicherung fehlgeschlagen, nichts geändert: "+String(e.message||e); S0.busy=false; return render(); }
+    try{ for(let i=0;i<sel.length;i+=50){ const part=sel.slice(i,i+50); S0.msg=`… ${i} von ${sel.length}`; render();
+        const r=await etronCall("desc_sale_apply",{map:artMap(),items:part.map(x=>({tid:x.tid,old:x.ds}))});
+        for(const o of r.out||[]){ const x=part.find(y=>y.tid===o.tid); if(!x) continue; x.on=false; if(o.ok){ x.done=true; x.st='<span class="ok">✓ geleert</span>'; ok++; } else { x.st=`<span class="muted">${esc(o.skip||o.err||"")}</span>`; sk++; } } } }
+    catch(e){ S0.err=String(e.message||e); }
+    S0.busy=false; S0.msg=`✓ Bei ${ok} Artikeln geleert${sk?`, ${sk} übersprungen`:""}.`; dlog("INFO",`Verkaufsbeschreibung: ${ok} geleert, ${sk} übersprungen`); render(); }; }
 function bindTaxFix(){ const sd=$("#taxfix-since"); if(sd) sd.onchange=()=>{ ART.taxfix={since:sd.value}; };
   const fd=$("#taxfix-find"); if(fd) fd.onclick=async()=>{ ART.taxfix={since:$("#taxfix-since").value}; fd.disabled=true; fd.textContent="… sucht";
     try{ const r=await etronCall("tax_fix_list",{since:ART.taxfix.since}); const R=r.rows||[]; const cnt={}; for(const x of R) cnt[x.byId]=(cnt[x.byId]||0)+1; const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0]?.[0];
@@ -1076,7 +1105,7 @@ function bindSetFix(){ const sd=$("#sfix-since"); if(sd) sd.onchange=()=>{ ART.s
     let R=artSetRef(); if(!R?.type||!R.kind){ await artSetRead(String(R?.q||"2113000084647")); R=artSetRef(); } if(!R?.type){ ART.sfix.err="Set-Aufbau der Vorlage konnte nicht gelesen werden (Diagnose kopieren und mir schicken)."; return render(); }
     try{ const r=await etronCall("art_setfix",{items:sel.map(x=>({tmpl:x.tmpl,comp:x.booster.id,n:x.n})),type:R.type,kind:R.kind||{}}); const ok=r.out.filter(x=>x.ok).length, bad=r.out.filter(x=>x.err);
       ART.sfix.msg=`<span class="ok">✓ ${ok} Displays als Set eingerichtet${r.out.find(x=>x.kindSet)?` (Produktart: ${esc(r.out.find(x=>x.kindSet).kindSet)})`:""}.</span>${bad.length?` <span class="bad">${bad.length} Fehler: ${esc(bad.map(x=>x.err).join("; "))}</span>`:""}`; ART.sfix.items=null; }catch(e){ ART.sfix.err=String(e.message||e); } render(); }; }
-function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
+function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix(); bindVs();
   if(ART.pendUrl&&$("#art-scr")){ f.url=ART.pendUrl; ART.pendUrl=null; const u=$("#art-url"); if(u) u.value=f.url; setTimeout(()=>{ $("#art-scr")?.click(); $("#art-url")?.scrollIntoView({block:"center"}); },50); } app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x)); { const asd=$("#art-set"); if(asd) asd.ontoggle=()=>store("vb.artsetopen",asd.open?"1":"0"); }
   { const z=$("#art-ownimg"), fi=$("#art-ownimg-f"); const take=async file=>{ if(!file||!/^image\//.test(file.type)) return; try{ const bmp=await createImageBitmap(file), k=Math.min(1,1600/Math.max(bmp.width,bmp.height)), cv=document.createElement("canvas"); cv.width=Math.round(bmp.width*k); cv.height=Math.round(bmp.height*k); const g=cv.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,cv.width,cv.height); g.drawImage(bmp,0,0,cv.width,cv.height); f.img=cv.toDataURL("image/jpeg",0.9); f.imgOn=true; render(); }catch(e){ toast("Bild konnte nicht gelesen werden."); } };
     if(fi) fi.onchange=()=>take(fi.files&&fi.files[0]); if(z){ z.addEventListener("paste",e=>{ const it=[...(e.clipboardData?.items||[])].find(x=>/^image\//.test(x.type)); if(it){ e.preventDefault(); take(it.getAsFile()); } }); z.addEventListener("dragover",e=>e.preventDefault()); z.addEventListener("drop",e=>{ e.preventDefault(); take(e.dataTransfer?.files?.[0]); }); } }
@@ -1144,7 +1173,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
     toast(`${n} Produkte aus der Vorbestellungs-App entfernt (in etron unverändert).`,5000); render(); };
   if($("#art-diag2")) $("#art-diag2").onclick=()=>$("#art-diag").click();
   $("#art-diag").onclick=async()=>{ const M=artMap(), A=ART.lists?.auto||{}; let SQ="-"; try{ SQ=JSON.stringify(await etronCall("art_seqinfo",{})).slice(0,3000); }catch(e){ SQ="Fehler: "+(e.message||e); }
-    const t=[`App ${APP_VERSION}, Erweiterung ${S.extOk}`, `Felder: ${["herst","pub","desc","resp","publ"].map(k=>k+"="+(M[k]||"-")+(A.labels?.[k]?" („"+A.labels[k]+"“)":"")).join(", ")}, Rabatt=${M.disc}`,
+    const t=[`App ${APP_VERSION}, Erweiterung ${S.extOk}`, `Felder: ${["herst","pub","desc","short","resp","publ"].map(k=>k+"="+(M[k]||"-")+(A.labels?.[k]?" („"+A.labels[k]+"“)":"")).join(", ")}, Rabatt=${M.disc}`,
       `Auswahl: Onlineshop-Kategorie=${ART.f.pub||"-"} (${(ART.lists?.pub||[]).length} in etron), Kategorie=${ART.f.categ||"-"}, Bild-Haken=${ART.f.imgOn}`,
       `Bild gewählt: ${ART.f.img||"-"}`, `Bild-Fehler: ${ART.imgErr||"-"}, Format: ${ART.imgType||"-"}`, `Bildkandidaten: ${JSON.stringify(ART.lastPick||{})} / ${(ART.lastImgs||[]).join(" | ")||"keine"}`,
       `Display: ${f.dispN||"-"}, Set-Vorlage: ${JSON.stringify(artSetRef())}, Set-Lesen: ${String(ART.setRef||"-").replace(/<[^>]+>/g,"")}, WPN: ${ART.wpn?JSON.stringify({u:ART.wpn.url,e:ART.wpn.err,n:ART.wpn.list.length,c:ART.wpn.list.slice(0,8)}):"-"}`,
@@ -1871,7 +1900,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
         { const pn=artPackN(r.name); if(pn>1){ Object.assign(vals,{name:artVarBase(r.name),ean:"",ek:vals.ek!=null?r2(vals.ek/pn):null,ekList:vals.ekList!=null?r2(vals.ekList/pn):null,vk:vals.vk??null,minQty:pn}); /* vb-v334 (Tommy 11.12.): VK der Zeile = VK des Einzelstücks, nicht ÷ N */ r.dispN=undefined; } }
         const res=await artCreate(vals,img); if(!res.id) throw new Error("keine Artikel-ID zurück (Vorlage "+res.tmpl+")");
         let note=""; if(ART.f.app){ const pn=artPackN(r.name), a=await artAppProduct(vals.name,res,vals.vk,{release:r.release||"",supplierOrdered:r.qty!=null&&pn>1?r.qty*pn:r.qty}); /* vb-v335 (Naruto ST-01): App-Produkt bekommt den angelegten Namen/VK (Einzeldeck), nicht „… Deck Display (6 Packs)“; bestellte Menge in Decks */ note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
-        r.resId=res.id; if(res.attrSet||res.attrMiss?.length) note+=" ·"+esc(artAttrNote(res));
+        r.resId=res.id; if(res.attrSet||res.attrMiss?.length||res.hint?.length) note+=" ·"+esc(artAttrNote(res));
         if(r.gw){ const mq=artGwMinQ(r); if(mq!=null&&mq>0){ try{ const pr=await etronCall("art_prices",{supplier:ART.f.supplier||"",noNote:true,items:[{id:res.id,minq:mq}]}); const o=(pr.rows||[])[0]; if(o?.opCh) note+=` · ${esc(o.opCh)}`; }catch(e){ note+=` · <span class="bad">Nachbestellregel: ${esc(e.message||e)}</span>`; } } }
         if(isD(r)){ const b=artListBoosterOf(L.rows,r); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
           note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
