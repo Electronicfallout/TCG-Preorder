@@ -1077,9 +1077,9 @@ const ewDescKey = k => /^description(_sale|_purchase|_picking\w*)?$/.test(String
 // Plan je Artikel für „Verkaufsbeschreibung leeren“ (vb-v359): w = Werte zum Schreiben, act = Text für die Vorschau
 const vsTxt = v => String(v||"").replace(/<br\s*\/?>|<\/p>/gi,"\n").replace(/<[^>]*>/g," ").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/[ \t]+/g," ").replace(/\s*\n\s*/g,"\n").trim();
 function vsPlan(t,dK,sK){ const ds=String(t.description_sale||""), m=ds.match(/(?:^|\n)[ \t]*(Release:[^\n]{0,80})/i), rel=m?m[1].replace(/\s+/g," ").trim():"";
-  const rest=(m?ds.replace(m[1],""):ds).trim(), curL=vsTxt(t[dK]), curS=vsTxt(t[sK]), w={description_sale:false}, act=[];
+  const rest=(m?ds.replace(m[1],""):ds).trim(), media=v=>/<(img|iframe|video|table|a)\b/i.test(String(v||"")), curL=vsTxt(t[dK])||(media(t[dK])?"(Bild/Video)":""), curS=vsTxt(t[sK]), w={description_sale:false}, act=[];
   if(rest){ if(!curL){ w[dK]=rest.split(/\n{2,}/).map(x=>"<p>"+x.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch])).replace(/\n/g,"<br>")+"</p>").join(""); act.push("Text → Webshop-Langtext (war leer)"); } else act.push("Text verworfen (Webshop-Langtext ist schon gefüllt)"); }
-  if(rel){ if(!curS){ w[sK]=rel; act.push(`„${rel}“ → Webshop-Kurztext`); } else if(curS.includes(rel)) act.push("Release steht schon im Webshop-Kurztext"); else { w[sK]=rel+"\n"+String(t[sK]); act.push(`„${rel}“ vorne in den Webshop-Kurztext`); } }
+  if(rel){ if(!curS){ w[sK]=rel; act.push(`„${rel}“ → Webshop-Kurztext`); } else if(curS.includes(rel)) act.push("Release steht schon im Webshop-Kurztext"); else { w[sK]=/<[a-z]/i.test(String(t[sK]))?"<p>"+rel.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch]))+"</p>"+String(t[sK]):rel+"\n"+String(t[sK]); act.push(`„${rel}“ vorne in den Webshop-Kurztext`); } }
   act.push("Verkaufsbeschreibung leeren"); return {w,act:act.join(" · ")}; }
 const EW_ACTIONS = {
   async ping(c){ await ewToken(c,true); const r=await ewCall(c,"GET","/search_extract/res.partner",{fields:["id"],limit:1});
@@ -1171,15 +1171,15 @@ const EW_ACTIONS = {
     const has=async(mo,fi)=>{ try{ await ewCall(c,"GET","/search_read/"+mo,{domain:[],fields:["id",fi],limit:1}); return true; }catch(e){ return false; } };
     const auto={herst:"",disc:false,pub:"",desc:"",short:"",resp:"",publ:"",oos:"",labels:{}};
     // Felder samt deutscher Beschriftung von etron holen (fields_get) und nach Beschriftung zuordnen
-    const fg=async mo=>{ try{ const r=await ewCall(c,"POST",`/call/${mo}/fields_get`,null,{ids:[],args:[],kwargs:{attributes:["string","type","relation"]}}); const v=r?.result??r; return v&&typeof v==="object"&&!Array.isArray(v)?v:null; }catch(e){ return null; } };
+    const fg=async mo=>{ try{ const r=await ewCall(c,"POST",`/call/${mo}/fields_get`,null,{ids:[],args:[],kwargs:{attributes:["string","type","relation","related"]}}); const v=r?.result??r; return v&&typeof v==="object"&&!Array.isArray(v)?v:null; }catch(e){ return null; } };
     const T=await fg("product.template"), SI=await fg("product.supplierinfo");
     if(T){ const E=Object.entries(T), pick=(test,pref)=>{ const l=E.filter(([k,d])=>test(k,d||{})); l.sort((a,b)=>(pref?pref(b):0)-(pref?pref(a):0)); return l[0]?l[0][0]:""; };
       auto.herst=pick((k,d)=>/herstellercode|manufacturer.*(code|ref)/i.test(d.string||"")||k==="manufacturer_pref");
       auto.resp=pick((k,d)=>d.type==="many2one"&&d.relation==="res.partner"&&/verantwort|responsib/i.test((d.string||"")+" "+k));
       auto.pub=pick((k,d)=>d.type==="many2many"&&(k==="public_categ_ids"||/(website|webshop|onlineshop|e-?commerce).*kategor/i.test(d.string||"")));
-      auto.desc=pick((k,d)=>/^(html|text)$/.test(d.type)&&/(website|webshop|onlineshop|e-?commerce|langtext|lange beschreibung)/i.test((d.string||"")+" "+k)&&!/meta|seo|footer|header|kurztext|short/i.test((d.string||"")+" "+k)&&k!=="description_sale",([k,d])=>(d.type==="html"?2:0)+(/langtext|ecommerce/i.test((d.string||"")+k)?1:0));
+      auto.desc=pick((k,d)=>/^(html|text)$/.test(d.type)&&/(website|webshop|onlineshop|e-?commerce|langtext|lange beschreibung)/i.test((d.string||"")+" "+k)&&!/meta|seo|footer|header|kurztext|short/i.test((d.string||"")+" "+k)&&k!=="description_sale"&&!/description_sale/.test(String(d.related||"")),([k,d])=>(d.type==="html"?2:0)+(/langtext|ecommerce/i.test((d.string||"")+k)?1:0));
       // vb-v359 (Tommy, 15.12.): Webshop-„Kurztext-Verkaufsbeschreibung“ (Reiter Onlineshop) für die Release-Zeile; nie die Verkaufsbeschreibung (description_sale), die kommt auf Bons
-      auto.short=pick((k,d)=>/^(html|text|char)$/.test(d.type)&&k!=="description_sale"&&(/kurztext/i.test(d.string||"")||/(short|kurz).*desc|desc.*(short|kurz)/i.test(k))&&!/meta|seo/i.test((d.string||"")+" "+k),([k,d])=>(/kurztext/i.test(d.string||"")?2:0)+(/website|ecommerce/i.test(k)?1:0));
+      auto.short=pick((k,d)=>/^(html|text|char)$/.test(d.type)&&k!=="description_sale"&&!/description_sale/.test(String(d.related||""))&&(/kurztext/i.test(d.string||"")||/(short|kurz).*desc|desc.*(short|kurz)/i.test(k))&&!/meta|seo/i.test((d.string||"")+" "+k),([k,d])=>(/kurztext/i.test(d.string||"")?2:0)+(/website|ecommerce/i.test(k)?1:0));
       // „Ist veröffentlicht“ (Tommy, 29.11.)
       auto.publ=T.is_published?"is_published":T.website_published?"website_published":pick((k,d)=>d.type==="boolean"&&/ist veröffentlicht|is published/i.test(d.string||""));
       // „Nicht vorrätig: Verkauf fortsetzen“ (Odoo 16 website_sale_stock, Tommy 30.11.)
@@ -1221,16 +1221,19 @@ const EW_ACTIONS = {
   async desc_sale_list(c,b){ const M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"", dK=ewDescKey(fn(M.desc)), sK=ewDescKey(fn(M.short));
     if(!dK) throw new Error("Webshop-Langtext-Feld in etron nicht erkannt (Feld-Erkennung prüfen). Nichts geändert.");
     if(!sK) throw new Error("Webshop-Kurztext-Feld in etron nicht erkannt (Feld-Erkennung → „Kurztext“ prüfen). Nichts geändert.");
+    if(dK===sK) throw new Error("Langtext und Kurztext zeigen auf dasselbe etron-Feld (Feld-Erkennung prüfen). Nichts geändert.");
     const T=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",["active","in",[true,false]],["description_sale","!=",false]],fields:["id","name","default_code","active","description_sale",dK,sK],limit:20000,order:"id"}));
-    const rows=T.map(t=>{ const P=vsPlan(t,dK,sK); return {tid:t.id,name:ewStr(t.name,200),code:t.default_code||"",active:t.active!==false,ds:String(t.description_sale||""),curL:vsTxt(t[dK]).slice(0,300),curS:vsTxt(t[sK]).slice(0,300),act:P.act}; });
+    const rows=T.map(t=>{ const P=vsPlan(t,dK,sK); return {tid:t.id,name:ewStr(t.name,200),code:t.default_code||"",active:t.active!==false,ds:String(t.description_sale||""),curL:String(t[dK]||"").slice(0,32000),curS:String(t[sK]||"").slice(0,32000),act:P.act}; });
     return {rows,dK,sK}; },
   async desc_sale_apply(c,b){ if(!can("fix")) throw new Error("Dafür fehlt das Recht „Korrekturen“ (Einstellungen → Mitarbeiter).");
-    const M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"", dK=ewDescKey(fn(M.desc)), sK=ewDescKey(fn(M.short)); if(!dK||!sK) throw new Error("Webshop-Langtext/Kurztext-Feld nicht erkannt. Nichts geändert.");
+    const M=b.map||{}, fn=x=>/^[a-z_][a-z0-9_]{1,60}$/.test(String(x||""))?x:"", dK=ewDescKey(fn(M.desc)), sK=ewDescKey(fn(M.short)); if(!dK||!sK||dK===sK) throw new Error("Webshop-Langtext/Kurztext-Feld nicht (eindeutig) erkannt. Nichts geändert.");
     const its=(b.items||[]).map(x=>({tid:parseInt(x.tid,10),old:String(x.old??"")})).filter(x=>x.tid>0).slice(0,50); if(!its.length) return {out:[]};
     const T=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",["active","in",[true,false]],["id","in",its.map(x=>x.tid)]],fields:["id","description_sale",dK,sK],limit:100})); const out=[];
     for(const x of its){ const t=T.find(y=>y.id===x.tid); if(!t){ out.push({tid:x.tid,err:"nicht gefunden"}); continue; }
       if(String(t.description_sale||"")!==x.old){ out.push({tid:x.tid,skip:t.description_sale?"Verkaufsbeschreibung inzwischen geändert":"schon leer"}); continue; }
-      const P=vsPlan(t,dK,sK); try{ await ewCall(c,"POST","/call/product.template/write",null,{ids:[x.tid],args:[P.w],kwargs:{}}); out.push({tid:x.tid,ok:true}); }catch(e){ out.push({tid:x.tid,err:String(e.message||e).slice(0,160)}); } }
+      const P=vsPlan(t,dK,sK); try{ await ewCall(c,"POST","/call/product.template/write",null,{ids:[x.tid],args:[P.w],kwargs:{}});
+        const chk=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",["active","in",[true,false]],["id","=",x.tid]],fields:["id","description_sale"],limit:1}))[0];
+        out.push(chk&&chk.description_sale?{tid:x.tid,err:"Verkaufsbeschreibung nach dem Schreiben wieder gefüllt (Kurztext-Feld hängt daran?) – bitte melden"}:{tid:x.tid,ok:true}); }catch(e){ out.push({tid:x.tid,err:String(e.message||e).slice(0,160)}); } }
     dlog("INFO",`Verkaufsbeschreibung geleert: ${out.filter(o=>o.ok).length} Artikel`); return {out}; },
   async art_setfix(c,b){ if(Array.isArray(b.items)&&!can("fix")) throw new Error("Dafür fehlt das Recht „Korrekturen“ (Einstellungen → Mitarbeiter)."); const A=["active","in",[true,false]], t0=v=>Array.isArray(v)?v[0]:v; const since=/^\d{4}-\d{2}-\d{2}$/.test(String(b.since||""))?b.since:new Date().toISOString().slice(0,10);
     const bi=await ewBundle(c); const D=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&","&",A,["name","ilike","display"],["create_date",">=",since+" 00:00:00"]],fields:bi?["id","name","bundle_line_ids"]:["id","name"],limit:60,order:"id"}));
@@ -1342,7 +1345,7 @@ const EW_ACTIONS = {
         /* vorhandene, aber andere Webshop-Kategorie (Tommy, 08.12.): alternativ ersetzen, nur angehakt */ if(has.length) opt("pubx","Onlineshop-Kategorie ersetzen",has.length+" vorhanden",(b.pubNames||[]).join(" + ")||add.length+" Kategorie(n)",{[fn(M.pub)]:[[6,0,P]]},false); } }
     const d=ewStr(b.desc,4000); if(d){ const html=/<[a-z]/i.test(d)?d:"<p>"+d.replace(/[&<>]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[x])).replace(/\n/g,"<br>")+"</p>";
       /* vb-v359: nie in die Verkaufsbeschreibung (Bon) */ if(ewDescKey(fn(M.desc))) cmp("desc",ewDescKey(fn(M.desc)),html,"Langtext",(a,x)=>txt(a)===txt(x)); else skip.push("Langtext: Webshop-Langtext-Feld in etron nicht erkannt"); }
-    { const st=ewStr(b.short,200), sk=ewDescKey(fn(M.short)); if(st&&sk) cmp("short",sk,st,"Webshop-Kurztext",(a,x)=>txt(a)===txt(x)); else if(st) skip.push("Webshop-Kurztext: Feld in etron nicht erkannt"); }
+    { const st=ewStr(b.short,200), sk=ewDescKey(fn(M.short)); if(st&&sk&&sk!==ewDescKey(fn(M.desc))) cmp("short",sk,st,"Webshop-Kurztext",(a,x)=>txt(a).includes(txt(x))); else if(st) skip.push("Webshop-Kurztext: Feld in etron nicht erkannt"); }
     // Interne Notiz (z. B. „Release: 09.04.2027“, Tommy 07.12.): Zeile anhängen; steht schon eine andere Zeile mit gleichem Anfang drin → fragen
     const note=ewStr(b.note,300); if(note&&b.deField!=="description"){ const cur=String(t.description||""), esc1=s=>s.replace(/[&<>]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[x])), key=(note.match(/^[^:]{2,40}:/)||[""])[0];
       if(!txt(cur).includes(txt(note))){ const old=key?(txt(cur).match(new RegExp(key.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\s*[^\\s<]+"))||[])[0]:"";
@@ -1449,7 +1452,7 @@ const EW_ACTIONS = {
     if(ewStr(b.note)&&b.deField!=="description") v.description="<p>"+ewStr(b.note,300).replace(/[&<>]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[x]))+"</p>"; /* interne Notiz (Amigo-Verkaufsstart) */
     // vb-v359 (Tommy, 15.12.): NIE in die Verkaufsbeschreibung (description_sale) schreiben, sie wird auf Bons und Belege gedruckt.
     // Langtext nur ins Webshop-Langtext-Feld, Release-Zeile nur in die Webshop-„Kurztext-Verkaufsbeschreibung“; fehlt das Feld, Text weglassen und melden.
-    const hint=[], dKey=ewDescKey(fn(M.desc)), sKey=ewDescKey(fn(M.short));
+    const hint=[], dKey=ewDescKey(fn(M.desc)), sKey=(k=>k===dKey?"":k)(ewDescKey(fn(M.short)));
     if(ewStr(b.desc)){ const d=ewStr(b.desc,4000); if(dKey) v[dKey]=/<[a-z]/i.test(d)?d:d.split(/\n{2,}/).map(x=>"<p>"+x.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch])).replace(/\n/g,"<br>")+"</p>").join(""); else hint.push("Langtext nicht übernommen: Webshop-Langtext-Feld in etron nicht erkannt"); }
     if(ewStr(b.short)){ const st=ewStr(b.short,200); if(sKey) v[sKey]=st; else hint.push(`„${st}“ nicht übernommen: Webshop-Kurztext-Feld in etron nicht erkannt`); }
     if(typeof b.image==="string"&&b.image.length<7e6&&/^[A-Za-z0-9+/=]+$/.test(b.image)) v.image_1920=b.image;

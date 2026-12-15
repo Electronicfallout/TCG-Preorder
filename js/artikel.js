@@ -1067,7 +1067,7 @@ function artVsHtml(){ const V=ART.vs||{}, R=V.rows, MAX=1000;
       ${R.slice(0,MAX).map((r,i)=>`<tr${r.active?"":' class="dim"'}><td><input type="checkbox" data-vs="${i}" ${r.on?"checked":""} ${r.done?"disabled":""}></td><td>${esc(r.name)}${r.code?` <span class="muted">${esc(r.code)}</span>`:""}${r.active?"":' <span class="muted">archiviert</span>'}</td><td class="muted">${esc(r.ds.length>140?r.ds.slice(0,139)+"…":r.ds)}</td><td>${esc(r.act)}</td><td>${r.st||""}</td></tr>`).join("")}
       </tbody></table></div>${R.length>MAX?`<p class="muted">… und ${R.length-MAX} weitere (werden mit bearbeitet, wenn „alle“ angehakt ist).</p>`:""}`:`<p class="ok">✓ Keine Artikel mit Verkaufsbeschreibung gefunden.</p>`):""}`; }
 function bindVs(){ const V=()=>ART.vs;
-  const fd=$("#vs-find"); if(fd) fd.onclick=async()=>{ ART.vs={busy:true}; render(); try{ if(!ART.lists?.auto) await artLoadLists(); const r=await etronCall("desc_sale_list",{map:artMap()}); ART.vs={rows:(r.rows||[]).map(x=>({...x,on:true})),msg:`${(r.rows||[]).length} Artikel gefunden.`}; }catch(e){ ART.vs={err:String(e.message||e)}; } render(); };
+  const fd=$("#vs-find"); if(fd) fd.onclick=async()=>{ ART.vs={busy:true}; render(); try{ if(!ART.lists?.auto) await artLoadLists(); const M=artMap(), r=await etronCall("desc_sale_list",{map:M}); ART.vs={rows:(r.rows||[]).map(x=>({...x,on:true})),map:{desc:r.dK,short:r.sK},msg:`${(r.rows||[]).length} Artikel gefunden. Text geht in das etron-Feld <span class="mono">${esc(r.dK)}</span>${ART.lists?.auto?.labels?.desc&&ART.lists.auto.desc===r.dK?` („${esc(ART.lists.auto.labels.desc)}“)`:""}, Release-Zeile in <span class="mono">${esc(r.sK)}</span>${ART.lists?.auto?.labels?.short&&ART.lists.auto.short===r.sK?` („${esc(ART.lists.auto.labels.short)}“)`:""}.`}; }catch(e){ ART.vs={err:String(e.message||e)}; } render(); };
   app.querySelectorAll("[data-vs]").forEach(cb=>cb.onchange=()=>{ V().rows[+cb.dataset.vs].on=cb.checked; V().ask=false; render(); });
   const all=$("#vs-all"); if(all) all.onchange=()=>{ V().rows.forEach(r=>{ if(!r.done) r.on=all.checked; }); V().ask=false; render(); };
   const xb=$("#vs-xl"); if(xb) xb.onclick=()=>{ const x=V()?.xl; if(x?.blob) paDownload(x.blob,x.fn); };
@@ -1080,10 +1080,10 @@ function bindVs(){ const V=()=>ART.vs;
       if(!S0.xl.saved){ paDownload(S0.xl.blob,S0.xl.fn); toast("Sicherung nicht in der Dropbox gespeichert, darum als Datei heruntergeladen.",8000); } }
     catch(e){ S0.err="Sicherung fehlgeschlagen, nichts geändert: "+String(e.message||e); S0.busy=false; return render(); }
     try{ for(let i=0;i<sel.length;i+=50){ const part=sel.slice(i,i+50); S0.msg=`… ${i} von ${sel.length}`; render();
-        const r=await etronCall("desc_sale_apply",{map:artMap(),items:part.map(x=>({tid:x.tid,old:x.ds}))});
+        const r=await etronCall("desc_sale_apply",{map:S0.map,items:part.map(x=>({tid:x.tid,old:x.ds}))});
         for(const o of r.out||[]){ const x=part.find(y=>y.tid===o.tid); if(!x) continue; x.on=false; if(o.ok){ x.done=true; x.st='<span class="ok">✓ geleert</span>'; ok++; } else { x.st=`<span class="muted">${esc(o.skip||o.err||"")}</span>`; sk++; } } } }
     catch(e){ S0.err=String(e.message||e); }
-    S0.busy=false; S0.msg=`✓ Bei ${ok} Artikeln geleert${sk?`, ${sk} übersprungen`:""}.`; dlog("INFO",`Verkaufsbeschreibung: ${ok} geleert, ${sk} übersprungen`); render(); }; }
+    S0.busy=false; S0.msg=`${S0.err?"":"✓ "}Bei ${ok} Artikeln geleert${sk?`, ${sk} übersprungen`:""}.`; dlog("INFO",`Verkaufsbeschreibung: ${ok} geleert, ${sk} übersprungen`); render(); }; }
 function bindTaxFix(){ const sd=$("#taxfix-since"); if(sd) sd.onchange=()=>{ ART.taxfix={since:sd.value}; };
   const fd=$("#taxfix-find"); if(fd) fd.onclick=async()=>{ ART.taxfix={since:$("#taxfix-since").value}; fd.disabled=true; fd.textContent="… sucht";
     try{ const r=await etronCall("tax_fix_list",{since:ART.taxfix.since}); const R=r.rows||[]; const cnt={}; for(const x of R) cnt[x.byId]=(cnt[x.byId]||0)+1; const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0]?.[0];
