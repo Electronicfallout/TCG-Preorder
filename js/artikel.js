@@ -1387,37 +1387,87 @@ function artGwHtml(){ const G=ART.G; if(!G) return ""; const busy=!!G.busy, hits
 // ---------- GW-Bestellung (Tommy, 30.11.): GW will wöchentlich die Order-Pad-Excel mit Spalte „Order“ (Packungen) zurück.
 // Basis: offene Angebotsanfragen an GW + Rückstandsliste (offene GW-Wareneingänge, erst ab X Tagen, weil die Lieferung der Vorwoche meist noch unterwegs ist).
 const gwDays = d => { const t=Date.parse(d); return isFinite(t)?Math.floor((Date.now()-t)/864e5):null; };
+// vb-v358 (Tommy, 16.12.): Order-Werte von Hand bleiben beim Neuladen (localStorage vb.gwordman, Schlüssel SS Code|EAN, 5 Tage gültig).
+// „Bestellung aus etron holen“ setzt sie nicht mehr zurück; ↺ je Zeile oder „Handwerte zurücksetzen“, nach „In etron eintragen“ fallen die eingetragenen weg.
+const GWMAN_K="vb.gwordman", GWMAN_MS=5*864e5, gwManKey = r => String(r.ss||"")+"|"+String(r.ean||"");
+function gwManAll(){ let o={}; try{ o=JSON.parse(store(GWMAN_K)||"{}")||{}; }catch(e){ o={}; } const lim=Date.now()-GWMAN_MS; let ch=false; for(const k of Object.keys(o)) if(!(o[k]&&o[k].at>lim&&Number.isFinite(o[k].v))){ delete o[k]; ch=true; } if(ch) store(GWMAN_K,JSON.stringify(o)); return o; }
+function gwManSet(keys,v){ const o=gwManAll(); for(const k of keys){ if(v==null) delete o[k]; else o[k]={v,at:Date.now()}; } store(GWMAN_K,JSON.stringify(o)); }
+// Vorschau „In etron-Bestellung eintragen“ (Tommy, 16.12.): etron zählt in Stück, an GW geht je Zeile die Zahl der VE.
+// Dazu: Kunden fehlt = genau die fehlenden Stück; von Hand mehr als der Vorschlag = ganze VE (Order − Vorschlag) × Qty in Pack.
+// Rückstand bleibt offener Wareneingang (nicht doppelt). Weniger als in der Anfrage: nur Hinweis, Löschen/Kürzen je Zeile per Haken.
+function artGwPoPlan(C){ const G=ART.G, O=G.ord||{}, st=new Map((O.po||[]).map(p=>[p.id,p.state])), add=[], red=[], back=[];
+  for(const e of C.L){ const q=e.q, et=e.rfq+e.back, etP=et>0?Math.ceil(et/q):0, rfqP=e.rfq>0?Math.ceil(e.rfq/q):0;
+    // Kunden-Teil passt auch in die Rundung der vorhandenen VE (z. B. 4 Stk. angefragt + 2 fehlen = 1 VE); Rest der Order als ganze VE
+    const cp=e.ord>0?Math.min(e.custNeed,Math.max(0,e.ord*q-et)):0, a1=et+cp, xp=Math.max(0,e.ord-(a1>0?Math.ceil(a1/q):0)), n=cp+xp*q;
+    if(n>0) add.push({e,pid:e.pid,qty:n,why:[cp?`Kunden fehlt ${cp} Stk.`:"",xp?`von Hand +${xp} VE à ${q}`:""].filter(Boolean).join(", ")});
+    if(e.ord>0&&e.back>0) back.push(e);
+    if(e.ord<rfqP){ const open=e.rl.filter(l=>l.lid&&/^(draft|sent)$/.test(st.get(l.poId)||"")), fixed=e.rfq-open.reduce((s,l)=>s+l.qty,0); let keep=Math.max(0,e.ord===0?0:e.ord*q-e.back-fixed); const target=keep, set=[], del=[];
+      for(const l of open){ if(keep>=l.qty) keep-=l.qty; else if(keep>0){ set.push({lid:l.lid,qty:keep}); keep=0; } else del.push(l.lid); }
+      if(set.length||del.length) red.push({e,set,del,target,lab:target>0?`in etron auf ${target} Stk. kürzen`:"aus der etron-Anfrage löschen",on:false}); } }
+  const tg=(O.po||[]).filter(p=>/^(draft|sent)$/.test(p.state)).sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.id-a.id);
+  return {add,red,back,tg,po:tg.length?String((tg.find(p=>p.state==="draft")||tg[0]).id):""}; }
+function artGwPoHtml(){ const G=ART.G, P=G.poPrev; if(!P) return ""; const busy=!!G.busy, nRed=P.red.filter(x=>x.on).length;
+  return `<div class="panel" id="gwpo-prev" style="margin-top:10px"><h3>Vorschau: in etron-Bestellung eintragen</h3>
+    ${P.add.length?`<p>Ziel: <select id="gwpo-tgt" ${busy?"disabled":""}>${P.tg.map(p=>`<option value="${p.id}" ${String(p.id)===P.po?"selected":""}>${esc(p.name)} (${p.state==="draft"?"Entwurf":"gesendet"}, ${esc(p.date)})</option>`).join("")}<option value="" ${P.po===""?"selected":""}>neue Angebotsanfrage anlegen</option></select> <span class="muted">Die Anfrage bleibt unbestätigt, bestätigen machst du in etron.</span></p>
+    <div class="tablebox scroll" style="max-height:40vh"><table><thead><tr><th>SS Code</th><th>Artikel</th><th>Stück dazu</th><th>Grund</th></tr></thead><tbody>${P.add.map(a=>`<tr><td class="mono">${esc(a.e.r.ss)}</td><td>${esc(a.e.r.name)}${artLink(a.pid)}</td><td><b>${a.qty}</b></td><td class="muted">${esc(a.why)}</td></tr>`).join("")}</tbody></table></div>`:`<p class="muted">Nichts dazuzutragen: alles aus der Order-Spalte steht schon in etron.</p>`}
+    ${P.red.length?`<p class="bad" style="margin-top:8px"><b>Hinweis:</b> Bei ${P.red.length} Artikel${P.red.length>1?"n":""} steht in der etron-Anfrage mehr als in deiner Order-Spalte. Nur angehakte Zeilen werden in etron geändert.</p>
+    <div class="tablebox scroll" style="max-height:30vh"><table><thead><tr><th></th><th>SS Code</th><th>Artikel</th><th>In etron-Anfrage</th><th>Order</th><th>Ändern</th></tr></thead><tbody>${P.red.map((x,i)=>`<tr><td><input type="checkbox" data-gwpored="${i}" ${x.on?"checked":""} ${busy?"disabled":""}></td><td class="mono">${esc(x.e.r.ss)}</td><td>${esc(x.e.r.name)}${artLink(x.e.pid)}</td><td>${x.e.rfq} Stk. <span class="muted">${esc([...x.e.pos].join(", "))}</span></td><td>${x.e.ord} VE</td><td>${esc(x.lab)}</td></tr>`).join("")}</tbody></table></div>`:""}
+    ${P.back.length?`<p class="muted">${P.back.length} Artikel mit Rückstand: der Rückstand steht schon als offener Wareneingang in etron und wird nicht noch einmal eingetragen.</p>`:""}
+    <div class="row" style="gap:8px;margin-top:8px"><button type="button" class="pri" id="gwpo-go" ${busy||!(P.add.length||nRed)?"disabled":""}>Jetzt in etron eintragen (${P.add.length} dazu${nRed?`, ${nRed} ändern`:""})</button><button type="button" id="gwpo-x" ${busy?"disabled":""}>Abbrechen</button></div></div>`; }
 function artGwOrdCalc(){ const G=ART.G, O=G&&G.ord; if(!O) return null; const minD=G.ordDays??10, byPid=new Map(); for(const r of G.rows) if(r.pid&&!byPid.has(String(r.pid))) byPid.set(String(r.pid),r);
-  const M=new Map(), miss=new Map(), add=(pid,pname,k,x)=>{ const r=byPid.get(String(pid)); if(!r){ const m=miss.get(pid)||{pname,rfq:0,back:0,cust:0}; m[k]+=x.qty; miss.set(pid,m); return; } const e=M.get(r)||{r,pid,rfq:0,back:0,backAll:0,cust:0,sos:new Set(),refs:[],pos:new Set(),age:null}; M.set(r,e);
-    if(k==="cust"){ e.cust+=x.qty; e.sos.add(x.so+(x.quot?" (Angebot)":"")); } else if(k==="rfq"){ e.rfq+=x.qty; e.pos.add(x.po); } else { const a=gwDays(x.date); e.backAll+=x.qty; e.refs.push({qty:x.qty,ref:x.origin||x.ref,age:a}); if(a==null||a>=minD) e.back+=x.qty; if(a!=null&&(e.age==null||a>e.age)) e.age=a; } };
+  const M=new Map(), miss=new Map(), add=(pid,pname,k,x)=>{ const r=byPid.get(String(pid)); if(!r){ const m=miss.get(pid)||{pname,rfq:0,back:0,cust:0}; m[k]+=x.qty; miss.set(pid,m); return; } const e=M.get(r)||{r,pid,rfq:0,back:0,backAll:0,cust:0,sos:new Set(),refs:[],pos:new Set(),rl:[],age:null}; M.set(r,e);
+    if(k==="cust"){ e.cust+=x.qty; e.sos.add(x.so+(x.quot?" (Angebot)":"")); } else if(k==="rfq"){ e.rfq+=x.qty; e.pos.add(x.po); e.rl.push(x); } else { const a=gwDays(x.date); e.backAll+=x.qty; e.refs.push({qty:x.qty,ref:x.origin||x.ref,age:a}); if(a==null||a>=minD) e.back+=x.qty; if(a!=null&&(e.age==null||a>e.age)) e.age=a; } };
   for(const x of O.rfq) add(x.pid,x.pname,"rfq",x); for(const x of O.back) add(x.pid,x.pname,"back",x); if(G.ordCust!==false) for(const x of O.cust||[]) if(!x.quot||G.ordQuot) add(x.pid,x.pname,"cust",x);
   // Für Kunden fehlt: Kundenbedarf − Lager − schon angefragt − alles im Rückstand (auch die frische Lieferung)
   for(const e of M.values()){ e.stock=O.stock?.[e.pid]??null; e.custNeed=e.cust>0?Math.max(0,e.cust-Math.max(0,e.stock||0)-e.rfq-e.backAll):0; if(G.ordBack===false) e.back=0; }
-  const L=[...M.values()].map(e=>{ const q=Math.max(1,e.r.packQty??e.r.qty??1), st=e.rfq+e.back+e.custNeed, auto=st>0?Math.ceil(st/q):0, man=G.ordMan?.[e.r.ri]; return {...e,q,st,auto,ord:man!=null?man:auto}; }).sort((a,b)=>String(a.r.ss).localeCompare(String(b.r.ss)));
+  const MAN=gwManAll(), L=[...M.values()].map(e=>{ const q=Math.max(1,e.r.packQty??e.r.qty??1), st=e.rfq+e.back+e.custNeed, auto=st>0?Math.ceil(st/q):0, man=MAN[gwManKey(e.r)]?.v; return {...e,q,st,auto,man:man!=null,ord:man!=null?man:auto}; }).sort((a,b)=>String(a.r.ss).localeCompare(String(b.r.ss)));
   return {L,miss:[...miss.entries()].map(([pid,m])=>({pid,...m}))}; }
 function artGwOrdHtml(){ const G=ART.G, C=artGwOrdCalc(), busy=!!G.busy, n=C?C.L.filter(e=>e.ord>0).length:0;
-  return `<div>${C?`<p><b>${n} Artikel, ${C.L.reduce((s,e)=>s+(e.ord||0),0)} Packungen</b> in der Spalte „Order“.</p>`:""}
+  const nMan=C?C.L.filter(e=>e.man).length:0;
+  return `<div>${C?`<p><b>${n} Artikel, ${C.L.reduce((s,e)=>s+(e.ord||0),0)} Packungen</b> in der Spalte „Order“.${nMan?` <span class="muted">${nMan} von Hand geändert</span> <button type="button" class="sm" id="gwo-manx" ${busy?"disabled":""}>Handwerte zurücksetzen</button>`:""}</p>`:""}
     <p class="muted">Holt alle offenen <b>Angebotsanfragen</b> an Games Workshop und die <b>Rückstandsliste</b> (offene Wareneingänge von GW) aus etron. Order = Stück ÷ „Qty in Pack“, aufgerundet (z. B. 4 Farben bei Qty 6 → 1). Rückstände zählen erst, wenn sie älter sind als die eingestellten Tage, die Lieferung der Vorwoche ist meist noch unterwegs. <b>Kunden fehlt</b> = offene Kundenaufträge − Lager − Angebotsanfrage − gesamter Rückstand; das kommt zur Order dazu.</p>
     <div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" class="pri" id="gwo-get" ${busy?"disabled":""}>Bestellung aus etron holen</button>
       <label class="row" style="gap:6px"><input type="checkbox" id="gwo-back" ${G.ordBack!==false?"checked":""}> Rückstände mitnehmen, älter als <input id="gwo-days" value="${G.ordDays??10}" inputmode="numeric" style="width:3.5em"> Tage</label>
       <label class="row" style="gap:6px"><input type="checkbox" id="gwo-cust" ${G.ordCust!==false?"checked":""}> Offene Kundenaufträge abgleichen</label><label class="row" style="gap:6px"><input type="checkbox" id="gwo-quot" ${G.ordQuot?"checked":""} ${G.ordCust===false?"disabled":""}> auch Angebote</label>
+      <button type="button" id="gwo-po" ${!C||busy?"disabled":""} title="Vorschau: was aus der Order-Spalte noch nicht in der offenen GW-Angebotsanfrage steht">In etron-Bestellung eintragen</button>
       <button type="button" id="gwo-dl" ${!C||!n||!G.xlsx||G.ordCol<0?"disabled":""}>Excel mit Order-Spalte herunterladen</button></div>
     ${G.ordSt?`<p>${G.ordSt}</p>`:""}${!G.xlsx?`<p class="muted">Zum Herunterladen die GW-Liste als Excel-Datei laden (nicht eingefügt).</p>`:G.ordCol<0?`<p class="bad">In der Liste gibt es keine Spalte „Order“.</p>`:""}
-    ${C?`<div class="tablebox scroll" style="max-height:60vh"><table><thead><tr><th>SS Code</th><th>Artikel</th><th>Qty in Pack</th><th>Angebotsanfrage (Stk.)</th><th>Rückstand (Stk.)</th><th>Kundenaufträge (Stk.)</th><th>Order (Packungen)</th></tr></thead><tbody>
+    ${artGwPoHtml()}
+    ${C?`<div class="tablebox scroll" id="gwo-box" style="max-height:60vh"><table><thead><tr><th>SS Code</th><th>Artikel</th><th>Qty in Pack</th><th>Angebotsanfrage (Stk.)</th><th>Rückstand (Stk.)</th><th>Kundenaufträge (Stk.)</th><th>Order (Packungen)</th></tr></thead><tbody>
       ${C.L.map(e=>`<tr${e.ord>0?"":' class="dim"'}><td class="mono">${esc(e.r.ss)}</td><td>${esc(e.r.name)}${artLink(e.r.pid)}</td><td>${e.q}</td><td>${e.rfq||"–"}${e.pos.size?` <span class="muted">${esc([...e.pos].join(", "))}</span>`:""}</td>
         <td>${e.backAll?`${e.back}${e.back!==e.backAll?` <span class="muted">von ${e.backAll}</span>`:""}${e.refs.map(x=>` <span class="${x.age!=null&&x.age>=21?"bad":"muted"}">${x.qty}× ${esc(x.ref)} seit ${x.age??"?"} Tagen</span>`).join("")}`:"–"}</td>
         <td>${e.cust?`${e.cust} <span class="muted">${esc([...e.sos].join(", "))}${e.stock!=null?`, Lager ${e.stock}`:""}</span>${e.custNeed?` <b class="bad">fehlt ${e.custNeed}</b>`:' <span class="ok">gedeckt</span>'}`:"–"}</td>
-        <td><input data-gwo="${e.r.ri}" value="${e.ord||""}" inputmode="numeric" style="width:4em">${G.ordMan?.[e.r.ri]!=null?' <span class="muted">(von Hand)</span>':""}</td></tr>`).join("")}</tbody></table></div>
+        <td style="white-space:nowrap"><input data-gwo="${esc(gwManKey(e.r))}" value="${e.ord||""}" inputmode="numeric" style="width:4em">${e.man?` <span class="muted">(von Hand${e.auto!==e.ord?`, Vorschlag ${e.auto}`:""})</span> <button type="button" class="sm" data-gwor="${esc(gwManKey(e.r))}" title="Zurück auf den Vorschlag (${e.auto})">↺</button>`:""}</td></tr>`).join("")}</tbody></table></div>
       ${C.miss.length?`<p class="bad">Nicht in der GW-Liste gefunden (bitte selbst eintragen): ${C.miss.map(m=>`${esc(m.pname)} (${[m.rfq?m.rfq+" Stk. Anfrage":"",m.back?m.back+" Stk. Rückstand":"",m.cust?m.cust+" Stk. Kundenauftrag":""].filter(Boolean).join(", ")})`).join(" · ")}</p>`:""}`:""}</div>`; }
 function artGwOrdBind(draw){ const G=ART.G; if(!G) return; const g=$("#gwo-get"), b=$("#gwo-back"), d=$("#gwo-days"), dl=$("#gwo-dl");
-  if(g) g.onclick=async()=>{ const sup=(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>/games\s*workshop/i.test(x.name)); if(!sup) return toast("Lieferant „Games Workshop“ in etron nicht gefunden (oben bei Lieferant suchen).",6000);
-    G.busy=true; G.ordSt="… lese Angebotsanfragen und Rückstandsliste"; G.secOrd=true; draw();
-    try{ const r=await etronCall("gw_order",{supplier:sup.id,pids:[...new Set(G.rows.map(x=>x.pid).filter(Boolean))].slice(0,6000)}); G.ord=r; G.ordMan={}; G.ordSt=`<span class="ok">✓ ${r.po.length} offene Angebotsanfrage(n)${r.po.length?" ("+esc(r.po.map(x=>x.name).join(", "))+")":""}, ${r.back.length} offene Rückstands-Positionen, ${(r.cust||[]).filter(x=>!x.quot).length} offene Kundenauftrags-Positionen.</span>${r.soErr?` <span class="bad">Kundenaufträge nicht lesbar: ${esc(r.soErr)}</span>`:""}${r.mvErr?` <span class="bad">Rückstandsliste nicht lesbar: ${esc(r.mvErr)}</span>`:""}`; }
-    catch(e){ G.ordSt=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
-  if(b) b.onchange=()=>{ G.ordBack=b.checked; draw(); }; { const c=$("#gwo-cust"), q=$("#gwo-quot"); if(c) c.onchange=()=>{ G.ordCust=c.checked; draw(); }; if(q) q.onchange=()=>{ G.ordQuot=q.checked; draw(); }; } if(d) d.onchange=()=>{ G.ordDays=Math.max(0,parseInt(d.value,10)||0); draw(); };
-  app.querySelectorAll("[data-gwo]").forEach(i=>i.onchange=()=>{ (G.ordMan=G.ordMan||{})[i.dataset.gwo]=Math.max(0,parseInt(i.value,10)||0); draw(); });
+  const gwSup=()=>(ART.lists?.sup||[]).concat(ART.supX||[]).find(x=>/games\s*workshop/i.test(x.name));
+  const fetchOrd=async(pre="")=>{ const sup=gwSup(); if(!sup) return toast("Lieferant „Games Workshop“ in etron nicht gefunden (oben bei Lieferant suchen).",6000);
+    G.busy=true; G.ordSt=pre+"… lese Angebotsanfragen und Rückstandsliste"; G.secOrd=true; draw();
+    try{ const r=await etronCall("gw_order",{supplier:sup.id,pids:[...new Set(G.rows.map(x=>x.pid).filter(Boolean))].slice(0,6000)}); G.ord=r; G.poPrev=null; G.ordSt=pre+`<span class="ok">✓ ${r.po.length} offene Angebotsanfrage(n)${r.po.length?" ("+esc(r.po.map(x=>x.name).join(", "))+")":""}, ${r.back.length} offene Rückstands-Positionen, ${(r.cust||[]).filter(x=>!x.quot).length} offene Kundenauftrags-Positionen.</span>${r.soErr?` <span class="bad">Kundenaufträge nicht lesbar: ${esc(r.soErr)}</span>`:""}${r.mvErr?` <span class="bad">Rückstandsliste nicht lesbar: ${esc(r.mvErr)}</span>`:""}`; }
+    catch(e){ G.ordSt=pre+`<span class="bad">✗ ${esc(e.message||e)}</span>`; G.busy=false; draw(); return false; } G.busy=false; draw(); return true; };
+  if(g) g.onclick=()=>fetchOrd();
+  if(b) b.onchange=()=>{ G.ordBack=b.checked; G.poPrev=null; draw(); }; { const c=$("#gwo-cust"), q=$("#gwo-quot"); if(c) c.onchange=()=>{ G.ordCust=c.checked; G.poPrev=null; draw(); }; if(q) q.onchange=()=>{ G.ordQuot=q.checked; G.poPrev=null; draw(); }; } if(d) d.onchange=()=>{ G.ordDays=Math.max(0,parseInt(d.value,10)||0); G.poPrev=null; draw(); };
+  // vb-v358: Neuzeichnen erst nach dem Fokuswechsel (Tab/Klick ins nächste Feld), draw() hält Scrollposition und Fokus
+  app.querySelectorAll("[data-gwo]").forEach(i=>i.onchange=()=>{ gwManSet([i.dataset.gwo],Math.max(0,parseInt(i.value,10)||0)); G.poPrev=null; const later=()=>{ if(S.ptr) return setTimeout(later,80); draw(); }; setTimeout(later,0); });
+  app.querySelectorAll("[data-gwor]").forEach(x=>x.onclick=()=>{ gwManSet([x.dataset.gwor],null); G.poPrev=null; draw(); });
+  { const mx=$("#gwo-manx"); if(mx) mx.onclick=()=>{ const C=artGwOrdCalc(); gwManSet((C?.L||[]).filter(e=>e.man).map(e=>gwManKey(e.r)),null); G.poPrev=null; draw(); }; }
+  // vb-v358 (Tommy, 16.12.): Vorschau + Eintragen in die offene GW-Angebotsanfrage
+  { const pb=$("#gwo-po"); if(pb) pb.onclick=async()=>{ if(G.busy) return; /* frisch aus etron lesen (Planer 14:00, Änderungen in etron), sonst rechnet die Vorschau mit alten Mengen */ if(!await fetchOrd()) return; const C=artGwOrdCalc(); if(!C) return; G.poPrev=artGwPoPlan(C); draw(); setTimeout(()=>$("#gwpo-prev")?.scrollIntoView({block:"nearest"}),0); }; }
+  { const t=$("#gwpo-tgt"); if(t) t.onchange=()=>{ if(G.poPrev) G.poPrev.po=t.value; }; }
+  app.querySelectorAll("[data-gwpored]").forEach(c=>c.onchange=()=>{ const x=G.poPrev?.red[+c.dataset.gwpored]; if(x){ x.on=c.checked; draw(); } });
+  { const x=$("#gwpo-x"); if(x) x.onclick=()=>{ G.poPrev=null; draw(); }; }
+  { const go=$("#gwpo-go"); if(go) go.onclick=async()=>{ const P=G.poPrev, sup=gwSup(); if(!P||G.busy) return; if(!sup) return toast("Lieferant „Games Workshop“ in etron nicht gefunden.",6000);
+      const red=P.red.filter(x=>x.on), body={supplier:sup.id,po:P.add.length?P.po:"",add:P.add.map(a=>({pid:a.pid,qty:a.qty})),set:red.flatMap(x=>x.set),del:red.flatMap(x=>x.del)};
+      G.busy=true; G.ordSt="… trage in etron ein"; draw(); let r=null;
+      try{ r=await etronCall("gw_po_apply",body); }catch(e){ /* evtl. schon teilweise eingetragen: Vorschau verwerfen und neu lesen, damit ein zweiter Klick nichts doppelt einträgt */ G.busy=false; G.poPrev=null; await fetchOrd(`<span class="bad">✗ Eintragen abgebrochen: ${esc(e.message||e)}. Bitte prüfen, was schon in etron steht, dann neue Vorschau.</span><br>`); return; }
+      // Handwerte der erfolgreich eingetragenen Zeilen fallen weg (sonst würden sie beim nächsten Mal noch einmal dazukommen)
+      const okP=new Set((r.okP||[]).map(String)), okL=new Set((r.okL||[]).map(String));
+      gwManSet([...P.add.filter(a=>okP.has(String(a.pid))&&a.e.ord>=a.e.auto).map(a=>gwManKey(a.e.r)),...red.filter(x=>[...x.set.map(y=>y.lid),...x.del].every(l=>okL.has(String(l)))).map(x=>gwManKey(x.e.r))],null);
+      const msg=`<span class="${r.err?.length?"bad":"ok"}">${r.err?.length?"⚠":"✓"} etron${r.poName?` ${esc(r.poName)}${r.created?" (neu angelegt)":""}`:""}: ${r.added} Zeilen neu, ${r.raised} erhöht${r.set?`, ${r.set} gekürzt`:""}${r.del?`, ${r.del} gelöscht`:""}.${r.err?.length?` Fehler: ${esc(r.err.join(" · "))}`:""}</span><br>`;
+      G.busy=false; await fetchOrd(msg); }; }
   if(dl) dl.onclick=async()=>{ try{ const C=artGwOrdCalc(), X=G.xlsx; const col=XLSX.utils.encode_col(X.c0+G.ordCol), set={}; for(const e of C.L) if(e.ord>0) set[X.r0+e.r.ri+1]=e.ord;
-      const blob=await xlsxSetCol(X.buf,col,set); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); { const d=new Date(), z=n=>String(n).padStart(2,"0"); a.download=`HiveGames_C0001071_Bestellung_${z(d.getDate())}-${z(d.getMonth()+1)}-${d.getFullYear()}.xlsx`; } // Dateiname (Tommy, 07.12.): HiveGames_C0001071_Bestellung_TT-MM-JJJJ document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000);
+      const blob=await xlsxSetCol(X.buf,col,set); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); { const d=new Date(), z=n=>String(n).padStart(2,"0"); a.download=`HiveGames_C0001071_Bestellung_${z(d.getDate())}-${z(d.getMonth()+1)}-${d.getFullYear()}.xlsx`; } // Dateiname (Tommy, 07.12.): HiveGames_C0001071_Bestellung_TT-MM-JJJJ
+      document.body.appendChild(a); a.click(); /* vb-v358: stand bis v357 versehentlich hinter dem Kommentar → kein Download */ setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000);
       toast(`Excel mit ${Object.keys(set).length} Zeilen in Spalte „Order“ gespeichert. Formatierung und Filter der Original-Datei bleiben.`,6000); }
     catch(e){ toast("Excel nicht erstellbar: "+(e.message||e),8000); } }; }
 // Eine Spalte in der Original-xlsx setzen, ohne Formatierung zu verlieren: Tabellen-XML im ZIP ändern, übrige Dateien unverändert übernehmen
@@ -1529,7 +1579,13 @@ function gwGoneHtml(){ const G=ART.G; if(!G?.checked) return ""; if(G.goneErr) r
     <div class="tablebox scroll" style="max-height:50vh"><table><thead><tr><th>Artikel in etron</th><th>Lief.-Nr.</th><th>EAN</th><th>Bestand</th><th>Vorschlag: neuer SS-Code</th></tr></thead><tbody>
     ${L.slice(0,800).map(o=>{ const i=G.gone.indexOf(o), c=o.sug!=null?G.goneCand?.[o.sug]:null; return `<tr><td>${esc(o.name)}${artLink(o.id)}</td><td class="mono">${esc(o.code)}</td><td class="mono">${esc(o.ean||"")}</td><td>${o.qty??""}</td><td>${c?`${esc(c.name)} <span class="mono">${esc(c.ss)}</span>${c.ean?` <span class="mono muted">${esc(c.ean)}</span>`:""} <span class="muted">(${Math.round(o.sim*100)} % gleiche Wörter)</span> <button type="button" class="sm" data-gwlink="${i}">verknüpfen</button>`:'<span class="muted">kein ähnlicher neuer Artikel</span>'}</td></tr>`; }).join("")}</tbody></table></div></details>`; }
 function artGwNew(){ const G=ART.G; return G?G.rows.filter(r=>r.checked&&!r.pid&&!r.amb&&r.vk):[]; }
-function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#art-gw"); if(el){ el.innerHTML=artGwHtml(); bindGw(); } };
+function bindGw(){ const G=ART.G; if(!G) return; const draw=()=>{ const el=$("#art-gw"); if(!el) return;
+    // vb-v358 (Tommy, 16.12.): beim Neuzeichnen Scrollposition (Tabellen + Seite) und Fokus behalten, sonst springt die Liste nach oben
+    const bx=[...el.querySelectorAll(".tablebox")].map(b=>({id:b.id,t:b.scrollTop,l:b.scrollLeft})), sx=scrollX, sy=scrollY, ae=document.activeElement, fk=ae&&el.contains(ae)?(ae.dataset?.gwo!=null?`[data-gwo="${CSS.escape(ae.dataset.gwo)}"]`:ae.id?"#"+CSS.escape(ae.id):null):null;
+    el.innerHTML=artGwHtml(); bindGw();
+    const nb=[...el.querySelectorAll(".tablebox")]; bx.forEach((o,i)=>{ const b=(o.id&&el.querySelector("#"+CSS.escape(o.id)))||(!o.id&&nb[i]&&!nb[i].id?nb[i]:null); if(b){ b.scrollTop=o.t; b.scrollLeft=o.l; } });
+    if(scrollX!==sx||scrollY!==sy) scrollTo(sx,sy);
+    if(fk){ const f=el.querySelector(fk); if(f&&!f.disabled){ try{ f.focus({preventScroll:true}); if(f.select&&f.dataset.gwo!=null) f.select(); }catch(e){} } } };
   const sv=$("#gw-vk"), se=$("#gw-ek"); if(sv) sv.onchange=()=>{ G.vkCol=sv.value; artGwApply(); G.compared=false; draw(); }; if(se) se.onchange=()=>{ G.ekCol=se.value; artGwApply(); G.compared=false; draw(); };
   const x=$("#gw-x"); if(x) x.onclick=()=>{ ART.G=null; draw(); };
   artGwEnBind(G,draw);
