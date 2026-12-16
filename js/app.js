@@ -1464,23 +1464,28 @@ const EW_ACTIONS = {
       const P=po.length?ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","in",po]],fields:["id","partner_id","state"],limit:po.length+5})):[];
       for(const id of ids){ const l=L.find(x=>x.id===id), o=l&&P.find(x=>x.id===t0(l.order_id)); if(!o||t0(o.partner_id)!==sup||!OPEN.includes(o.state)) throw new Error("Eine Zeile gehört nicht (mehr) zu einer offenen GW-Angebotsanfrage. Bitte „Bestellung aus etron holen“ und nochmal."); } };
     await chkLines([...set.map(x=>x.lid),...del]);
-    let poId=parseInt(b.po,10)||0, poName="", created=false;
-    if(add.length){
-      if(poId){ const o=ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","=",poId]],fields:["id","name","partner_id","state"],limit:1}))[0]; if(!o||t0(o.partner_id)!==sup||!OPEN.includes(o.state)) throw new Error("Die gewählte Angebotsanfrage ist nicht mehr offen. Bitte „Bestellung aus etron holen“ und nochmal."); poName=o.name; }
-      else { poId=etronIdOf(await ewCall(c,"POST","/create/purchase.order",null,{values:{partner_id:sup,user_id:false}})); if(!poId) throw new Error("etron hat keine Nummer für die neue Angebotsanfrage zurückgegeben"); created=true;
-        poName=String(ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","=",poId]],fields:["id","name"],limit:1}))[0]?.name||poId); } }
-    const out={po:poId||null,poName,created,added:0,raised:0,set:0,del:0,err:[],okP:[],okL:[]};
+    let poId=parseInt(b.po,10)||0, poName="", created=false; const out={po:null,poName:"",created:false,added:0,raised:0,set:0,del:0,err:[],okP:[],okL:[]};
     if(add.length){ const pids=[...new Set(add.map(x=>x.pid))];
-      const have=ewList(await ewCall(c,"GET","/search_read/purchase.order.line",{domain:["&",["order_id","=",poId],["product_id","in",pids]],fields:["id","product_id","product_qty"],limit:pids.length*3+5}));
-      const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:[["id","in",pids]],fields:["id","product_tmpl_id","uom_po_id"],limit:pids.length+5}));
+      // erst alles lesen, dann anlegen (sonst bleibt bei einem Lesefehler eine leere Anfrage übrig)
+      const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:[["id","in",pids]],fields:["id","product_tmpl_id","uom_id","uom_po_id","display_name"],limit:pids.length+5}));
       const si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","in",[...new Set(pp.map(x=>t0(x.product_tmpl_id)))]]],fields:["id","product_tmpl_id","product_id","price","sequence"],limit:pids.length*3+5}));
+      if(poId){ const o=ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","=",poId]],fields:["id","name","partner_id","state"],limit:1}))[0]; if(!o||t0(o.partner_id)!==sup||!OPEN.includes(o.state)) throw new Error("Die gewählte Angebotsanfrage ist nicht mehr offen. Bitte „Bestellung aus etron holen“ und nochmal."); poName=o.name; }
+      const have=poId?ewList(await ewCall(c,"GET","/search_read/purchase.order.line",{domain:["&",["order_id","=",poId],["product_id","in",pids]],fields:["id","product_id","product_qty"],limit:pids.length*3+5})):[];
+      if(!poId){ poId=etronIdOf(await ewCall(c,"POST","/create/purchase.order",null,{values:{partner_id:sup,user_id:false}})); if(!poId) throw new Error("etron hat keine Nummer für die neue Angebotsanfrage zurückgegeben"); created=true;
+        try{ poName=String(ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","=",poId]],fields:["id","name"],limit:1}))[0]?.name||poId); }catch(e){ poName=String(poId); } }
+      const d=new Date(), z=n=>String(n).padStart(2,"0"), dp=`${d.getUTCFullYear()}-${z(d.getUTCMonth()+1)}-${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}`;
       for(const x of add){ try{ const h=have.find(l=>t0(l.product_id)===x.pid);
           if(h){ await ewCall(c,"POST","/call/purchase.order.line/write",null,{ids:[h.id],args:[{product_qty:(+h.product_qty||0)+x.qty}],kwargs:{}}); out.raised++; out.okP.push(x.pid); continue; }
-          const p=pp.find(y=>y.id===x.pid), v={order_id:poId,product_id:x.pid,product_qty:x.qty};
-          if(p&&t0(p.uom_po_id)) v.product_uom=t0(p.uom_po_id);
-          const s=si.filter(y=>p&&t0(y.product_tmpl_id)===t0(p.product_tmpl_id)&&(!t0(y.product_id)||t0(y.product_id)===x.pid)).sort((a,b)=>(a.sequence||0)-(b.sequence||0))[0]; if(s&&+s.price>0) v.price_unit=+s.price;
+          const p=pp.find(y=>y.id===x.pid); if(!p) throw new Error("Artikel in etron nicht gefunden");
+          // Menge ist in Stück: Artikel mit eigener Einkaufseinheit (z. B. Packung) nicht anfassen
+          if(t0(p.uom_po_id)&&t0(p.uom_id)&&t0(p.uom_po_id)!==t0(p.uom_id)) throw new Error("Einkaufseinheit ist nicht Stück, bitte von Hand eintragen");
+          const v={order_id:poId,product_id:x.pid,product_qty:x.qty,name:String(p.display_name||x.pid),date_planned:dp}; if(t0(p.uom_po_id)) v.product_uom=t0(p.uom_po_id);
+          const s=si.filter(y=>t0(y.product_tmpl_id)===t0(p.product_tmpl_id)&&(!t0(y.product_id)||t0(y.product_id)===x.pid)).sort((a,b)=>(a.sequence||0)-(b.sequence||0))[0]; if(s&&+s.price>0) v.price_unit=+s.price;
           await ewCall(c,"POST","/create/purchase.order.line",null,{values:v}); out.added++; out.okP.push(x.pid); }
-        catch(e){ out.err.push(`Artikel ${x.pid}: ${String(e.message||e).slice(0,160)}`); } } }
+        catch(e){ out.err.push(`${String(pp.find(y=>y.id===x.pid)?.display_name||"Artikel "+x.pid).slice(0,60)}: ${String(e.message||e).slice(0,160)}`); } }
+      // nichts angelegt → frisch angelegte leere Anfrage wieder entfernen
+      if(created&&!out.added&&!out.raised){ try{ await ewCall(c,"POST","/call/purchase.order/unlink",null,{ids:[poId],args:[],kwargs:{}}); poId=0; poName=""; created=false; }catch(e){ out.err.push(`leere Anfrage ${poName} bitte in etron löschen`); } } }
+    Object.assign(out,{po:poId||null,poName,created});
     for(const x of set){ try{ await ewCall(c,"POST","/call/purchase.order.line/write",null,{ids:[x.lid],args:[{product_qty:x.qty}],kwargs:{}}); out.set++; out.okL.push(x.lid); }catch(e){ out.err.push(`Zeile ${x.lid}: ${String(e.message||e).slice(0,160)}`); } }
     if(del.length){ try{ await ewCall(c,"POST","/call/purchase.order.line/unlink",null,{ids:del,args:[],kwargs:{}}); out.del=del.length; out.okL.push(...del); }catch(e){ out.err.push(`Löschen: ${String(e.message||e).slice(0,160)}`); } }
     return out; },

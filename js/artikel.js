@@ -1397,8 +1397,10 @@ function gwManSet(keys,v){ const o=gwManAll(); for(const k of keys){ if(v==null)
 // Rückstand bleibt offener Wareneingang (nicht doppelt). Weniger als in der Anfrage: nur Hinweis, Löschen/Kürzen je Zeile per Haken.
 function artGwPoPlan(C){ const G=ART.G, O=G.ord||{}, st=new Map((O.po||[]).map(p=>[p.id,p.state])), add=[], red=[], back=[];
   for(const e of C.L){ const q=e.q, et=e.rfq+e.back, etP=et>0?Math.ceil(et/q):0, rfqP=e.rfq>0?Math.ceil(e.rfq/q):0;
-    if(e.ord>etP){ const n=Math.min(e.custNeed,(e.ord-etP)*q)+Math.max(0,e.ord-e.auto)*q; if(n>0) add.push({e,pid:e.pid,qty:n,why:[Math.min(e.custNeed,(e.ord-etP)*q)?`Kunden fehlt ${Math.min(e.custNeed,(e.ord-etP)*q)} Stk.`:"",e.ord>e.auto?`von Hand +${e.ord-e.auto} VE à ${q}`:""].filter(Boolean).join(", ")}); if(e.back>0) back.push(e); }
-    else if(e.ord>0&&e.back>0) back.push(e);
+    // Kunden-Teil passt auch in die Rundung der vorhandenen VE (z. B. 4 Stk. angefragt + 2 fehlen = 1 VE); Rest der Order als ganze VE
+    const cp=e.ord>0?Math.min(e.custNeed,Math.max(0,e.ord*q-et)):0, a1=et+cp, xp=Math.max(0,e.ord-(a1>0?Math.ceil(a1/q):0)), n=cp+xp*q;
+    if(n>0) add.push({e,pid:e.pid,qty:n,why:[cp?`Kunden fehlt ${cp} Stk.`:"",xp?`von Hand +${xp} VE à ${q}`:""].filter(Boolean).join(", ")});
+    if(e.ord>0&&e.back>0) back.push(e);
     if(e.ord<rfqP){ const open=e.rl.filter(l=>l.lid&&/^(draft|sent)$/.test(st.get(l.poId)||"")), fixed=e.rfq-open.reduce((s,l)=>s+l.qty,0); let keep=Math.max(0,e.ord===0?0:e.ord*q-e.back-fixed); const target=keep, set=[], del=[];
       for(const l of open){ if(keep>=l.qty) keep-=l.qty; else if(keep>0){ set.push({lid:l.lid,qty:keep}); keep=0; } else del.push(l.lid); }
       if(set.length||del.length) red.push({e,set,del,target,lab:target>0?`in etron auf ${target} Stk. kürzen`:"aus der etron-Anfrage löschen",on:false}); } }
@@ -1442,25 +1444,25 @@ function artGwOrdBind(draw){ const G=ART.G; if(!G) return; const g=$("#gwo-get")
   const fetchOrd=async(pre="")=>{ const sup=gwSup(); if(!sup) return toast("Lieferant „Games Workshop“ in etron nicht gefunden (oben bei Lieferant suchen).",6000);
     G.busy=true; G.ordSt=pre+"… lese Angebotsanfragen und Rückstandsliste"; G.secOrd=true; draw();
     try{ const r=await etronCall("gw_order",{supplier:sup.id,pids:[...new Set(G.rows.map(x=>x.pid).filter(Boolean))].slice(0,6000)}); G.ord=r; G.poPrev=null; G.ordSt=pre+`<span class="ok">✓ ${r.po.length} offene Angebotsanfrage(n)${r.po.length?" ("+esc(r.po.map(x=>x.name).join(", "))+")":""}, ${r.back.length} offene Rückstands-Positionen, ${(r.cust||[]).filter(x=>!x.quot).length} offene Kundenauftrags-Positionen.</span>${r.soErr?` <span class="bad">Kundenaufträge nicht lesbar: ${esc(r.soErr)}</span>`:""}${r.mvErr?` <span class="bad">Rückstandsliste nicht lesbar: ${esc(r.mvErr)}</span>`:""}`; }
-    catch(e){ G.ordSt=pre+`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); };
+    catch(e){ G.ordSt=pre+`<span class="bad">✗ ${esc(e.message||e)}</span>`; G.busy=false; draw(); return false; } G.busy=false; draw(); return true; };
   if(g) g.onclick=()=>fetchOrd();
-  if(b) b.onchange=()=>{ G.ordBack=b.checked; draw(); }; { const c=$("#gwo-cust"), q=$("#gwo-quot"); if(c) c.onchange=()=>{ G.ordCust=c.checked; draw(); }; if(q) q.onchange=()=>{ G.ordQuot=q.checked; draw(); }; } if(d) d.onchange=()=>{ G.ordDays=Math.max(0,parseInt(d.value,10)||0); draw(); };
+  if(b) b.onchange=()=>{ G.ordBack=b.checked; G.poPrev=null; draw(); }; { const c=$("#gwo-cust"), q=$("#gwo-quot"); if(c) c.onchange=()=>{ G.ordCust=c.checked; G.poPrev=null; draw(); }; if(q) q.onchange=()=>{ G.ordQuot=q.checked; G.poPrev=null; draw(); }; } if(d) d.onchange=()=>{ G.ordDays=Math.max(0,parseInt(d.value,10)||0); G.poPrev=null; draw(); };
   // vb-v358: Neuzeichnen erst nach dem Fokuswechsel (Tab/Klick ins nächste Feld), draw() hält Scrollposition und Fokus
   app.querySelectorAll("[data-gwo]").forEach(i=>i.onchange=()=>{ gwManSet([i.dataset.gwo],Math.max(0,parseInt(i.value,10)||0)); G.poPrev=null; const later=()=>{ if(S.ptr) return setTimeout(later,80); draw(); }; setTimeout(later,0); });
   app.querySelectorAll("[data-gwor]").forEach(x=>x.onclick=()=>{ gwManSet([x.dataset.gwor],null); G.poPrev=null; draw(); });
   { const mx=$("#gwo-manx"); if(mx) mx.onclick=()=>{ const C=artGwOrdCalc(); gwManSet((C?.L||[]).filter(e=>e.man).map(e=>gwManKey(e.r)),null); G.poPrev=null; draw(); }; }
   // vb-v358 (Tommy, 16.12.): Vorschau + Eintragen in die offene GW-Angebotsanfrage
-  { const pb=$("#gwo-po"); if(pb) pb.onclick=()=>{ const C=artGwOrdCalc(); if(!C) return; G.poPrev=artGwPoPlan(C); draw(); setTimeout(()=>$("#gwpo-prev")?.scrollIntoView({block:"nearest"}),0); }; }
+  { const pb=$("#gwo-po"); if(pb) pb.onclick=async()=>{ if(G.busy) return; /* frisch aus etron lesen (Planer 14:00, Änderungen in etron), sonst rechnet die Vorschau mit alten Mengen */ if(!await fetchOrd()) return; const C=artGwOrdCalc(); if(!C) return; G.poPrev=artGwPoPlan(C); draw(); setTimeout(()=>$("#gwpo-prev")?.scrollIntoView({block:"nearest"}),0); }; }
   { const t=$("#gwpo-tgt"); if(t) t.onchange=()=>{ if(G.poPrev) G.poPrev.po=t.value; }; }
   app.querySelectorAll("[data-gwpored]").forEach(c=>c.onchange=()=>{ const x=G.poPrev?.red[+c.dataset.gwpored]; if(x){ x.on=c.checked; draw(); } });
   { const x=$("#gwpo-x"); if(x) x.onclick=()=>{ G.poPrev=null; draw(); }; }
   { const go=$("#gwpo-go"); if(go) go.onclick=async()=>{ const P=G.poPrev, sup=gwSup(); if(!P||G.busy) return; if(!sup) return toast("Lieferant „Games Workshop“ in etron nicht gefunden.",6000);
       const red=P.red.filter(x=>x.on), body={supplier:sup.id,po:P.add.length?P.po:"",add:P.add.map(a=>({pid:a.pid,qty:a.qty})),set:red.flatMap(x=>x.set),del:red.flatMap(x=>x.del)};
       G.busy=true; G.ordSt="… trage in etron ein"; draw(); let r=null;
-      try{ r=await etronCall("gw_po_apply",body); }catch(e){ G.busy=false; G.ordSt=`<span class="bad">✗ Eintragen fehlgeschlagen: ${esc(e.message||e)}</span>`; draw(); return; }
+      try{ r=await etronCall("gw_po_apply",body); }catch(e){ /* evtl. schon teilweise eingetragen: Vorschau verwerfen und neu lesen, damit ein zweiter Klick nichts doppelt einträgt */ G.busy=false; G.poPrev=null; await fetchOrd(`<span class="bad">✗ Eintragen abgebrochen: ${esc(e.message||e)}. Bitte prüfen, was schon in etron steht, dann neue Vorschau.</span><br>`); return; }
       // Handwerte der erfolgreich eingetragenen Zeilen fallen weg (sonst würden sie beim nächsten Mal noch einmal dazukommen)
       const okP=new Set((r.okP||[]).map(String)), okL=new Set((r.okL||[]).map(String));
-      gwManSet([...P.add.filter(a=>okP.has(String(a.pid))).map(a=>gwManKey(a.e.r)),...red.filter(x=>[...x.set.map(y=>y.lid),...x.del].every(l=>okL.has(String(l)))).map(x=>gwManKey(x.e.r))],null);
+      gwManSet([...P.add.filter(a=>okP.has(String(a.pid))&&a.e.ord>=a.e.auto).map(a=>gwManKey(a.e.r)),...red.filter(x=>[...x.set.map(y=>y.lid),...x.del].every(l=>okL.has(String(l)))).map(x=>gwManKey(x.e.r))],null);
       const msg=`<span class="${r.err?.length?"bad":"ok"}">${r.err?.length?"⚠":"✓"} etron${r.poName?` ${esc(r.poName)}${r.created?" (neu angelegt)":""}`:""}: ${r.added} Zeilen neu, ${r.raised} erhöht${r.set?`, ${r.set} gekürzt`:""}${r.del?`, ${r.del} gelöscht`:""}.${r.err?.length?` Fehler: ${esc(r.err.join(" · "))}`:""}</span><br>`;
       G.busy=false; await fetchOrd(msg); }; }
   if(dl) dl.onclick=async()=>{ try{ const C=artGwOrdCalc(), X=G.xlsx; const col=XLSX.utils.encode_col(X.c0+G.ordCol), set={}; for(const e of C.L) if(e.ord>0) set[X.r0+e.r.ri+1]=e.ord;
