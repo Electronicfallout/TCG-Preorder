@@ -1470,7 +1470,7 @@ function artGwOrdBind(draw){ const G=ART.G; if(!G) return; const g=$("#gwo-get")
       document.body.appendChild(a); a.click(); /* vb-v358: stand bis v357 versehentlich hinter dem Kommentar → kein Download */ setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000);
       toast(`Excel mit ${Object.keys(set).length} Zeilen in Spalte „Order“ gespeichert. Formatierung und Filter der Original-Datei bleiben.`,6000);
       // vb-v359 (Tommy, 16.12.): Bestellung zum Nachschauen archivieren (Dropbox gw-bestellungen/)
-      gwArSave(C,blob,a.download).then(r=>{ if(r.err) toast("Bestellung nicht archiviert: "+r.err,8000); else { toast(r.ch?`Bestellung archiviert (${r.ch}).`:"Bestellung archiviert.",4000); ART.gwAr=null; const el=$("#art-gwar"); if(el){ el.innerHTML=gwArHtml(); bindGwAr(); } } }); }
+      gwArSave(C,blob,a.download).then(r=>{ if(r.none) return; if(r.err) toast("Bestellung nicht archiviert: "+r.err,8000); else { toast((r.ch?`Bestellung archiviert (${r.ch}).`:"Bestellung archiviert.")+(r.xErr?` Original-Excel nicht gespeichert: ${r.xErr}`:""),r.xErr?8000:4000); if(ART.gwArOpen) gwArReload(); else ART.gwAr=null; } }).catch(e=>dlog("WARN","GW-Archiv: "+(e.message||e))); }
     catch(e){ toast("Excel nicht erstellbar: "+(e.message||e),8000); } }; }
 // ===== vb-v359 (Tommy, 16.12.): Archiv der GW-Bestellungen zum Nachschauen (Nachvollziehbarkeit) =====
 // Beim Excel-Download: Dropbox gw-bestellungen/JJJJ-MM-TT.json (bestellte Zeilen + Grund; gleicher Tag ersetzt, Änderungen in hist) und die Original-Excel als JJJJ-MM-TT_<Dateiname>.
@@ -1482,7 +1482,7 @@ const gwArWhy = x => [x.rfq?`Anfrage ${x.rfq} Stk.${x.pos?.length?" ("+x.pos.joi
 function gwArDiff(a,b){ const A=new Map((a||[]).map(x=>[x.ss,x])), B=new Map((b||[]).map(x=>[x.ss,x])), ch=[];
   for(const [k,x] of B){ const o=A.get(k); if(!o) ch.push(`${k} ${x.name}: neu (${x.ve} VE)`); else if(o.ve!==x.ve) ch.push(`${k} ${x.name}: ${o.ve} → ${x.ve} VE`); }
   for(const [k,o] of A) if(!B.has(k)) ch.push(`${k} ${o.name}: entfernt (war ${o.ve} VE)`); return ch; }
-async function gwArSave(C,blob,fn){ const P=S.provider; if(!P||typeof P.writeBin!=="function"||typeof P.read!=="function") return {err:"nur mit Dropbox"};
+async function gwArSave(C,blob,fn){ const P=S.provider; if(!P||typeof P.writeBin!=="function"||typeof P.read!=="function") return {none:true};
   try{ const day=gwArDay(), path=`${GWAR_DIR}/${day}.json`, at=Date.now(), staff=staffName()||"", po=[...new Set(C.L.flatMap(e=>[...e.pos]))];
     const rows=C.L.filter(e=>e.ord>0).map(e=>({ss:String(e.r.ss||""),name:String(e.r.name||""),pid:e.pid||null,ve:e.ord,auto:e.auto,man:!!e.man,q:e.q,rfq:e.rfq,back:e.back,need:e.custNeed,sos:[...e.sos],pos:[...e.pos]})).sort((a,b)=>a.ss.localeCompare(b.ss));
     let chTxt="";
@@ -1491,9 +1491,12 @@ async function gwArSave(C,blob,fn){ const P=S.provider; if(!P||typeof P.writeBin
       const data={v:1,day,file:fn,first:old?.first||at,at,staff,po,rows,hist};
       try{ await P.write(path,data,cur?.rev); chTxt=old?(ch.length?`${ch.length} Änderung${ch.length>1?"en":""} gegenüber ${new Date(old.at).toLocaleTimeString("de-AT",{hour:"2-digit",minute:"2-digit"})}`:"unverändert"):""; break; }
       catch(e){ if(!e.conflict||k===2) throw e; } }
-    const xn=`${GWAR_DIR}/${day}_${fn}`; try{ if(typeof P.remove==="function") await P.remove(xn); }catch(e){} await P.writeBin(xn,blob);
+    // Original-Excel: erst die neue schreiben (mit Uhrzeit im Namen), dann die älteren vom selben Tag entfernen – so geht bei einem Fehler nichts verloren
+    let xErr=""; try{ const t=new Date(), z=n=>String(n).padStart(2,"0"); const xn=String(await P.writeBin(`${GWAR_DIR}/${day}_${z(t.getHours())}${z(t.getMinutes())}${z(t.getSeconds())}_${fn}`,blob)).replace(/^\//,"").split("/").pop();
+      if(typeof P.remove==="function") for(const n of await P.list(GWAR_DIR)) if(n!==xn&&n.startsWith(day+"_")&&/\.xlsx$/i.test(n)) await P.remove(`${GWAR_DIR}/${n}`).catch(()=>{}); }
+    catch(e){ xErr=String(e.message||e); }
     gwArClean().catch(e=>dlog("WARN","GW-Archiv aufräumen: "+(e.message||e)));
-    return {ch:chTxt}; }
+    return {ch:chTxt,xErr}; }
   catch(e){ return {err:String(e.message||e)}; } }
 async function gwArClean(){ const P=S.provider; if(!P||typeof P.remove!=="function") return; const now=Date.now(), age=n=>{ const m=/^(\d{4})-(\d\d)-(\d\d)/.exec(n); return m?(now-new Date(+m[1],+m[2]-1,+m[3]).getTime())/864e5:-1; };
   for(const n of await P.list(GWAR_DIR)){ const a=age(n); if(a<0) continue; if((/\.xlsx$/i.test(n)&&a>GWAR_XLSX_D)||(/\.json$/i.test(n)&&a>GWAR_LIST_D)){ await P.remove(`${GWAR_DIR}/${n}`); dlog("INFO",`GW-Archiv: ${n} entfernt (älter als ${/\.xlsx$/i.test(n)?"6 Monate":"2 Jahre"})`); } } }
@@ -1506,19 +1509,20 @@ function gwArHtml(){ if(!S.provider||typeof S.provider.writeBin!=="function") re
     else if(!A.L.length) body=`<p class="muted">Noch keine Bestellung archiviert. Das passiert automatisch bei „Excel mit Order-Spalte herunterladen“.</p>`;
     else if(q){ const hits=A.L.flatMap(o=>o.rows.filter(x=>norm(x.ss+" "+x.name).includes(q)).map(x=>({o,x})));
       body=hits.length?`<div class="tablebox scroll" style="max-height:50vh"><table><thead><tr><th>Datum</th><th>SS Code</th><th>Artikel</th><th>VE</th><th>Grund</th></tr></thead><tbody>${hits.map(({o,x})=>`<tr><td>${esc(gwArFmt(o.day))}</td><td class="mono">${esc(x.ss)}</td><td>${esc(x.name)}${x.pid?artLink(x.pid):""}</td><td><b>${x.ve}</b></td><td class="muted">${esc(gwArWhy(x))}</td></tr>`).join("")}</tbody></table></div>`:`<p class="muted">Nichts gefunden.</p>`; }
-    else body=`<div class="tablebox scroll" style="max-height:50vh"><table><thead><tr><th>Datum</th><th>Artikel</th><th>VE</th><th>etron-Anfrage</th><th>Wer</th><th>Änderungen</th><th></th></tr></thead><tbody>${A.L.map((o,i)=>{ const xl=A.xl.find(n=>n.startsWith(o.day+"_")), ch=(o.hist||[]).filter(h=>h.ch?.length); return `<tr><td>${esc(gwArFmt(o.day))} <span class="muted">${new Date(o.at).toLocaleTimeString("de-AT",{hour:"2-digit",minute:"2-digit"})}</span></td><td>${o.rows.length}</td><td>${o.rows.reduce((s,x)=>s+(x.ve||0),0)}</td><td class="muted">${esc((o.po||[]).join(", "))}</td><td>${esc(o.staff||"")}</td><td>${ch.length?`${ch.length}× geändert`:"–"}</td>
-      <td style="white-space:nowrap"><button type="button" class="sm" data-gwarv="${i}">${ART.gwArSel===i?"zuklappen":"anzeigen"}</button> <button type="button" class="sm" data-gwarx="${i}">Liste (Excel)</button>${xl?` <button type="button" class="sm" data-gwarf="${esc(xl)}" title="Die Datei, die an GW ging">Original-Excel</button>`:""}</td></tr>${ART.gwArSel===i?`<tr><td colspan="7">
+    else body=`<div class="tablebox scroll" style="max-height:50vh"><table><thead><tr><th>Datum</th><th>Artikel</th><th>VE</th><th>etron-Anfrage</th><th>Wer</th><th>Änderungen</th><th></th></tr></thead><tbody>${A.L.map((o,i)=>{ const xl=A.xl.filter(n=>n.startsWith(o.day+"_")).sort().pop(), ch=(o.hist||[]).filter(h=>h.ch?.length); return `<tr><td>${esc(gwArFmt(o.day))} <span class="muted">${new Date(o.at).toLocaleTimeString("de-AT",{hour:"2-digit",minute:"2-digit"})}</span></td><td>${o.rows.length}</td><td>${o.rows.reduce((s,x)=>s+(x.ve||0),0)}</td><td class="muted">${esc((o.po||[]).join(", "))}</td><td>${esc(o.staff||"")}</td><td>${ch.length?`${ch.length}× geändert`:"–"}</td>
+      <td style="white-space:nowrap"><button type="button" class="sm" data-gwarv="${esc(o.day)}">${ART.gwArSel===o.day?"zuklappen":"anzeigen"}</button> <button type="button" class="sm" data-gwarx="${i}">Liste (Excel)</button>${xl?` <button type="button" class="sm" data-gwarf="${esc(xl)}" title="Die Datei, die an GW ging">Original-Excel</button>`:""}</td></tr>${ART.gwArSel===o.day?`<tr><td colspan="7">
       ${ch.length?`<p><b>Änderungen am selben Tag:</b></p><ul>${ch.map(h=>`<li>${new Date(h.at).toLocaleTimeString("de-AT",{hour:"2-digit",minute:"2-digit"})}${h.staff?` (${esc(h.staff)})`:""}: ${h.ch.map(esc).join(" · ")}</li>`).join("")}</ul>`:""}
       <table><thead><tr><th>SS Code</th><th>Artikel</th><th>VE</th><th>Grund</th></tr></thead><tbody>${o.rows.map(x=>`<tr><td class="mono">${esc(x.ss)}</td><td>${esc(x.name)}${x.pid?artLink(x.pid):""}</td><td><b>${x.ve}</b></td><td class="muted">${esc(gwArWhy(x))}</td></tr>`).join("")}</tbody></table></td></tr>`:""}`; }).join("")}</tbody></table></div>`; }
   return `<details class="gwsec" id="gwar-d" style="margin-top:10px" ${ART.gwArOpen?"open":""}><summary><b>Frühere GW-Bestellungen</b> <span class="muted">(Archiv in der Dropbox, Listen 2 Jahre, Original-Excel 6 Monate)</span></summary>
     <div class="row" style="gap:6px;margin:6px 0"><input id="gwar-q" value="${esc(ART.gwArQ||"")}" placeholder="SS Code oder Name suchen, z. B. 49-31" style="flex:1"><button type="button" class="sm" id="gwar-r">neu laden</button></div>${body}</details>`; }
-function bindGwAr(){ const el=$("#art-gwar"); if(!el) return; const draw=()=>{ const sy=scrollY; el.innerHTML=gwArHtml(); bindGwAr(); if(scrollY!==sy) scrollTo(scrollX,sy); };
-  const load=async()=>{ ART.gwAr=null; ART.gwArErr=""; draw(); try{ ART.gwAr=await gwArLoad(); }catch(e){ ART.gwArErr=String(e.message||e); } draw(); };
+function gwArDraw(){ const el=$("#art-gwar"); if(!el) return; const sy=scrollY; el.innerHTML=gwArHtml(); bindGwAr(); if(scrollY!==sy) scrollTo(scrollX,sy); }
+async function gwArReload(){ const T=ART.gwArT=(ART.gwArT||0)+1; ART.gwAr=null; ART.gwArErr=""; gwArDraw(); let A=null, err=""; try{ A=await gwArLoad(); }catch(e){ err=String(e.message||e); } if(T!==ART.gwArT) return; ART.gwAr=A; ART.gwArErr=err; gwArDraw(); }
+function bindGwAr(){ const el=$("#art-gwar"); if(!el) return; const draw=gwArDraw, load=gwArReload;
   const d=$("#gwar-d"); if(d) d.ontoggle=()=>{ if(d.open===!!ART.gwArOpen) return; ART.gwArOpen=d.open; if(d.open&&!ART.gwAr) load(); };
   const r=$("#gwar-r"); if(r) r.onclick=load;
   const q=$("#gwar-q"); if(q) q.oninput=()=>{ ART.gwArQ=q.value; const pos=q.selectionStart; draw(); const n=$("#gwar-q"); if(n){ n.focus(); try{ n.setSelectionRange(pos,pos); }catch(e){} } };
-  el.querySelectorAll("[data-gwarv]").forEach(b=>b.onclick=()=>{ const i=+b.dataset.gwarv; ART.gwArSel=ART.gwArSel===i?null:i; draw(); });
-  el.querySelectorAll("[data-gwarf]").forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ const n=b.dataset.gwarf; paDownload(await S.provider.readBin(`${GWAR_DIR}/${n}`),n.replace(/^\d{4}-\d\d-\d\d_/,"")); }catch(e){ toast(String(e.message||e),6000); } b.disabled=false; });
+  el.querySelectorAll("[data-gwarv]").forEach(b=>b.onclick=()=>{ const k=b.dataset.gwarv; ART.gwArSel=ART.gwArSel===k?null:k; draw(); });
+  el.querySelectorAll("[data-gwarf]").forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ const n=b.dataset.gwarf; paDownload(await S.provider.readBin(`${GWAR_DIR}/${n}`),n.replace(/^\d{4}-\d\d-\d\d_(\d{6}_)?/,"")); }catch(e){ toast(String(e.message||e),6000); } b.disabled=false; });
   el.querySelectorAll("[data-gwarx]").forEach(b=>b.onclick=async()=>{ const o=ART.gwAr?.L[+b.dataset.gwarx]; if(!o) return; try{ await loadXlsx(); const XL=window.XLSX, ws=XL.utils.aoa_to_sheet([["SS Code","Artikel","VE bestellt","Vorschlag","von Hand","Qty in Pack","Angebotsanfrage (Stk.)","Rückstand (Stk.)","Kunden fehlt (Stk.)","Kundenaufträge","Grund"],...o.rows.map(x=>[x.ss,x.name,x.ve,x.auto,x.man?"ja":"",x.q,x.rfq||"",x.back||"",x.need||"",(x.sos||[]).join(", "),gwArWhy(x)])]);
       ws["!cols"]=[{wch:10},{wch:50},{wch:10},{wch:10},{wch:8},{wch:10},{wch:12},{wch:12},{wch:12},{wch:20},{wch:60}]; const wb=XL.utils.book_new(); XL.utils.book_append_sheet(wb,ws,"Bestellung");
       const hs=(o.hist||[]).filter(h=>h.ch?.length); if(hs.length) XL.utils.book_append_sheet(wb,XL.utils.aoa_to_sheet([["Zeit","Wer","Änderung"],...hs.flatMap(h=>h.ch.map(c=>[new Date(h.at).toLocaleString("de-AT"),h.staff||"",c]))]),"Änderungen");
