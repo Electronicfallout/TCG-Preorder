@@ -1381,6 +1381,7 @@ const EW_ACTIONS = {
     if(opR){ try{ const sl=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["product_tmpl_id","=",tid],["partner_id","=",opR.sup]],fields:["id"],limit:1}))[0];
         if(sl){ await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:opR.ids,args:[{supplier_id:sl.id}],kwargs:{}}); ch.push(opR.lab); } else skip.push("Nachbestellregel: keine Einkaufszeile des Lieferanten"); }catch(e){ skip.push("Nachbestellregel: "+String(e.message||e).slice(0,80)); } }
     /* vb-v363 (Tommy, 17.12.): Nachbestellregel anlegen/ändern, nur Tommy (TU mit PIN) */
+    if(pick&&pick.has("op")&&!b.op) skip.push("Nachbestellregel: Min fehlt");
     if(pick&&pick.has("op")&&b.op){ if(!isAdmin()) skip.push("Nachbestellregel: nur Tommy"); else { try{ const r=await ewOpSet(c,pid,tid,id(b.supplier),b.op.min,b.op.max); if(r.ch) ch.push(r.txt); else skip.push(r.txt); }catch(e){ skip.push("Nachbestellregel: "+String(e.message||e).slice(0,80)); } } }
     dlog("INFO",`Artikel ${pid} ergänzt: ${ch.join(", ")||"nichts"}${staff()?" (von "+staff()+")":""}`);
     if(ch.length) await ewArtNote(c,tid,"Ergänzt",ch.join(", "));
@@ -1444,7 +1445,7 @@ const EW_ACTIONS = {
     // Galerie (Tommy, 07.12.): weitere Bilder als Webshop-Zusatzbilder
     let gal={n:0,err:""}; if(Array.isArray(b.gallery)&&b.gallery.length){ try{ gal=await EW_ACTIONS.art_gallery(c,{tmpl:tid,images:b.gallery,name}); }catch(e){ gal={n:0,err:String(e.message||e).slice(0,120)}; } }
     /* vb-v363 (Tommy, 17.12.): Nachbestellregel gleich mit anlegen, nur Tommy (TU mit PIN); Fehler bricht die Anlage nicht ab */
-    let opMsg=""; if(b.op&&typeof b.op==="object"&&pp[0]?.id){ if(!isAdmin()) opMsg="Nachbestellregel nicht angelegt (nur Tommy)"; else { try{ opMsg=(await ewOpSet(c,pp[0].id,tid,id(b.supplier),b.op.min,b.op.max)).txt; }catch(e){ opMsg="Nachbestellregel nicht angelegt: "+String(e.message||e).slice(0,100); } } }
+    let opMsg=""; if(b.op&&typeof b.op==="object"&&pp[0]?.id){ if((v.detailed_type||v.type)&&(v.detailed_type||v.type)!=="product") opMsg="Nachbestellregel nur bei Lagerartikeln"; else if(!isAdmin()) opMsg="Nachbestellregel nicht angelegt (nur Tommy)"; else { try{ opMsg=(await ewOpSet(c,pp[0].id,tid,id(b.supplier),b.op.min,b.op.max)).txt; }catch(e){ opMsg="Nachbestellregel nicht angelegt: "+String(e.message||e).slice(0,100); } } }
     await ewArtNote(c,tid,"Angelegt",/^Nachbestellregel angelegt/.test(opMsg)?opMsg:"");
     if(b.oos&&fn(M.oos)) await ribbonForNew(WEB_CTX,c,tid); /* Webshop „vorbestellbar“ (Tommy 11.12.) */
     return {tmpl:tid,id:pp[0]?.id||null,opMsg,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
@@ -1601,13 +1602,14 @@ async function ewOpSet(c,pid,tid,sup,min,max){ const t0=v=>Array.isArray(v)?v[0]
   min=q(min); max=q(max); if(min==null) throw new Error("Min fehlt"); if(max==null||max<min) max=min;
   const ops=ewList(await ewCall(c,"GET","/search_read/stock.warehouse.orderpoint",{domain:["&",["active","in",[true,false]],["product_id","=",pid]],fields:["id","product_min_qty","product_max_qty","active","route_id","supplier_id"],limit:5}));
   const op=ops.find(o=>o.active!==false)||ops[0]||null;
-  let route=null; try{ const R=ewList(await ewCall(c,"GET","/search_read/stock.route",{domain:["|",["name","ilike","einkauf"],["name","ilike","buy"]],fields:["id","name"],limit:5})); route=(R.find(r=>/^einkauf|^buy$/i.test(r.name))||R[0]||{}).id||null; }catch(e){}
+  let route=null; try{ const R=ewList(await ewCall(c,"GET","/search_read/stock.route",{domain:["|",["name","ilike","einkauf"],["name","ilike","buy"]],fields:["id","name"],limit:5})); route=(R.find(r=>/^einkauf|^buy$/i.test(r.name))||{}).id||null; }catch(e){} /* lieber keine Route als eine geratene */
   let sl=null; if(sup&&tid){ try{ sl=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","=",tid]],fields:["id"],limit:1}))[0]||null; }catch(e){} }
-  const want={product_min_qty:min,product_max_qty:max,...(op&&op.active===false?{active:true}:{}),...(route&&(!op||t0(op.route_id)!==route)?{route_id:route}:{}),...(sl&&(!op||t0(op.supplier_id)!==sl.id)?{supplier_id:sl.id}:{})};
+  const want={product_min_qty:min,product_max_qty:max,...(op&&op.active===false?{active:true}:{}),...(route&&(!op||!t0(op.route_id))?{route_id:route}:{}),...(sl&&(!op||!t0(op.supplier_id))?{supplier_id:sl.id}:{})}; /* vorhandene Regel: Route/Lieferant nur ergänzen, wenn leer (Lieferant ersetzen bleibt eigener Haken) */
   if(op){ const same=op.active!==false&&Math.abs((+op.product_min_qty||0)-min)<0.5&&Math.abs((+op.product_max_qty||0)-max)<0.5;
     if(same&&!want.route_id&&!want.supplier_id) return {ch:false,txt:`Nachbestellregel unverändert (Min ${min} / Max ${max})`};
     await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:[op.id],args:[want],kwargs:{}});
-    return {ch:true,txt:op.active===false?`Nachbestellregel wieder aktiv (Min ${min} / Max ${max})`:`Nachbestellregel Min ${+op.product_min_qty||0} / Max ${+op.product_max_qty||0} → Min ${min} / Max ${max}`}; }
+    const ex=[want.route_id&&"Route Einkaufen",want.supplier_id&&"Lieferant"].filter(Boolean).join(", ");
+    return {ch:true,txt:op.active===false?`Nachbestellregel wieder aktiv (Min ${min} / Max ${max}${ex?", "+ex:""})`:`Nachbestellregel Min ${+op.product_min_qty||0} / Max ${+op.product_max_qty||0} → Min ${min} / Max ${max}${ex?" (+ "+ex+")":""}`}; }
   await ewCall(c,"POST","/create/stock.warehouse.orderpoint",null,{values:{product_id:pid,...want}});
   return {ch:true,txt:`Nachbestellregel angelegt (Min ${min} / Max ${max}${sl?"":", ohne Lieferant"})`}; }
 function artOptRight(o){ const k=String(o?.k||""), lab=String(o?.lab||"");
