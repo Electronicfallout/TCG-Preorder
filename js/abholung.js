@@ -23,6 +23,11 @@ const stripHtml = h => String(h || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/
 const htmlOf = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
 const waNum = tel => { let t = String(tel || "").replace(/[^\d+]/g, ""); if (!t) return ""; return t.startsWith("+") ? t.slice(1) : t.startsWith("00") ? t.slice(2) : t.startsWith("0") ? "43" + t.slice(1) : t; };
 
+// vb-v361 (Tommy, 17.12.): Kundenreferenz (client_order_ref) zeigen. Die Sync-Software trägt dort die Cardmarket-Bestellnummer ein;
+// reine Ziffern (6–12) werden ein Link zur Bestellung. Der Magic-Pfad öffnet Bestellungen aller Spiele (von Tommy getestet).
+const CM_REF_RX = /^\s*(\d{6,12})\s*$/;
+export function refHtml(ref, esc) { const r = String(ref || "").trim(); if (!r) return ""; const m = r.match(CM_REF_RX);
+  return m ? `<a href="https://www.cardmarket.com/de/Magic/Orders/${m[1]}" target="_blank" rel="noopener" title="Cardmarket-Bestellung öffnen">CM ${m[1]} ↗</a>` : `<span class="muted" title="Kundenreferenz">Ref. ${esc(r)}</span>`; }
 const orderUrl = id => A.base ? `${A.base}/web#id=${id}&model=sale.order&view_type=form` : "#abholungen";
 export function pickCfg(X) { return { ...PICK_DEFAULTS, ...(X.config()?.abholung || {}) }; }
 
@@ -68,7 +73,7 @@ export async function loadPickups(X, quiet) {
     // 3) Aufträge
     prog("Aufträge lesen …");
     const sof = await fieldsOf("sale.order");
-    const of = ["id", "name", "partner_id", "state", "date_order", ...["website_id", "carrier_id", "team_id"].filter(f => !sof || sof.has(f))];
+    const of = ["id", "name", "partner_id", "state", "date_order", ...["website_id", "carrier_id", "team_id", "client_order_ref"].filter(f => !sof || sof.has(f))];
     const soIds = [...new Set([...pk.values()].map(p => idOf(p.sale_id)).filter(Boolean))];
     const orders = new Map();
     for (const ch of chunks(soIds, 200)) for (const o of await call("sale.order", { domain: [["id", "in", ch]], fields: of, limit: 500 })) if (o.state === "sale" || o.state === "done") orders.set(+o.id, o);
@@ -89,7 +94,7 @@ export async function loadPickups(X, quiet) {
       let o = out.get(so.id);
       if (!o) { const pt = partners.get(idOf(so.partner_id)) || {}; const carrier = nameOf(so.carrier_id), web = !!so.website_id && so.website_id !== false;
         const ship = !!carrier && !PICKUP_RX.test(carrier);
-        o = { id: +so.id, name: so.name, partnerId: idOf(so.partner_id), cust: pt.name || nameOf(so.partner_id), first: pt.firstname || String(pt.name || "").trim().split(/\s+/)[0] || "", last: pt.lastname || "",
+        o = { id: +so.id, name: so.name, ref: so.client_order_ref && so.client_order_ref !== false ? String(so.client_order_ref) : "", partnerId: idOf(so.partner_id), cust: pt.name || nameOf(so.partner_id), first: pt.firstname || String(pt.name || "").trim().split(/\s+/)[0] || "", last: pt.lastname || "",
           tel: [pt.mobile, pt.phone].find(x => x && x !== false) || "", mail: pt.email && pt.email !== false ? pt.email : "", web, carrier,
           kind: ship ? "ship" : web ? "mail" : "wa", items: [], since: null, rem: rem.get(+so.id) || [] };
         out.set(so.id, o); }
@@ -150,7 +155,7 @@ export function renderAbholungen(app, X) {
     <div id="ab-q">${qHtml(X)}</div>
     <div class="row" style="gap:4px;flex-wrap:wrap">${TABS.map(([k, t]) => `<button class="sm${A.show === k ? " pri" : ""}" data-abtab="${k}">${t} (${k === "all" ? rows.length : cnt(k)})</button>`).join("")}</div>
     ${A.data ? (list.length ? `<div class="tablebox"><table><thead><tr><th>Auftrag</th><th>Kunde</th><th>Bereit</th><th class="n">Tage</th><th>Kanal</th><th>Erinnerungen</th><th>Status</th><th></th></tr></thead><tbody>
-      ${list.map(r => `<tr><td><a href="${esc(orderUrl(r.o.id))}" target="_blank" rel="noopener">${esc(r.o.name)}</a>${r.o.web ? ` <span class="pill" title="Onlineshop">Web</span>` : ""}</td><td>${esc(r.o.cust)}<br><span class="muted">${esc(r.o.kind === "mail" ? r.o.mail : r.o.tel)}</span></td>
+      ${list.map(r => `<tr><td><a href="${esc(orderUrl(r.o.id))}" target="_blank" rel="noopener">${esc(r.o.name)}</a>${r.o.web ? ` <span class="pill" title="Onlineshop">Web</span>` : ""}${r.o.ref ? `<br>${refHtml(r.o.ref, esc)}` : ""}</td><td>${esc(r.o.cust)}<br><span class="muted">${esc(r.o.kind === "mail" ? r.o.mail : r.o.tel)}</span></td>
         <td>${r.o.items.map(i => `${i.qty % 1 ? i.qty : Math.round(i.qty)}x ${esc(i.name)}`).join("<br>")}</td><td class="n">${r.o.days}</td><td>${via(r.o)}</td><td>${remTxt(r.o)}</td><td>${esc(r.s.t)}</td><td>${act(r)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="muted">Keine Aufträge in dieser Ansicht.</p>`) : ""}
     <p class="muted">Lokale Aufträge bekommen WhatsApp (ohne Handynummer E-Mail), Onlineshop-Aufträge nur E-Mail über etron. Onlineshop-Aufträge mit Versand (nicht Abholung) werden nicht erinnert. Jede Erinnerung steht als interne Notiz im etron-Auftrag. Vorlage: „${esc(tplOf(X)?.name || "-")}“ (Einstellungen → Nachrichtenvorlagen, Platzhalter {Vorname} {Produkt} {Auftrag} {Tage} {Mitarbeiter}).</p>
@@ -172,7 +177,7 @@ function qHtml(X) {
   const t = tplOf(X); if (q.txtI !== q.i) { q.txt = t ? fill(X, t.text, o) : ""; q.txtI = q.i; }
   const wa = o.kind === "wa" ? waNum(o.tel) : "";
   return `<div class="panel"><div class="row spread"><h2>🔔 Abhol-Erinnerung${q.list.length > 1 ? ` · ${q.i + 1} von ${q.list.length}` : ""}</h2><button class="sm" id="abq-x">Beenden</button></div>
-    <p><b>${esc(o.cust)}</b> <span class="muted">${esc(o.name)} · ${o.days} Tage bereit · ${o.rem.length + 1}. Erinnerung per ${o.kind === "wa" ? "WhatsApp" : "E-Mail über etron"} · ${esc(o.kind === "wa" ? o.tel : o.mail || "keine E-Mail")}</span></p>
+    <p><b>${esc(o.cust)}</b> <span class="muted">${esc(o.name)}${o.ref ? ` · ${refHtml(o.ref, esc)}` : ""} · ${o.days} Tage bereit · ${o.rem.length + 1}. Erinnerung per ${o.kind === "wa" ? "WhatsApp" : "E-Mail über etron"} · ${esc(o.kind === "wa" ? o.tel : o.mail || "keine E-Mail")}</span></p>
     ${o.kind === "mail" && !o.mail ? `<div class="note bad">Beim Kunden ist keine E-Mail-Adresse hinterlegt. Bitte anrufen und überspringen.</div>` : ""}
     <textarea id="abq-t" rows="7" style="width:100%">${esc(q.txt)}</textarea>
     <div class="row">${wa ? `<a class="btn pri" id="abq-wa" href="${esc(X.waLink(wa, q.txt))}" ${X.waTarget()}>WhatsApp öffnen</a>` : o.kind === "mail" && o.mail ? `<button class="pri" id="abq-mail">E-Mail über etron senden und weiter</button>` : ""}
