@@ -937,7 +937,9 @@ const EK_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="etkunden") render(); }, cu
 // Abholungen (js/abholung.js): etron-Aufträge mit bereiter Ware, Erinnerung per WhatsApp / E-Mail über etron (Tommy, 03.12.)
 const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:v=>ewList(v), esc:v=>esc(v), toast:(...a)=>toast(...a), dlog:(...a)=>dlog(...a), etronOn:()=>etronOn(), extCheck:()=>extCheck(),
   rerender:()=>{ if(h0()==="abholungen") render(); }, isPage:()=>h0()==="abholungen", today:()=>today(), fmtDate:d=>fmtDate(d), staffName:()=>staffName(), needStaff:()=>needStaff(), templates:()=>templates(),
-  config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), waLink:(n,t)=>waLink(n,t), waTarget:()=>waTarget(), waTab:(e,u)=>waTab(e,u) };
+  config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), waLink:(n,t)=>waLink(n,t), waTarget:()=>waTarget(), waTab:(e,u)=>waTab(e,u),
+  // vb-v362: Cardmarket-Status für „Stornierte CM-Aufträge“ (gleiche Helfer wie die Cardmarket-Seite)
+  extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f) };
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
 // Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
 const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen") render(); } };
