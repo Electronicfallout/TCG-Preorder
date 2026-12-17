@@ -177,6 +177,16 @@ export class DropboxProvider {
     return meta.path_display || '/' + path;
   }
 
+  // vb-v359: Datei löschen (GW-Bestellarchiv räumt alte Dateien auf); fehlt sie schon, ist das kein Fehler
+  async remove(path) {
+    const r = await this.call('https://api.dropboxapi.com/2/files/delete_v2', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: '/' + path }),
+    });
+    if (r.status === 409) return false;
+    if (!r.ok) throw new Error('Dropbox-Fehler ' + r.status);
+    return true;
+  }
+
   async readBin(path) {
     const r = await this.call('https://content.dropboxapi.com/2/files/download', {
       method: 'POST',

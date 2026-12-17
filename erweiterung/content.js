@@ -1,7 +1,7 @@
 // 1.12: Knöpfe „In etron anlegen“ und „Zur Liste“ auf Produktseiten von heo und Cubegolem (Tommy, 29.11.), ab 1.13 auch Blackfire.
 // Übergeben wird nur der Link der Seite und der angezeigte Produktname, an die eigene Erweiterung; nichts geht an Dritte.
 (() => {
-  const PRODUCT = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*)([?#].*)?$/i;
+  const PRODUCT = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?)([?#].*)?$/i;
   let box = null;
   // 1.41: Burst (Tommy, 08.12.): Produktseite index.php?page=article&action=details&articleid=… mit Tabelle Name/Artikelnummer/EAN/…/HP/Rabatt/Ihr Preis (angemeldet)
   const isBs = /(^|\.)burstspiele\.de$/.test(location.host);
@@ -29,8 +29,11 @@
     const tbl = P.artikelnummer.tr.closest('table'), hk = Object.keys(P).find((x) => /^hersteller$/.test(x));
     const maker = hk ? (P[hk].v.split('\n')[0] || '').trim() : '';
     // Langtext: längster Textblock nach der Tabelle (ohne Fußzeile/Anmeldehinweis)
-    let desc = ''; for (const el of document.querySelectorAll('div,section,article,p,td')) { if (!tbl || el.contains(tbl) || !(tbl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) || el.closest('nav,header,footer,.modal,table')) continue;
+    const noDesc = [...document.querySelectorAll('div,p,td,span,em,i')].some((e) => !e.children.length && /^\(\s*keine beschreibung\s*\)$/i.test((e.textContent || '').trim())); /* 1.55: Burst zeigt „(keine Beschreibung)“ → kein Langtext */
+    let desc = ''; if (!noDesc) for (const el of document.querySelectorAll('div,section,article,p,td')) { if (!tbl || el.contains(tbl) || !(tbl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) || el.closest('nav,header,footer,.modal,table')) continue;
+      /* 1.55 (Tommy, 12.12.: P0044914 bekam „EK … · Marge … / Zur Liste / In etron anlegen“ als Langtext): unsere Leiste/Prüffeld nie lesen */ if (el.closest('[data-vbbox],[data-vbcheck],[data-vbnote]') || el.querySelector('[data-vbbox],[data-vbcheck],[data-vbnote]') || (box && (box.contains(el) || el.contains(box)))) continue;
       const t = (el.innerText || '').replace(/^\s*(Preise nur für Händler sichtbar\.?|Bitte anmelden|Merkliste|Bestellen)\s*$/gim, '').trim(); if (t.length > desc.length && t.length > 40 && !/Impressum|Datenschutz/.test(t)) desc = t; }
+    if (/^\(?\s*keine beschreibung\s*\)?$/i.test(desc.trim())) desc = '';
     // 1.44 (Tommy, 10.12.: Bilder anderer Artikel wie „Bordeaux“ landeten in der Galerie): nur Bilder im Bereich der Artikeltabelle
     // (erster Vorfahr der Tabelle mit Burst-Bildern) und nie Bilder, die auf eine andere Artikelseite verlinken
     const curId = new URLSearchParams(location.search).get('articleid') || '', isUp = (im) => { const a = im.closest('a'); return /\/uploadimg\//.test((a && a.href) || '') || /\/uploadimg\//.test(im.currentSrc || im.src || ''); };
@@ -63,6 +66,8 @@
     if (/asmodee\.de/.test(location.host)) { const m = T.match(/(\d{1,5}(?:\.\d{3})*,\d{2})\s*€\s*\n?\s*Exkl/i); if (!m) return null; const d = T.match(/Rabatt von (\d{1,2}(?:,\d+)?)\s*%/i); const p = pr(m[1]); return d ? Math.round(p * (100 - pr(d[1])) ) / 100 : p; }
     // 1.41: Burst „Ihr Preis 8,51 €“ (HP − Rabatt)
     if (isBs) { const P = bsPairs(); return pr(((P['ihr preis'] || P.hp || {}).v || '').replace(/[^\d,.]/g, '')); }
+    // 1.53: Pegasus „Dein Preis: 14,29 € (-12 %)“ (angemeldet, exkl. MwSt.)
+    if (/pegasus\.de$/.test(location.host)) { const m = T.match(/Dein\s*Preis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i); return m ? pr(m[1]) : null; }
     // 1.31: Amigo „Nettoeinzelpreis 13,49 €“
     if (/amigo-webshop\.de/.test(location.host)) { const m = T.match(/Nettoeinzelpreis\s*:?\s*(\d{1,5}(?:\.\d{3})*,\d{2})/i); return m ? pr(m[1]) : null; }
     // 1.30: Cubegolem „9,82 € Base Price: 13,09 €“ → EK = erster Preis vor „Base Price“ (Tommy, 30.11.)
@@ -122,10 +127,12 @@
       /* 1.42: Verantwortliche Person (GPSR) prüfen/ändern (Tommy, 08.12.: Ultra-Pro-Deckbox bekam Games Workshop) */ const sr = mkSel('Verantwortliche Person (GPSR)' + (pv.maker ? ' · Hersteller laut Seite: ' + pv.maker : ''), pv.resps || [], pv.resp || '', '– keine (Lieferant) –');
       /* 1.43 (Tommy, 10.12.): neu anlegen erst, wenn Produkt- und Webshop-Kategorie gewählt sind; Hinweis und Rahmen aktualisieren sich bei der Auswahl */
       /* 1.47 (Tommy, 10.12.): Hersteller laut Seite fehlt in etron → als Firma anlegen (Haken vorab gesetzt); Auswahl einer Firma oben nimmt den Haken weg */
+      /* 1.54: ähnliche Firmen (z. B. „Ulisses Spiele …“) oben in der Auswahl, mit ≈ markiert */ for (const id of (pv.respSim || []).slice().reverse()) { const o = [...sr.options].find((x) => x.value === String(id)); if (o) { if (!/^≈ /.test(o.textContent)) o.textContent = '≈ ' + o.textContent; sr.insertBefore(o, sr.options[1] || null); } }
       let cNew = null; if (pv.respNew) { const l = t('label', '', 'display:flex;gap:6px;align-items:flex-start;margin:2px 0 4px;font-size:12.5px;color:#222;cursor:pointer'); cNew = t('input'); cNew.type = 'checkbox'; cNew.checked = !sr.value; cNew.style.margin = '2px 0 0'; l.appendChild(cNew);
         const sp0 = t('span'); sp0.appendChild(t('b', 'Hersteller neu in etron anlegen (Firma)' + ((pv.respSim || []).length ? ', oder oben eine ähnliche Firma wählen' : '') + ': ')); sp0.appendChild(t('span', pv.respNew)); l.appendChild(sp0); d.appendChild(l);
         const sync = () => { sr.style.opacity = cNew.checked ? '0.5' : '1'; }; sync(); cNew.addEventListener('change', () => { if (cNew.checked) sr.value = ''; sync(); }); sr.addEventListener('change', () => { if (sr.value) { cNew.checked = false; sync(); } }); }
       const respNewArg = () => (cNew && cNew.checked ? { respNew: true } : {});
+      for (const h of (pv.hints || []).slice(0, 4)) d.appendChild(t('div', h, 'margin-top:6px;padding:4px 6px;border-radius:4px;background:#fff4ce;color:#6b4e00;font-size:12px')); /* 1.53 */
       const missO = (pv.miss || []).filter((m) => !/kategorie/i.test(m)); if (missO.length) d.appendChild(t('div', 'Fehlt noch: ' + missO.join(', '), 'margin-top:6px;color:#b00;font-size:12px'));
       const catW = t('div', '', 'margin-top:6px;color:#b00;font-size:12px;font-weight:600'); if (!ex) d.appendChild(catW);
       const catMiss = () => [!sc.value && 'Produktkategorie', !sp.value && 'Webshop-Kategorie'].filter(Boolean);
@@ -178,9 +185,11 @@
     // Asmodee: .html sind auch Kategorieseiten → nur mit „SKU#“ und Warenkorb-Knopf
     const on = PRODUCT.test(location.href) && (!/asmodee\.de$/.test(location.host) || (!!document.querySelector('.product-info-main,.product.attribute.sku,[itemprop="sku"]') || /\bSKU\b|Artikelnummer/i.test(document.body.innerText || '')) && (/in den warenkorb|vorbestellen|exkl\.?\s*\d+\s*%/i.test(document.body.innerText || '') || !!document.querySelector('#product-addtocart-button')));
     if (on && isBs && !bsPairs().artikelnummer) { if (box) { box.remove(); box = null; } return; }
+    // 1.53: Pegasus – nur echte Produktseiten (Kaufbereich mit Artikelnummer), keine Kategorie-/Kontoseiten
+    if (on && /pegasus\.de$/.test(location.host) && !(document.querySelector('.product-detail-buy') && /Artikelnummer/i.test(document.body.innerText || ''))) { if (box) { box.remove(); box = null; } return; }
     if (!on) { if (box) { box.remove(); box = null; } return; }
     if (box && document.body.contains(box)) return;
-    box = document.createElement('div');
+    box = document.createElement('div'); box.setAttribute('data-vbbox', '1');
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;gap:8px;align-items:stretch;font:14px/1.2 system-ui,sans-serif';
     const mk = (txt, mode, bg) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt;
       b.style.cssText = `padding:10px 14px;border:0;border-radius:8px;background:${bg};color:#fff;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)`;
