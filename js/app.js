@@ -1321,7 +1321,8 @@ const EW_ACTIONS = {
     const note=ewStr(b.note,300); if(note&&b.deField!=="description"){ const cur=String(t.description||""), esc1=s=>s.replace(/[&<>]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[x])), key=(note.match(/^[^:]{2,40}:/)||[""])[0];
       if(!txt(cur).includes(txt(note))){ const old=key?(txt(cur).match(new RegExp(key.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\s*[^\\s<]+"))||[])[0]:"";
         if(old) opt("note","Notiz abweichend",old.trim(),note,{description:cur.split(old.trim()).join(esc1(note))},false); else opt("note",empty(cur)?"Notiz ergänzen":"Notiz dazu",empty(cur)?"":cur,note,{description:(empty(cur)?"":cur)+"<p>"+esc1(note)+"</p>"},true); } }
-    if(b.publish){ if(!fn(M.publ)) skip.push("Veröffentlichen: Feld in etron nicht erkannt"); else if(t[fn(M.publ)]!==true) opt("publ","Im Webshop veröffentlichen","nein","ja",{[fn(M.publ)]:true},true); }
+    /* vb-v363 (Tommy, 17.12.): im Prüffeld der Händlerseite (pubOffer) Webshop-Freigabe auch ohne Gemeinsame Einstellung anbieten, dann nicht vorangehakt */
+    if(b.publish||b.pubOffer){ if(!fn(M.publ)){ if(b.publish) skip.push("Veröffentlichen: Feld in etron nicht erkannt"); } else if(t[fn(M.publ)]!==true) opt("publ","Im Webshop veröffentlichen","nein","ja",{[fn(M.publ)]:true},!!b.publish); }
     if(b.oos){ if(!fn(M.oos)) skip.push("Nicht vorrätig verkaufen: Feld in etron nicht erkannt"); else if(t[fn(M.oos)]!==true) opt("oos","Nicht vorrätig: Verkauf fortsetzen","nein","ja",{[fn(M.oos)]:true},true); }
     // Hauptbild: leer → ergänzen; vorhanden → nur auf Wunsch ersetzen
     const hasNew=!!b.hasImg||typeof b.image==="string"; if(!hasNew) skip.push("Bild: beim Lieferanten keins gefunden");
@@ -1358,6 +1359,8 @@ const EW_ACTIONS = {
     const outO=O.map(({w,sel,seller,...o})=>o);
     /* vb-v319 (Tommy, 10.12.): aktuelle Kategorien/GPSR fürs Prüffeld (vorausgefüllt statt „keine“) */
     const cur={categ:t0(t.categ_id)||null,categName:Array.isArray(t.categ_id)?ewStr(t.categ_id[1],120):"",pub:fn(M.pub)&&Array.isArray(t[fn(M.pub)])?t[fn(M.pub)].map(x=>Array.isArray(x)?x[0]:x).filter(Boolean).slice(0,6):[],resp:fn(M.resp)&&Array.isArray(t[fn(M.resp)])?{id:t[fn(M.resp)][0],name:ewStr(t[fn(M.resp)][1],120)}:null};
+    /* vb-v363 (Tommy, 17.12.): vorhandene Nachbestellregel fürs Prüffeld (nur Tommy) */
+    if(b.dry&&b.opOffer&&isAdmin()){ try{ const ops=ewList(await ewCall(c,"GET","/search_read/stock.warehouse.orderpoint",{domain:["&",["active","in",[true,false]],["product_id","=",pid]],fields:["id","product_min_qty","product_max_qty","active"],limit:5})); const op=ops.find(o=>o.active!==false)||ops[0]; cur.op=op?{min:+op.product_min_qty||0,max:+op.product_max_qty||0,active:op.active!==false}:null; }catch(e){ cur.opErr=String(e.message||e).slice(0,80); } }
     if(b.dry) return {changes:O.filter(o=>o.def).map(o=>o.lab),opts:outO,skip,name:ewStr(t.name,120),cur};
     const pick=Array.isArray(b.pick)?new Set(b.pick.map(String)):null; const chosen=O.filter(o=>pick?pick.has(o.k):o.def);
     const v={}, sels=new Map(), ch=[]; let gal=null, opR=null, mainO=null;
@@ -1377,6 +1380,8 @@ const EW_ACTIONS = {
     // Nachbestellregel (Tommy, 08.12.): auf die Einkaufszeile des gewählten Lieferanten stellen
     if(opR){ try{ const sl=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["product_tmpl_id","=",tid],["partner_id","=",opR.sup]],fields:["id"],limit:1}))[0];
         if(sl){ await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:opR.ids,args:[{supplier_id:sl.id}],kwargs:{}}); ch.push(opR.lab); } else skip.push("Nachbestellregel: keine Einkaufszeile des Lieferanten"); }catch(e){ skip.push("Nachbestellregel: "+String(e.message||e).slice(0,80)); } }
+    /* vb-v363 (Tommy, 17.12.): Nachbestellregel anlegen/ändern, nur Tommy (TU mit PIN) */
+    if(pick&&pick.has("op")&&b.op){ if(!isAdmin()) skip.push("Nachbestellregel: nur Tommy"); else { try{ const r=await ewOpSet(c,pid,tid,id(b.supplier),b.op.min,b.op.max); if(r.ch) ch.push(r.txt); else skip.push(r.txt); }catch(e){ skip.push("Nachbestellregel: "+String(e.message||e).slice(0,80)); } } }
     dlog("INFO",`Artikel ${pid} ergänzt: ${ch.join(", ")||"nichts"}${staff()?" (von "+staff()+")":""}`);
     if(ch.length) await ewArtNote(c,tid,"Ergänzt",ch.join(", "));
     return {changes:ch,skip,link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
@@ -1438,9 +1443,11 @@ const EW_ACTIONS = {
     const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",["active","in",[true,false]],["product_tmpl_id","=",tid]],fields:["id","default_code"],limit:2}));
     // Galerie (Tommy, 07.12.): weitere Bilder als Webshop-Zusatzbilder
     let gal={n:0,err:""}; if(Array.isArray(b.gallery)&&b.gallery.length){ try{ gal=await EW_ACTIONS.art_gallery(c,{tmpl:tid,images:b.gallery,name}); }catch(e){ gal={n:0,err:String(e.message||e).slice(0,120)}; } }
-    await ewArtNote(c,tid,"Angelegt","");
+    /* vb-v363 (Tommy, 17.12.): Nachbestellregel gleich mit anlegen, nur Tommy (TU mit PIN); Fehler bricht die Anlage nicht ab */
+    let opMsg=""; if(b.op&&typeof b.op==="object"&&pp[0]?.id){ if(!isAdmin()) opMsg="Nachbestellregel nicht angelegt (nur Tommy)"; else { try{ opMsg=(await ewOpSet(c,pp[0].id,tid,id(b.supplier),b.op.min,b.op.max)).txt; }catch(e){ opMsg="Nachbestellregel nicht angelegt: "+String(e.message||e).slice(0,100); } } }
+    await ewArtNote(c,tid,"Angelegt",/^Nachbestellregel angelegt/.test(opMsg)?opMsg:"");
     if(b.oos&&fn(M.oos)) await ribbonForNew(WEB_CTX,c,tid); /* Webshop „vorbestellbar“ (Tommy 11.12.) */
-    return {tmpl:tid,id:pp[0]?.id||null,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
+    return {tmpl:tid,id:pp[0]?.id||null,opMsg,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
   // GW-Bilder (vb-v203): welche Artikel haben noch kein Bild?
   // GW-Bestellung (Tommy, 30.11.): offene Angebotsanfragen an GW + Rückstandsliste (offene Wareneingänge von GW)
@@ -1589,6 +1596,20 @@ async function ewArtNote(c,tid,what,detail){ if(!tid) return; const body=`${what
   try{ await ewCall(c,"POST","/call/product.template/message_post",null,{ids:[tid],args:[],kwargs:{body,message_type:"comment",subtype_xmlid:"mail.mt_note"}}); }
   catch(e){ dlog("WARN",`Notiz am Artikel ${tid} nicht gespeichert: ${e.message||e}`); } }
 // vb-v326: welches Recht braucht eine Änderung an einem vorhandenen Artikel (null = „Artikel anlegen“ reicht)
+// vb-v363 (Tommy, 17.12.): Nachbestellregel für einen Artikel setzen (wie im GW-Preisabgleich: Route „Einkaufen“, Lieferant = dessen Einkaufszeile; archivierte Regel wird wieder aktiv, nie gelöscht)
+async function ewOpSet(c,pid,tid,sup,min,max){ const t0=v=>Array.isArray(v)?v[0]:v, q=x=>{ if(x==null||String(x).trim()==="") return null; const n=Math.round(Number(String(x).replace(",","."))); return Number.isFinite(n)?Math.max(0,Math.min(9999,n)):null; };
+  min=q(min); max=q(max); if(min==null) throw new Error("Min fehlt"); if(max==null||max<min) max=min;
+  const ops=ewList(await ewCall(c,"GET","/search_read/stock.warehouse.orderpoint",{domain:["&",["active","in",[true,false]],["product_id","=",pid]],fields:["id","product_min_qty","product_max_qty","active","route_id","supplier_id"],limit:5}));
+  const op=ops.find(o=>o.active!==false)||ops[0]||null;
+  let route=null; try{ const R=ewList(await ewCall(c,"GET","/search_read/stock.route",{domain:["|",["name","ilike","einkauf"],["name","ilike","buy"]],fields:["id","name"],limit:5})); route=(R.find(r=>/^einkauf|^buy$/i.test(r.name))||R[0]||{}).id||null; }catch(e){}
+  let sl=null; if(sup&&tid){ try{ sl=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","=",tid]],fields:["id"],limit:1}))[0]||null; }catch(e){} }
+  const want={product_min_qty:min,product_max_qty:max,...(op&&op.active===false?{active:true}:{}),...(route&&(!op||t0(op.route_id)!==route)?{route_id:route}:{}),...(sl&&(!op||t0(op.supplier_id)!==sl.id)?{supplier_id:sl.id}:{})};
+  if(op){ const same=op.active!==false&&Math.abs((+op.product_min_qty||0)-min)<0.5&&Math.abs((+op.product_max_qty||0)-max)<0.5;
+    if(same&&!want.route_id&&!want.supplier_id) return {ch:false,txt:`Nachbestellregel unverändert (Min ${min} / Max ${max})`};
+    await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:[op.id],args:[want],kwargs:{}});
+    return {ch:true,txt:op.active===false?`Nachbestellregel wieder aktiv (Min ${min} / Max ${max})`:`Nachbestellregel Min ${+op.product_min_qty||0} / Max ${+op.product_max_qty||0} → Min ${min} / Max ${max}`}; }
+  await ewCall(c,"POST","/create/stock.warehouse.orderpoint",null,{values:{product_id:pid,...want}});
+  return {ch:true,txt:`Nachbestellregel angelegt (Min ${min} / Max ${max}${sl?"":", ohne Lieferant"})`}; }
 function artOptRight(o){ const k=String(o?.k||""), lab=String(o?.lab||"");
   if(k==="vk"&&/abweichend/.test(lab)) return "preis";
   if((k==="sup_price"||k==="sup_discount")&&/abweichend/.test(lab)) return "preis";
@@ -3258,4 +3279,4 @@ if ("serviceWorker" in navigator && location.protocol === "https:") navigator.se
 boot();
 
 // vb-v356: für js/artikel.js (Artikelanlage)
-export { S, $, app, esc, priceOf, fmtPrice, toast, store, staffRec, staffName, NO_GAME, gameOptions, gameOf, relKey, write, render, isoFix, dlog, etronCall, etronOn, extSend, extQueuePoll, EXTQ, extCheck, ewTaxBad, ewTaxGood, heoCfg, heoProf, heoGet, heoMap, heoProduct, paExport, paPair, paDownload, paStatusHtml, n2, can, betaOk, loadXlsx, parseCsv };
+export { S, $, app, esc, priceOf, fmtPrice, toast, store, staffRec, staffName, NO_GAME, gameOptions, gameOf, relKey, write, render, isoFix, dlog, etronCall, etronOn, extSend, extQueuePoll, EXTQ, extCheck, ewTaxBad, ewTaxGood, heoCfg, heoProf, heoGet, heoMap, heoProduct, paExport, paPair, paDownload, paStatusHtml, n2, can, betaOk, isAdmin, loadXlsx, parseCsv };
