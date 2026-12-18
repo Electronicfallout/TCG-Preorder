@@ -1,7 +1,7 @@
 // 1.12: Knöpfe „In etron anlegen“ und „Zur Liste“ auf Produktseiten von heo und Cubegolem (Tommy, 29.11.), ab 1.13 auch Blackfire.
 // Übergeben wird nur der Link der Seite und der angezeigte Produktname, an die eigene Erweiterung; nichts geht an Dritte.
 (() => {
-  const PRODUCT = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?)([?#].*)?$/i;
+  const PRODUCT = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?|(www\.)?kosmos\.de\/products\/[^\/?#\s]{2,200})([?#].*)?$/i;
   let box = null;
   // 1.41: Burst (Tommy, 08.12.): Produktseite index.php?page=article&action=details&articleid=… mit Tabelle Name/Artikelnummer/EAN/…/HP/Rabatt/Ihr Preis (angemeldet)
   const isBs = /(^|\.)burstspiele\.de$/.test(location.host);
@@ -187,6 +187,8 @@
     if (on && isBs && !bsPairs().artikelnummer) { if (box) { box.remove(); box = null; } return; }
     // 1.53: Pegasus – nur echte Produktseiten (Kaufbereich mit Artikelnummer), keine Kategorie-/Kontoseiten
     if (on && /pegasus\.de$/.test(location.host) && !(document.querySelector('.product-detail-buy') && /Artikelnummer/i.test(document.body.innerText || ''))) { if (box) { box.remove(); box = null; } return; }
+    // 1.57: Kosmos – nur echte Produktseiten (EAN in den Produktdaten)
+    if (on && /kosmos\.de$/.test(location.host) && !/EAN\s*\/\s*ISBN/i.test(document.body.textContent || '')) { if (box) { box.remove(); box = null; } return; }
     if (!on) { if (box) { box.remove(); box = null; } return; }
     if (box && document.body.contains(box)) return;
     box = document.createElement('div'); box.setAttribute('data-vbbox', '1');
