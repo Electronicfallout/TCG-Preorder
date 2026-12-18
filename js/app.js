@@ -5,6 +5,7 @@ import { SyncDoc, DATA_PATH, emptyData, now, stable, clone, merge } from './stor
 import { APP_VERSION } from './version.js';
 import { renderVerkauf } from './verkauf.js';
 import { renderKosten } from './kosten.js';
+import { renderMonat } from './monat.js';
 import { renderCardmarket } from './cardmarket.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
@@ -381,6 +382,7 @@ function renderNow(){
   else if (h==="protokoll") renderLog();
   else if (h==="verkauf") renderVerkauf(app, VK_CTX);
   else if (h==="kosten") renderKosten(app, KO_CTX);
+  else if (h==="monat") renderMonat(app, MO_CTX);
   else if (h==="cardmarket") renderCardmarket(app, CM_CTX);
   else if (h==="etkunden") renderEtKunden(app, EK_CTX);
   else if (h==="abholungen") renderAbholungen(app, AB_CTX);
@@ -929,6 +931,8 @@ const VK_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
 
 // Kosten-Check (js/kosten.js, Tommy 06.12.): nur lesend, warum der Kostenpreis nach Zubuchungen gleich bleibt
 const KO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="kosten") render(); } };
+// Monatsabschluss (js/monat.js, Tommy 18.12.): nur lesend, gleiche Helfer
+const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); } };
 // Cardmarket (js/cardmarket.js, Tommy 11.12.): Hersteller-Link prüfen, Preisabgleich AT/DE. Cardmarket-API nur lesend; VK setzen nur mit PIN (Tommy).
 const CM_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cardmarket") render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), isBoss:()=>typeof isAdmin==="function"?!!isAdmin():!!staffRec()?.pin, checkPin:async v=>{ const m=staffRec(); return !!(m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); }, isPage:()=>h0()==="cardmarket", staffName:()=>staffName(), config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set") };
 // Doppelte etron-Kunden (js/etkunden.js, Tommy 11.12.): Liste + Knopf „Zusammenführen“ (nur Tommy, vb-v342) über den etron-Assistenten.
