@@ -10,14 +10,14 @@ const HEO_API = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/([a-z0-9-]+\/)?retailer-api
 // 1.13: Artikelseiten von blackfire.eu (Knöpfe, Auslesen inkl. Specifications/Staffel)
 // 1.4: zusätzlich Artikelseiten von cubegolem.si und Produktseiten von wpn.wizards.com (Booster-EAN)
 const SCRAPE_URL = /^https:\/\/((www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|wpn\.wizards\.com\/[a-z]{2}(-[a-z]{2})?\/products\/[A-Za-z0-9-]+|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?)([?#].*)?$/i;
-const IMG_URL = /^https:\/\/(([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|([a-z0-9-]+\.)?cubegolem\.de|([a-z0-9-]+\.)*blackfire\.eu|images\.ctfassets\.net|([a-z0-9-]+\.)*asmodee\.de|([a-z0-9-]+\.)*amigo-webshop\.de|(www\.)?burstspiele\.de|([a-z0-9-]+\.)*pegasus\.de)\//i;
+const IMG_URL = /^https:\/\/(cdn\.shopify\.com(?=\/s\/files\/)|(www\.)?kosmos\.de|([a-z0-9-]+\.)*(heo|heomedia|wizards)\.com|(www\.)?cubegolem\.si|([a-z0-9-]+\.)?cubegolem\.de|([a-z0-9-]+\.)*blackfire\.eu|images\.ctfassets\.net|([a-z0-9-]+\.)*asmodee\.de|([a-z0-9-]+\.)*amigo-webshop\.de|(www\.)?burstspiele\.de|([a-z0-9-]+\.)*pegasus\.de)\//i;
 
 // 1.12: Warteschlange von den Lieferanten-Seiten (content.js) -> App holt sie ab
 const APP_URL = 'https://electronicfallout.github.io/TCG-Preorder/';
 // 1.46: Bildart am Dateianfang (JPG, PNG, GIF, WebP, AVIF)
 const imgSniff = (u) => { const a = (i, n) => String.fromCharCode.apply(null, u.subarray(i, i + n)); if (u[0] === 0xFF && u[1] === 0xD8 && u[2] === 0xFF) return 'image/jpeg'; if (u[0] === 0x89 && a(1, 3) === 'PNG') return 'image/png'; if (a(0, 4) === 'GIF8') return 'image/gif';
   if (a(0, 4) === 'RIFF' && a(8, 4) === 'WEBP') return 'image/webp'; if (a(4, 4) === 'ftyp' && /^avi[fs]$/.test(a(8, 4))) return 'image/avif'; return ''; };
-const PRODUCT_URL = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?)([?#].*)?$/i;
+const PRODUCT_URL = /^https:\/\/((www\.)?cubegolem\.de\/product\/[A-Za-z0-9%_.-]+\/?|(www\.)?heo\.com\/[a-z]{2}\/[a-z]{2}\/product\/[A-Za-z0-9-]+|(www\.)?cubegolem\.si\/(([a-z]{2})\/)?product\/[A-Za-z0-9%_.-]+\/?|(www\.)?blackfire\.eu\/[a-z]{2}-[a-z]{2}\/(?:[A-Za-z0-9-]+\/){0,4}(?:[A-Za-z0-9-]+-)?\d{3,8}|retail\.asmodee\.de\/[A-Za-z0-9-]+\.html|(www\.)?amigo-webshop\.de\/[a-z]{2}-[a-z]{2}\/products\/\d+|(www\.)?burstspiele\.de\/shop2\/index\.php\?(?=[^#]*\baction=details\b)[^#]*\barticleid=\d+[^#]*|b2b\.pegasus\.de\/[A-Za-z0-9%_.-]+\/(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,19}\/?|(www\.)?kosmos\.de\/products\/[^\/?#\s]{2,200})([?#].*)?$/i;
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'queue_add' || sender.id !== chrome.runtime.id) return;
   if (typeof msg.url !== 'string' || !PRODUCT_URL.test(msg.url)) { reply({ error: 'keine Produktseite' }); return; }
@@ -105,6 +105,12 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   if (msg && msg.type === 'asmfind') {
     const q = String(msg.q || '').trim().slice(0, 80); if (!q) { reply({ error: 'leer' }); return; }
     asmFind(q, msg.base).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+  }
+  // 1.57 (Tommy, 18.12.): Kosmos – öffentliche Produktseiten auf kosmos.de (Shopify): Daten über <Seite>.js + Seitentext, ohne Tab; Suche per EAN
+  if (msg && msg.type === 'km_get') {
+    const url = typeof msg.url === 'string' ? msg.url : '', ean = String(msg.ean || '').replace(/\D/g, '');
+    if (url && !KM_URL.test(url)) { reply({ error: 'keine kosmos.de-Produktseite' }); return; } if (!url && !/^\d{8,14}$/.test(ean)) { reply({ error: 'EAN fehlt' }); return; }
+    kmGet(url, ean).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
   if (msg && msg.type === 'scrape') {
     if (typeof msg.url !== 'string' || !SCRAPE_URL.test(msg.url)) { reply({ error: 'Nur Artikelseiten von heo.com, cubegolem.si, blackfire.eu, retail.asmodee.de, amigo-webshop.de, b2b.pegasus.de und wpn.wizards.com können gelesen werden.' }); return; }
@@ -531,3 +537,20 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true; }
   if (msg.type === 'mkt_get' && typeof msg.url === 'string') { chrome.storage.local.get('ma').then((o) => reply(((o.ma || {})[msg.url]) || null), () => reply(null)); return true; }
 });
+// 1.57: Kosmos (kosmos.de, Shopify). Nur lesen: /products/<handle>.js (Name, Text, Bilder, EAN) und die Seite (Alter, Spieldauer, Personen, Level, Erscheinungstermin).
+const KM_URL = /^https:\/\/(www\.)?kosmos\.de\/products\/([^\/?#\s]{2,200})\/?([?#].*)?$/i;
+async function kmGet(url, ean) {
+  let handle = url ? decodeURIComponent(url.match(KM_URL)[2]) : '';
+  if (!handle) { const r = await fetch('https://www.kosmos.de/search/suggest.json?q=' + encodeURIComponent(ean) + '&resources[type]=product&resources[limit]=5', { credentials: 'omit' });
+    if (!r.ok) throw new Error('kosmos.de-Suche: HTTP ' + r.status); const j = await r.json(); const ps = (((j || {}).resources || {}).results || {}).products || [];
+    if (!ps.length) return { none: true }; handle = ps[0].handle; }
+  const base = 'https://www.kosmos.de/products/' + encodeURIComponent(handle);
+  const r1 = await fetch(base + '.js', { credentials: 'omit' }); if (!r1.ok) throw new Error('kosmos.de: HTTP ' + r1.status); const j = await r1.json();
+  const v = (j.variants || [])[0] || {}; if (ean && String(v.barcode || '') !== ean) return { none: true, other: String(j.title || '').slice(0, 120) };
+  let html = ''; try { const r2 = await fetch(base, { credentials: 'omit' }); if (r2.ok) html = await r2.text(); } catch (e) {}
+  const t = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+  const g = (re) => { const m = t.match(re); return m ? m[1].trim().slice(0, 40) : ''; };
+  return { url: base, handle: String(handle).slice(0, 200), title: String(j.title || '').slice(0, 200), desc: String(j.description || '').slice(0, 8000), ean: String(v.barcode || '').replace(/\D/g, ''), sku: String(v.sku || '').slice(0, 20),
+    price: typeof j.price === 'number' ? j.price / 100 : null, imgs: (j.images || []).map((u) => (/^\/\//.test(u) ? 'https:' + u : String(u))).filter((u) => /^https:\/\/cdn\.shopify\.com\//.test(u)).slice(0, 12), type: String(j.type || '').slice(0, 60), vendor: String(j.vendor || '').slice(0, 60),
+    spec: { age: g(/Alter\s*([\d\-– ]{1,9}?)\s*(?:Jahre)?\s*Spieldauer/), dur: g(/Spieldauer\s*(.{1,25}?)\s*Anzahl Personen/), ppl: g(/Anzahl Personen\s*([\d\-– ]{1,9})/), level: g(/Level:\s*([A-Za-zÄÖÜäöü]{3,20})/), rel: g(/Erscheint im ([A-Za-zÄÖÜäöü]{3,10} \d{4})/) } };
+}
