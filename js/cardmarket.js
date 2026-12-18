@@ -298,6 +298,29 @@ async function checkOrders(X, list) {
     seen.set(o.ref, { cm: o.cm, merged: o.merged });
   }, "Cardmarket-Status");
 }
+// vb-v362 (Tommy, 17.12.): Cardmarket-Status für eine Liste von Bestellnummern (Abholungen → „Stornierte CM-Aufträge“).
+// Nutzt dieselbe Warteschlange, Pausen und denselben Merk-Speicher wie „Offene Aufträge“. Endgültige Zustände (angekommen,
+// storniert …) und „nicht gefunden“ (7 Tage) kommen aus dem Speicher, alles andere wird neu gefragt. Liest nur.
+// Ergebnis: { states: Map Nummer → Status, err }. stop(): true bricht ab (Seite verlassen).
+export async function cmOrderStates(X, refs, prog, stop) {
+  const ca = ostCache(), states = new Map(); let err = "", asked = 0;
+  if (!refs.length || (stop && stop())) return { states, err, asked };
+  C.stop = false; C.halt = false;
+  for (let i = 0; i < refs.length; i++) {
+    const ref = refs[i];
+    if (stop && stop()) break;
+    if (C.halt) { err = err || "Abgebrochen: Cardmarket lehnt weitere Anfragen ab (Zugang oder Limit). Bitte später nochmal."; break; }
+    const v = ostGet(ca, ref);
+    if (v && (FINAL.has(v.s) || v.s === "?")) { states.set(ref, v.s); continue; }
+    if (asked) await sleep(2000);
+    asked++; if (prog) prog(`Cardmarket-Status ${i + 1}/${refs.length} …`);
+    try { const j = await cmGet(X, "order/" + ref); const st = String(j?.order?.state?.state || "").toLowerCase() || "?"; states.set(ref, st);
+      if (FINAL.has(st) || st === "?") { ca[ref] = { s: st, t: Date.now(), ...(j?.order?.merged ? { m: j.order.merged } : {}) }; ostSave(ca); } }
+    catch (e) { if ([400, 403, 404].includes(e.status)) { states.set(ref, "?"); ca[ref] = { s: "?", t: Date.now() }; ostSave(ca); }
+      else { err = e.message || String(e); if (!e.status) C.halt = true; } }
+  }
+  return { states, err, asked };
+}
 function ordShown() { const L = C.ord || []; return C.ordView === "cancel" ? L.filter(o => o.cm === "cancelled") : C.ordView === "rest" ? L.filter(o => !o.cm || o.cm === "?" || !(SHIPPED.has(o.cm) || o.cm === "cancelled")) : L.filter(o => SHIPPED.has(o.cm)); }
 function ordHtml(X) {
   const esc = X.esc, L = C.ord, ext = X.extVer(), extLow = ext && ext !== "true" && verLess(ext, "1.52");

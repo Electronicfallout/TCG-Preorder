@@ -1,3 +1,4 @@
+import { cmOrderStates, verLess } from './cardmarket.js';
 // Abholungen (Tommy, 03.12.): etron-Aufträge, deren Ware reserviert („Bereit“) aber noch nicht ausgeliefert/abgeholt ist.
 // Die App erinnert die Kunden: lokale Aufträge per WhatsApp (halbautomatisch, gesendet wird von Hand),
 // Onlineshop-Aufträge ausschließlich per E-Mail über etron (Nachricht im Auftrag an den Kunden).
@@ -23,6 +24,11 @@ const stripHtml = h => String(h || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/
 const htmlOf = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
 const waNum = tel => { let t = String(tel || "").replace(/[^\d+]/g, ""); if (!t) return ""; return t.startsWith("+") ? t.slice(1) : t.startsWith("00") ? t.slice(2) : t.startsWith("0") ? "43" + t.slice(1) : t; };
 
+// vb-v361 (Tommy, 17.12.): Kundenreferenz (client_order_ref) zeigen. Die Sync-Software trägt dort die Cardmarket-Bestellnummer ein;
+// reine Ziffern (6–12) werden ein Link zur Bestellung. Der Magic-Pfad öffnet Bestellungen aller Spiele (von Tommy getestet).
+const CM_REF_RX = /^\s*(\d{6,12})\s*$/;
+export function refHtml(ref, esc) { const r = String(ref || "").trim(); if (!r) return ""; const m = r.match(CM_REF_RX);
+  return m ? `<a href="https://www.cardmarket.com/de/Magic/Orders/${m[1]}" target="_blank" rel="noopener" title="Cardmarket-Bestellung öffnen">CM ${m[1]} ↗</a>` : `<span class="muted" title="Kundenreferenz">Ref. ${esc(r)}</span>`; }
 const orderUrl = id => A.base ? `${A.base}/web#id=${id}&model=sale.order&view_type=form` : "#abholungen";
 export function pickCfg(X) { return { ...PICK_DEFAULTS, ...(X.config()?.abholung || {}) }; }
 
@@ -68,7 +74,7 @@ export async function loadPickups(X, quiet) {
     // 3) Aufträge
     prog("Aufträge lesen …");
     const sof = await fieldsOf("sale.order");
-    const of = ["id", "name", "partner_id", "state", "date_order", ...["website_id", "carrier_id", "team_id"].filter(f => !sof || sof.has(f))];
+    const of = ["id", "name", "partner_id", "state", "date_order", ...["website_id", "carrier_id", "team_id", "client_order_ref"].filter(f => !sof || sof.has(f))];
     const soIds = [...new Set([...pk.values()].map(p => idOf(p.sale_id)).filter(Boolean))];
     const orders = new Map();
     for (const ch of chunks(soIds, 200)) for (const o of await call("sale.order", { domain: [["id", "in", ch]], fields: of, limit: 500 })) if (o.state === "sale" || o.state === "done") orders.set(+o.id, o);
@@ -89,7 +95,7 @@ export async function loadPickups(X, quiet) {
       let o = out.get(so.id);
       if (!o) { const pt = partners.get(idOf(so.partner_id)) || {}; const carrier = nameOf(so.carrier_id), web = !!so.website_id && so.website_id !== false;
         const ship = !!carrier && !PICKUP_RX.test(carrier);
-        o = { id: +so.id, name: so.name, partnerId: idOf(so.partner_id), cust: pt.name || nameOf(so.partner_id), first: pt.firstname || String(pt.name || "").trim().split(/\s+/)[0] || "", last: pt.lastname || "",
+        o = { id: +so.id, name: so.name, ref: so.client_order_ref && so.client_order_ref !== false ? String(so.client_order_ref) : "", partnerId: idOf(so.partner_id), cust: pt.name || nameOf(so.partner_id), first: pt.firstname || String(pt.name || "").trim().split(/\s+/)[0] || "", last: pt.lastname || "",
           tel: [pt.mobile, pt.phone].find(x => x && x !== false) || "", mail: pt.email && pt.email !== false ? pt.email : "", web, carrier,
           kind: ship ? "ship" : web ? "mail" : "wa", items: [], since: null, rem: rem.get(+so.id) || [] };
         out.set(so.id, o); }
@@ -128,6 +134,80 @@ async function sendMail(X, o, text) {
   await post(X, o.id, { body: htmlOf(text), subject: `Erinnerung: Deine Bestellung ${o.name} liegt zur Abholung bereit`, message_type: "comment", subtype_xmlid: "mail.mt_comment", partner_ids: [o.partnerId] });
   X.dlog("INFO", `Abholerinnerung per E-Mail über etron gesendet (Auftrag ${o.id})`); }
 
+// ---------- vb-v362 (Tommy, 17.12.): Reiter „Stornierte CM-Aufträge“, nur lesen.
+// Auf Cardmarket stornierte Bestellungen, bei denen in etron noch etwas offen ist: Auftrag nicht storniert, Lieferung offen
+// oder Rechnung gebucht. Kandidaten aus etron (damit nicht jede Cardmarket-Bestellung abgefragt werden muss):
+//  a) Aufträge mit offener Ausgangslieferung (auch stornierte Aufträge), b) nicht stornierte Aufträge ganz ohne Lieferung,
+//  c) stornierte Aufträge mit gebuchter Rechnung, d) nicht stornierte mit stornierter Lieferung. Nicht gefunden wird: nicht stornierter Auftrag mit erledigter Lieferung.
+// Danach je Kandidat der Cardmarket-Status (Erweiterung, wie „Offene Aufträge“). Stornieren geht über Hermes.
+const CS = { rows: null, busy: false, err: "", prog: "", at: 0, cand: 0, asked: 0 };
+const SO_STATE = { draft: "Angebot", sent: "Angebot gesendet", sale: "Auftrag", done: "Gesperrt", cancel: "Storniert" };
+const PK_STATE = { draft: "Entwurf", waiting: "wartet auf andere", confirmed: "wartet", assigned: "bereit", done: "erledigt", cancel: "storniert" };
+const PAY_DE = { paid: "bezahlt", in_payment: "in Zahlung", not_paid: "nicht bezahlt", partial: "teilweise bezahlt", reversed: "gutgeschrieben" };
+// Was ist in etron noch offen? o {state, inv}, pks [{name,state,code}], mv Map id → {name,type,state,pay}
+export function cancelFlags(o, pks, mv) {
+  const out = (pks || []).filter(p => !p.code || p.code === "outgoing");
+  const open = out.filter(p => p.state !== "done" && p.state !== "cancel"), done = out.filter(p => p.state === "done");
+  const inv = (o.inv || []).map(i => mv.get(i)).filter(m => m && m.type === "out_invoice" && m.state !== "cancel");
+  const posted = inv.filter(m => m.state === "posted" && m.pay !== "reversed"), draft = inv.filter(m => m.state === "draft");
+  const orderOpen = o.state !== "cancel";
+  return { open, done, posted, draft, orderOpen, todo: orderOpen || open.length > 0 || posted.length > 0 };
+}
+async function loadCancelled(X) {
+  if (CS.busy) return; CS.busy = true; CS.err = ""; CS.prog = "etron lesen …"; X.rerender();
+  const prog = t => { CS.prog = t; const el = document.getElementById("cs-prog"); if (el) el.textContent = t; };
+  try {
+    const c = await X.ewCfg(); if (!c || !c.key) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
+    { let u = String(c.url || "").trim().replace(/\/+$/, ""); const i = u.indexOf("/api/"); if (i > 0) u = u.slice(0, i); A.base = u; }
+    const call = (m, params) => X.ewCall(c, "GET", "/search_read/" + m, params).then(X.ewList);
+    const ids = new Set();
+    // a) offene Ausgangslieferungen mit Auftrag
+    for (const p of await call("stock.picking", { domain: ["&", "&", ["picking_type_code", "=", "outgoing"], ["state", "not in", ["done", "cancel"]], ["sale_id.client_order_ref", "!=", false]], fields: ["sale_id"], limit: 20000 })) ids.add(idOf(p.sale_id));
+    // b) nicht stornierte Cardmarket-Aufträge ohne Lieferung, c) stornierte mit gebuchter Rechnung
+    for (const o of await call("sale.order", { domain: ["&", "&", ["client_order_ref", "!=", false], ["state", "in", ["draft", "sent", "sale", "done"]], ["picking_ids", "=", false]], fields: ["id"], limit: 20000 })) ids.add(+o.id);
+    for (const o of await call("sale.order", { domain: ["&", "&", ["client_order_ref", "!=", false], ["state", "=", "cancel"], ["invoice_ids.state", "=", "posted"]], fields: ["id"], limit: 20000 })) ids.add(+o.id);
+    // d) nicht stornierte Aufträge, deren Lieferung von Hand storniert wurde
+    for (const p of await call("stock.picking", { domain: ["&", "&", "&", ["picking_type_code", "=", "outgoing"], ["state", "=", "cancel"], ["sale_id.state", "in", ["draft", "sent", "sale", "done"]], ["sale_id.client_order_ref", "!=", false]], fields: ["sale_id"], limit: 20000 })) ids.add(idOf(p.sale_id));
+    prog("Aufträge lesen …");
+    const orders = [];
+    for (const ch of chunks([...ids].filter(Boolean), 200)) for (const o of await call("sale.order", { domain: [["id", "in", ch]], fields: ["id", "name", "state", "client_order_ref", "date_order", "amount_total", "invoice_ids"], limit: 500 })) {
+      const ref = (String(o.client_order_ref || "").match(CM_REF_RX) || [])[1]; if (ref) orders.push({ id: +o.id, name: String(o.name || ""), state: o.state, ref, date: day(o.date_order), amount: +o.amount_total || 0, inv: (o.invoice_ids || []).map(Number) }); }
+    prog(`Lieferungen und Rechnungen lesen (${orders.length}) …`);
+    const pk = new Map();
+    for (const ch of chunks(orders.map(o => o.id), 200)) for (const p of await call("stock.picking", { domain: [["sale_id", "in", ch]], fields: ["sale_id", "name", "state", "picking_type_code"], limit: 5000 })) { const k = idOf(p.sale_id); if (!pk.has(k)) pk.set(k, []); pk.get(k).push({ name: String(p.name || ""), state: p.state, code: p.picking_type_code }); }
+    const mv = new Map();
+    for (const ch of chunks([...new Set(orders.flatMap(o => o.inv))], 200)) for (const m of await call("account.move", { domain: [["id", "in", ch]], fields: ["id", "name", "move_type", "state", "payment_state"], limit: 1000 })) mv.set(+m.id, { name: String(m.name || ""), type: m.move_type, state: m.state, pay: m.payment_state });
+    const cand = orders.map(o => ({ ...o, pks: pk.get(o.id) || [], ...cancelFlags(o, pk.get(o.id), mv) })).filter(o => o.todo);
+    CS.cand = cand.length;
+    // Cardmarket-Status, eine Anfrage je Bestellung (gemerkte stornierte/angekommene ohne Anfrage)
+    const refs = [...new Set(cand.map(o => o.ref))];
+    const r = await cmOrderStates(X, refs, prog, () => !X.isPage());
+    if (refs.length && !r.states.size) throw new Error(r.err || "Abgebrochen (Seite verlassen?), nichts geprüft. Bitte neu laden.");
+    CS.asked = r.asked; if (r.err) CS.err = r.err;
+    CS.rows = cand.filter(o => r.states.get(o.ref) === "cancelled").sort((a, b) => a.date.localeCompare(b.date));
+    CS.unknown = refs.filter(x => !r.states.has(x)).length;
+    CS.at = Date.now();
+    X.dlog("INFO", `Stornierte CM-Aufträge: ${CS.rows.length} von ${cand.length} Kandidaten (${r.asked} Cardmarket-Anfragen)`);
+  } catch (e) { CS.err = String(e.message || e); X.dlog("ERROR", "Stornierte CM-Aufträge: " + CS.err.slice(0, 300)); }
+  finally { CS.busy = false; CS.prog = ""; X.rerender(); }
+}
+function csHtml(X) {
+  const { esc } = X, L = CS.rows;
+  const intro = `<div class="note">Auf Cardmarket stornierte Bestellungen, bei denen in etron noch etwas offen ist: Auftrag nicht storniert, Lieferung offen oder Rechnung gebucht. Zum Erledigen auf die Cardmarket-Nummer klicken: Hermes zeigt dort „In etron stornieren“. Ist eine Rechnung gebucht, bitte selbst prüfen (Gutschrift). Die App ändert hier nichts.</div>`;
+  const ext = X.extVer(), extLow = ext && ext !== "true" && verLess(ext, "1.52");
+  const btn = `${extLow ? `<div class="note bad">Für den Cardmarket-Status braucht es die Chrome-Erweiterung 1.52 (jetzt ${esc(ext)}), siehe etron ▾ → Cardmarket.</div>` : ""}<div class="row" style="gap:6px;margin:6px 0"><button class="sm ${L ? "" : "pri"}" id="cs-load" ${CS.busy || extLow ? "disabled" : ""}>${CS.busy ? "Lädt …" : L ? "↻ Neu laden" : "Laden"}</button>${CS.busy ? `<span class="muted" id="cs-prog">${esc(CS.prog)}</span>` : ""}</div>${CS.err ? `<div class="note bad">${esc(CS.err)}</div>` : ""}`;
+  if (!L) return intro + btn + `<p class="muted">Fragt für jeden offenen Cardmarket-Auftrag den Cardmarket-Status ab (ca. 2 s je Auftrag, gemerkte Stornos ohne Anfrage).</p>`;
+  const fmt = d => d ? d.split("-").reverse().join(".") : "";
+  const pks = o => o.pks.filter(p => !p.code || p.code === "outgoing").map(p => `${esc(p.name)} <span class="${p.state !== "done" && p.state !== "cancel" ? "bad" : "muted"}">(${esc(PK_STATE[p.state] || p.state)})</span>`).join("<br>") || `<span class="muted">keine</span>`;
+  const invs = o => [...o.posted.map(m => `<span class="bad">${esc(m.name)} gebucht, ${esc(PAY_DE[m.pay] || m.pay)}</span>`), ...o.draft.map(m => `${esc(m.name || "Entwurf")} <span class="muted">(Entwurf)</span>`)].join("<br>") || `<span class="muted">keine</span>`;
+  const todo = o => o.posted.length ? "Rechnung gebucht: Gutschrift prüfen" : o.done.length ? "Lieferung schon erledigt: von Hand prüfen" : "auf Cardmarket „In etron stornieren“";
+  return intro + btn + `<p class="muted" style="font-size:.85em">${CS.cand} offene Cardmarket-Aufträge geprüft, ${L.length} davon auf Cardmarket storniert${CS.asked ? ` (${CS.asked} Cardmarket-Anfragen)` : ""}${CS.unknown ? `, ${CS.unknown} ohne Cardmarket-Status (abgebrochen)` : ""}. Stand ${new Date(CS.at).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}.</p>
+    ${CS.unknown ? `<div class="note bad">Unvollständig: ${CS.unknown} Bestellungen ohne Cardmarket-Status. Bitte neu laden.</div>` : ""}
+    ${L.length ? `<div class="tablebox"><table><thead><tr><th>etron-Auftrag</th><th>Cardmarket</th><th>Datum</th><th class="n">Betrag</th><th>Auftrag</th><th>Lieferung</th><th>Rechnung</th><th>Zu tun</th></tr></thead><tbody>${L.map(o => `<tr>
+      <td><a href="${esc(orderUrl(o.id))}" target="_blank" rel="noopener">${esc(o.name)}</a></td><td>${refHtml(o.ref, esc)}</td><td>${esc(fmt(o.date))}</td><td class="n">${o.amount.toFixed(2).replace(".", ",")} €</td>
+      <td class="${o.orderOpen ? "bad" : ""}">${esc(SO_STATE[o.state] || o.state)}</td><td>${pks(o)}</td><td>${invs(o)}</td><td>${esc(todo(o))}</td></tr>`).join("")}</tbody></table></div>` : (CS.unknown ? "" : `<p class="muted">Keine: alle auf Cardmarket stornierten Bestellungen sind in etron sauber storniert.</p>`)}`;
+}
+
 // ---------- Seite
 export function renderAbholungen(app, X) {
   const { esc } = X;
@@ -148,9 +228,9 @@ export function renderAbholungen(app, X) {
     <span class="row" style="gap:6px">${dueN ? `<button class="pri" id="ab-go">🔔 Alle fälligen nacheinander (${dueN})</button>` : ""}<button id="ab-load" ${A.busy ? "disabled" : ""}>${A.busy ? "Lädt …" : "Neu laden"}</button></span></div>
     ${A.busy ? `<p class="muted" id="ab-prog">${esc(A.prog)}</p>` : ""}${A.err ? `<div class="note bad">${esc(A.err)}</div>` : ""}
     <div id="ab-q">${qHtml(X)}</div>
-    <div class="row" style="gap:4px;flex-wrap:wrap">${TABS.map(([k, t]) => `<button class="sm${A.show === k ? " pri" : ""}" data-abtab="${k}">${t} (${k === "all" ? rows.length : cnt(k)})</button>`).join("")}</div>
-    ${A.data ? (list.length ? `<div class="tablebox"><table><thead><tr><th>Auftrag</th><th>Kunde</th><th>Bereit</th><th class="n">Tage</th><th>Kanal</th><th>Erinnerungen</th><th>Status</th><th></th></tr></thead><tbody>
-      ${list.map(r => `<tr><td><a href="${esc(orderUrl(r.o.id))}" target="_blank" rel="noopener">${esc(r.o.name)}</a>${r.o.web ? ` <span class="pill" title="Onlineshop">Web</span>` : ""}</td><td>${esc(r.o.cust)}<br><span class="muted">${esc(r.o.kind === "mail" ? r.o.mail : r.o.tel)}</span></td>
+    <div class="row" style="gap:4px;flex-wrap:wrap">${TABS.map(([k, t]) => `<button class="sm${A.show === k ? " pri" : ""}" data-abtab="${k}">${t} (${k === "all" ? rows.length : cnt(k)})</button>`).join("")}<button class="sm${A.show === "cmstorno" ? " pri" : ""}" data-abtab="cmstorno">Stornierte CM-Aufträge${CS.rows ? ` (${CS.rows.length}${CS.unknown ? "+?" : ""})` : ""}</button></div>
+    ${A.show === "cmstorno" ? csHtml(X) : A.data ? (list.length ? `<div class="tablebox"><table><thead><tr><th>Auftrag</th><th>Kunde</th><th>Bereit</th><th class="n">Tage</th><th>Kanal</th><th>Erinnerungen</th><th>Status</th><th></th></tr></thead><tbody>
+      ${list.map(r => `<tr><td><a href="${esc(orderUrl(r.o.id))}" target="_blank" rel="noopener">${esc(r.o.name)}</a>${r.o.web ? ` <span class="pill" title="Onlineshop">Web</span>` : ""}${r.o.ref ? `<br>${refHtml(r.o.ref, esc)}` : ""}</td><td>${esc(r.o.cust)}<br><span class="muted">${esc(r.o.kind === "mail" ? r.o.mail : r.o.tel)}</span></td>
         <td>${r.o.items.map(i => `${i.qty % 1 ? i.qty : Math.round(i.qty)}x ${esc(i.name)}`).join("<br>")}</td><td class="n">${r.o.days}</td><td>${via(r.o)}</td><td>${remTxt(r.o)}</td><td>${esc(r.s.t)}</td><td>${act(r)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="muted">Keine Aufträge in dieser Ansicht.</p>`) : ""}
     <p class="muted">Lokale Aufträge bekommen WhatsApp (ohne Handynummer E-Mail), Onlineshop-Aufträge nur E-Mail über etron. Onlineshop-Aufträge mit Versand (nicht Abholung) werden nicht erinnert. Jede Erinnerung steht als interne Notiz im etron-Auftrag. Vorlage: „${esc(tplOf(X)?.name || "-")}“ (Einstellungen → Nachrichtenvorlagen, Platzhalter {Vorname} {Produkt} {Auftrag} {Tage} {Mitarbeiter}).</p>
@@ -172,7 +252,7 @@ function qHtml(X) {
   const t = tplOf(X); if (q.txtI !== q.i) { q.txt = t ? fill(X, t.text, o) : ""; q.txtI = q.i; }
   const wa = o.kind === "wa" ? waNum(o.tel) : "";
   return `<div class="panel"><div class="row spread"><h2>🔔 Abhol-Erinnerung${q.list.length > 1 ? ` · ${q.i + 1} von ${q.list.length}` : ""}</h2><button class="sm" id="abq-x">Beenden</button></div>
-    <p><b>${esc(o.cust)}</b> <span class="muted">${esc(o.name)} · ${o.days} Tage bereit · ${o.rem.length + 1}. Erinnerung per ${o.kind === "wa" ? "WhatsApp" : "E-Mail über etron"} · ${esc(o.kind === "wa" ? o.tel : o.mail || "keine E-Mail")}</span></p>
+    <p><b>${esc(o.cust)}</b> <span class="muted">${esc(o.name)}${o.ref ? ` · ${refHtml(o.ref, esc)}` : ""} · ${o.days} Tage bereit · ${o.rem.length + 1}. Erinnerung per ${o.kind === "wa" ? "WhatsApp" : "E-Mail über etron"} · ${esc(o.kind === "wa" ? o.tel : o.mail || "keine E-Mail")}</span></p>
     ${o.kind === "mail" && !o.mail ? `<div class="note bad">Beim Kunden ist keine E-Mail-Adresse hinterlegt. Bitte anrufen und überspringen.</div>` : ""}
     <textarea id="abq-t" rows="7" style="width:100%">${esc(q.txt)}</textarea>
     <div class="row">${wa ? `<a class="btn pri" id="abq-wa" href="${esc(X.waLink(wa, q.txt))}" ${X.waTarget()}>WhatsApp öffnen</a>` : o.kind === "mail" && o.mail ? `<button class="pri" id="abq-mail">E-Mail über etron senden und weiter</button>` : ""}
@@ -183,6 +263,7 @@ function bind(app, X, rows) {
   const $ = s => app.querySelector(s); const redraw = () => X.rerender();
   app.querySelectorAll("[data-abtab]").forEach(b => b.onclick = () => { A.show = b.dataset.abtab; redraw(); });
   const ld = $("#ab-load"); if (ld) ld.onclick = () => loadPickups(X);
+  const cs = $("#cs-load"); if (cs) cs.onclick = () => loadCancelled(X);
   const go = $("#ab-go"); if (go) go.onclick = () => { if (X.needStaff()) return; startQ(X, rows.filter(r => r.s.k === "due").map(r => r.o)); X.dlog("INFO", `Abhol-Erinnerung nacheinander: ${A.q.list.length}`); redraw(); };
   app.querySelectorAll("[data-abone]").forEach(b => b.onclick = () => { if (X.needStaff()) return; const o = (A.data || []).find(x => x.id === +b.dataset.abone); if (o) { startQ(X, [o]); redraw(); scrollTo(0, 0); } });
   const save = async () => { const v = id => Math.max(id === "ab-again" || id === "ab-max" ? 1 : 0, Math.min(60, parseInt($("#" + id).value, 10) || 0));

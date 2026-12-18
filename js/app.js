@@ -5,6 +5,7 @@ import { SyncDoc, DATA_PATH, emptyData, now, stable, clone, merge } from './stor
 import { APP_VERSION } from './version.js';
 import { renderVerkauf } from './verkauf.js';
 import { renderKosten } from './kosten.js';
+import { renderMonat } from './monat.js';
 import { renderCardmarket } from './cardmarket.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
@@ -381,6 +382,7 @@ function renderNow(){
   else if (h==="protokoll") renderLog();
   else if (h==="verkauf") renderVerkauf(app, VK_CTX);
   else if (h==="kosten") renderKosten(app, KO_CTX);
+  else if (h==="monat") renderMonat(app, MO_CTX);
   else if (h==="cardmarket") renderCardmarket(app, CM_CTX);
   else if (h==="etkunden") renderEtKunden(app, EK_CTX);
   else if (h==="abholungen") renderAbholungen(app, AB_CTX);
@@ -929,6 +931,8 @@ const VK_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
 
 // Kosten-Check (js/kosten.js, Tommy 06.12.): nur lesend, warum der Kostenpreis nach Zubuchungen gleich bleibt
 const KO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="kosten") render(); } };
+// Monatsabschluss (js/monat.js, Tommy 18.12.): nur lesend, gleiche Helfer
+const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); } };
 // Cardmarket (js/cardmarket.js, Tommy 11.12.): Hersteller-Link prüfen, Preisabgleich AT/DE. Cardmarket-API nur lesend; VK setzen nur mit PIN (Tommy).
 const CM_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cardmarket") render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), isBoss:()=>typeof isAdmin==="function"?!!isAdmin():!!staffRec()?.pin, checkPin:async v=>{ const m=staffRec(); return !!(m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); }, isPage:()=>h0()==="cardmarket", staffName:()=>staffName(), config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set") };
 // Doppelte etron-Kunden (js/etkunden.js, Tommy 11.12.): Liste + Knopf „Zusammenführen“ (nur Tommy, vb-v342) über den etron-Assistenten.
@@ -937,7 +941,9 @@ const EK_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="etkunden") render(); }, cu
 // Abholungen (js/abholung.js): etron-Aufträge mit bereiter Ware, Erinnerung per WhatsApp / E-Mail über etron (Tommy, 03.12.)
 const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:v=>ewList(v), esc:v=>esc(v), toast:(...a)=>toast(...a), dlog:(...a)=>dlog(...a), etronOn:()=>etronOn(), extCheck:()=>extCheck(),
   rerender:()=>{ if(h0()==="abholungen") render(); }, isPage:()=>h0()==="abholungen", today:()=>today(), fmtDate:d=>fmtDate(d), staffName:()=>staffName(), needStaff:()=>needStaff(), templates:()=>templates(),
-  config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), waLink:(n,t)=>waLink(n,t), waTarget:()=>waTarget(), waTab:(e,u)=>waTab(e,u) };
+  config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), waLink:(n,t)=>waLink(n,t), waTarget:()=>waTarget(), waTab:(e,u)=>waTab(e,u),
+  // vb-v362: Cardmarket-Status für „Stornierte CM-Aufträge“ (gleiche Helfer wie die Cardmarket-Seite)
+  extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f) };
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
 // Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
 const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen") render(); } };
@@ -1444,7 +1450,7 @@ const EW_ACTIONS = {
   // GW-Bestellung (Tommy, 30.11.): offene Angebotsanfragen an GW + Rückstandsliste (offene Wareneingänge von GW)
   async gw_order(c,b){ const sup=parseInt(b.supplier,10); if(!(sup>0)) throw new Error("Lieferant Games Workshop fehlt"); const t0=v=>Array.isArray(v)?v[0]:v, nm=v=>Array.isArray(v)?String(v[1]||""):"";
     const po=ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:["&",["partner_id","=",sup],["state","in",["draft","sent","to approve"]]],fields:["id","name","date_order","state"],limit:200}));
-    const pl=po.length?ewList(await ewCall(c,"GET","/search_read/purchase.order.line",{domain:[["order_id","in",po.map(x=>x.id)]],fields:["order_id","product_id","product_qty"],limit:5000})):[];
+    const pl=po.length?ewList(await ewCall(c,"GET","/search_read/purchase.order.line",{domain:[["order_id","in",po.map(x=>x.id)]],fields:["id","order_id","product_id","product_qty"],limit:5000})):[];
     const F=["product_id","product_uom_qty","quantity_done","origin","reference","create_date","date"], ST=["state","not in",["done","cancel","draft"]]; let mv=[], mvErr="";
     for(const d of [["&","&",["picking_code","=","incoming"],ST,["picking_id.partner_id","=",sup]],["&","&",["picking_type_id.code","=","incoming"],ST,["picking_id.partner_id","=",sup]]]){ try{ mv=ewList(await ewCall(c,"GET","/search_read/stock.move",{domain:d,fields:F,limit:5000})); mvErr=""; break; }catch(e){ mvErr=String(e.message||e).slice(0,200); } }
     // Offene Kundenaufträge mit GW-Artikeln (Tommy, 30.11.): nur Menge, Auftragsnummer, Status; keine Kundennamen
@@ -1453,8 +1459,42 @@ const EW_ACTIONS = {
     catch(e){ soErr=String(e.message||e).slice(0,200); const P=(b.pids||[]).map(x=>parseInt(x,10)).filter(x=>x>0); if(P.length){ try{ so=[]; for(let i=0;i<P.length;i+=300) so.push(...ewList(await ewCall(c,"GET","/search_read/sale.order.line",{domain:["&",SS,["product_id","in",P.slice(i,i+300)]],fields:SF,limit:5000}))); soErr=""; }catch(e2){ soErr=String(e2.message||e2).slice(0,200); } } }
     const cust=so.map(l=>({pid:t0(l.product_id),pname:nm(l.product_id),qty:Math.max(0,(+l.product_uom_qty||0)-(+l.qty_delivered||0)),so:nm(l.order_id),quot:/draft|sent/.test(l.state)})).filter(x=>x.qty>0&&x.pid);
     const sp=[...new Set(cust.map(x=>x.pid))]; let stock={}; for(let i=0;i<sp.length;i+=300){ try{ for(const x of ewList(await ewCall(c,"GET","/search_read/product.product",{domain:[["id","in",sp.slice(i,i+300)]],fields:["id","qty_available"],limit:300}))) stock[x.id]=+x.qty_available||0; }catch(e){} }
-    return {cust,stock,soErr,po:po.map(x=>({name:x.name,date:String(x.date_order||"").slice(0,10),state:x.state})), rfq:pl.filter(l=>t0(l.product_id)).map(l=>({pid:t0(l.product_id),pname:nm(l.product_id),qty:+l.product_qty||0,po:nm(l.order_id)})),
+    return {cust,stock,soErr,po:po.map(x=>({id:x.id,name:x.name,date:String(x.date_order||"").slice(0,10),state:x.state})), rfq:pl.filter(l=>t0(l.product_id)).map(l=>({pid:t0(l.product_id),pname:nm(l.product_id),qty:+l.product_qty||0,po:nm(l.order_id),poId:t0(l.order_id),lid:l.id})),
       back:mv.map(m=>({pid:t0(m.product_id),pname:nm(m.product_id),qty:Math.max(0,(+m.product_uom_qty||0)-(+m.quantity_done||0)),ref:String(m.reference||""),origin:String(m.origin||""),date:String(m.create_date||m.date||"").slice(0,10)})).filter(x=>x.qty>0&&x.pid),mvErr}; },
+  // vb-v358 (Tommy, 16.12.): Order-Spalte der GW-Liste in die offene GW-Angebotsanfrage eintragen (nur nach Vorschau + Klick).
+  // add: [{pid,qty}] Stück dazu (gleicher Artikel in der Ziel-Anfrage → Zeile erhöhen); set: [{lid,qty}] Zeile kürzen; del: [lid] Zeile löschen.
+  // Nur Anfragen im Entwurf/gesendet werden angefasst, nie bestätigt. Neue Anfrage ohne Einkäufer (user_id leer), damit der etron-Planer (14:00) dieselbe weiter füllt.
+  async gw_po_apply(c,b){ const sup=parseInt(b.supplier,10); if(!(sup>0)) throw new Error("Lieferant Games Workshop fehlt"); const t0=v=>Array.isArray(v)?v[0]:v, OPEN=["draft","sent"];
+    const add=(b.add||[]).map(x=>({pid:parseInt(x.pid,10),qty:Math.round(+x.qty||0)})).filter(x=>x.pid>0&&x.qty>0), set=(b.set||[]).map(x=>({lid:parseInt(x.lid,10),qty:Math.round(+x.qty||0)})).filter(x=>x.lid>0&&x.qty>0), del=(b.del||[]).map(x=>parseInt(x,10)).filter(x=>x>0);
+    const chkLines=async ids=>{ if(!ids.length) return; const L=ewList(await ewCall(c,"GET","/search_read/purchase.order.line",{domain:[["id","in",ids]],fields:["id","order_id"],limit:ids.length+5})); const po=[...new Set(L.map(l=>t0(l.order_id)))];
+      const P=po.length?ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","in",po]],fields:["id","partner_id","state"],limit:po.length+5})):[];
+      for(const id of ids){ const l=L.find(x=>x.id===id), o=l&&P.find(x=>x.id===t0(l.order_id)); if(!o||t0(o.partner_id)!==sup||!OPEN.includes(o.state)) throw new Error("Eine Zeile gehört nicht (mehr) zu einer offenen GW-Angebotsanfrage. Bitte „Bestellung aus etron holen“ und nochmal."); } };
+    await chkLines([...set.map(x=>x.lid),...del]);
+    let poId=parseInt(b.po,10)||0, poName="", created=false; const out={po:null,poName:"",created:false,added:0,raised:0,set:0,del:0,err:[],okP:[],okL:[]};
+    if(add.length){ const pids=[...new Set(add.map(x=>x.pid))];
+      // erst alles lesen, dann anlegen (sonst bleibt bei einem Lesefehler eine leere Anfrage übrig)
+      const pp=ewList(await ewCall(c,"GET","/search_read/product.product",{domain:[["id","in",pids]],fields:["id","product_tmpl_id","uom_id","uom_po_id","display_name"],limit:pids.length+5}));
+      const si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:["&",["partner_id","=",sup],["product_tmpl_id","in",[...new Set(pp.map(x=>t0(x.product_tmpl_id)))]]],fields:["id","product_tmpl_id","product_id","price","sequence"],limit:pids.length*3+5}));
+      if(poId){ const o=ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","=",poId]],fields:["id","name","partner_id","state"],limit:1}))[0]; if(!o||t0(o.partner_id)!==sup||!OPEN.includes(o.state)) throw new Error("Die gewählte Angebotsanfrage ist nicht mehr offen. Bitte „Bestellung aus etron holen“ und nochmal."); poName=o.name; }
+      const have=poId?ewList(await ewCall(c,"GET","/search_read/purchase.order.line",{domain:["&",["order_id","=",poId],["product_id","in",pids]],fields:["id","product_id","product_qty"],limit:pids.length*3+5})):[];
+      if(!poId){ poId=etronIdOf(await ewCall(c,"POST","/create/purchase.order",null,{values:{partner_id:sup,user_id:false}})); if(!poId) throw new Error("etron hat keine Nummer für die neue Angebotsanfrage zurückgegeben"); created=true;
+        try{ poName=String(ewList(await ewCall(c,"GET","/search_read/purchase.order",{domain:[["id","=",poId]],fields:["id","name"],limit:1}))[0]?.name||poId); }catch(e){ poName=String(poId); } }
+      const d=new Date(), z=n=>String(n).padStart(2,"0"), dp=`${d.getUTCFullYear()}-${z(d.getUTCMonth()+1)}-${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}`;
+      for(const x of add){ try{ const h=have.find(l=>t0(l.product_id)===x.pid);
+          if(h){ await ewCall(c,"POST","/call/purchase.order.line/write",null,{ids:[h.id],args:[{product_qty:(+h.product_qty||0)+x.qty}],kwargs:{}}); out.raised++; out.okP.push(x.pid); continue; }
+          const p=pp.find(y=>y.id===x.pid); if(!p) throw new Error("Artikel in etron nicht gefunden");
+          // Menge ist in Stück: Artikel mit eigener Einkaufseinheit (z. B. Packung) nicht anfassen
+          if(t0(p.uom_po_id)&&t0(p.uom_id)&&t0(p.uom_po_id)!==t0(p.uom_id)) throw new Error("Einkaufseinheit ist nicht Stück, bitte von Hand eintragen");
+          const v={order_id:poId,product_id:x.pid,product_qty:x.qty,name:String(p.display_name||x.pid),date_planned:dp}; if(t0(p.uom_po_id)) v.product_uom=t0(p.uom_po_id);
+          const s=si.filter(y=>t0(y.product_tmpl_id)===t0(p.product_tmpl_id)&&(!t0(y.product_id)||t0(y.product_id)===x.pid)).sort((a,b)=>(a.sequence||0)-(b.sequence||0))[0]; if(s&&+s.price>0) v.price_unit=+s.price;
+          await ewCall(c,"POST","/create/purchase.order.line",null,{values:v}); out.added++; out.okP.push(x.pid); }
+        catch(e){ out.err.push(`${String(pp.find(y=>y.id===x.pid)?.display_name||"Artikel "+x.pid).slice(0,60)}: ${String(e.message||e).slice(0,160)}`); } }
+      // nichts angelegt → frisch angelegte leere Anfrage wieder entfernen
+      if(created&&!out.added&&!out.raised){ try{ await ewCall(c,"POST","/call/purchase.order/unlink",null,{ids:[poId],args:[],kwargs:{}}); poId=0; poName=""; created=false; }catch(e){ out.err.push(`leere Anfrage ${poName} bitte in etron löschen`); } } }
+    Object.assign(out,{po:poId||null,poName,created});
+    for(const x of set){ try{ await ewCall(c,"POST","/call/purchase.order.line/write",null,{ids:[x.lid],args:[{product_qty:x.qty}],kwargs:{}}); out.set++; out.okL.push(x.lid); }catch(e){ out.err.push(`Zeile ${x.lid}: ${String(e.message||e).slice(0,160)}`); } }
+    if(del.length){ try{ await ewCall(c,"POST","/call/purchase.order.line/unlink",null,{ids:del,args:[],kwargs:{}}); out.del=del.length; out.okL.push(...del); }catch(e){ out.err.push(`Löschen: ${String(e.message||e).slice(0,160)}`); } }
+    return out; },
   // Asmodee-Preisliste (Tommy, 30.11.): passende etron-Artikel über Lief.-Nr. (Einkaufszeile), Herstellercode oder EAN lesen
   async asm_prices(c,b){ const sup=parseInt(b.supplier,10); if(!(sup>0)) throw new Error("Lieferant Asmodee fehlt"); const t0=v=>Array.isArray(v)?v[0]:v, nm=v=>Array.isArray(v)?String(v[1]||""):"";
     const S=[...new Set((b.skus||[]).map(x=>ewStr(x,40)).filter(Boolean))].slice(0,3000), E=[...new Set((b.eans||[]).map(x=>ewStr(x,20)).filter(x=>/^\d{8,14}$/.test(x)))].slice(0,3000);
