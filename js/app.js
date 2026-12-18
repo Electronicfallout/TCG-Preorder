@@ -49,12 +49,14 @@ setInterval(() => { if (staffEl.value && !staffRec()?.pin && Date.now()-lastAct 
 function markStaff(){ const v=staffEl.value.toUpperCase().trim(); const known=Object.values(S.staff||{}); const rec=known.find(m=>m.kuerzel===v);
   const btn=$("#staffbtn"), lab=$("#staffl"); if(btn){ btn.hidden=!known.length; lab.hidden=known.length>0;
     btn.textContent = rec ? `${rec.name} (${rec.kuerzel})` : "Wer bist du?"; btn.classList.toggle("need", !rec); btn.title = rec ? "Klicken, um zu wechseln" : "Bitte deinen Namen auswählen"; }
-  gateStaff(); betaNav();
+  gateStaff(); betaNav(); if(v!==markStaff.last){ markStaff.last=v; monatStaffChanged(); }
   staffEl.classList.toggle("need", !v || (known.length>0 && !rec)); staffEl.title = rec ? `Angemeldet als ${rec.name}` : (v && known.length ? "Kürzel nicht angelegt" : ""); }
 staffEl.addEventListener("change", () => { const k=staffEl.value.toUpperCase().trim(); if(staffRec(k)?.pin && k!==keepK()){ staffEl.value=""; sess("vb.staff", null); markStaff(); return askPin(k); } staffEl.value = k; sess("vb.staff", k); markStaff(); });
 staffEl.addEventListener("input", markStaff); $("#staffbtn").onclick=()=>pickStaff(); markStaff();
 const staff = () => staffEl.value.toUpperCase().trim();
 function setStaff(k, keep){ staffEl.value=k||""; sess("vb.staff", k||null); try{ if(keep&&k) localStorage.setItem(KEEP,k); else localStorage.removeItem(KEEP); }catch(e){} touch(); markStaff(); }
+/* Mitarbeiterwechsel/Abmelden: Monatsabschluss sofort sperren (Fable 18.12.) */
+function monatStaffChanged(){ lockMonat(); try{ if(h0()==="monat"&&S.loaded?.o) renderNow(); }catch(e){ /* beim Start ist h0 noch nicht definiert */ } }
 // PIN als Prüfsumme (SHA-256), nie im Klartext gespeichert
 async function pinHash(id, pin){ const b=await crypto.subtle.digest("SHA-256", new TextEncoder().encode("vb-pin|"+id+"|"+pin)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join(""); }
 function askPin(k, done){
@@ -365,12 +367,13 @@ function render(){
   if (typing != null && ae.id) { const el = document.getElementById(ae.id); if (el && el !== ae && /^(INPUT|TEXTAREA)$/.test(el.tagName) && el.value !== typing) el.value = typing; }
 }
 function renderNow(){
+  if(h0()!=="monat") lockMonat(); /* Monatsabschluss beim Verlassen sperren, auch bei frühem return */
   if (S.err) { app.innerHTML = `<div class="note bad">${esc(S.err)}</div>`; return; }
   if (!(S.loaded.p&&S.loaded.c&&S.loaded.o)) return;
   if (!S.skipImport && !Object.keys(S.products).length && !Object.keys(S.orders).length && h0()!=="einstellungen") return renderImport();
   const h=h0();
   const keepFocus = document.activeElement && document.activeElement.id; const sel = keepFocus && document.activeElement.selectionStart;
-  S.waqPage = h.startsWith("produkt-") || h.startsWith("serie-"); betaNav(); if(h!=="monat") lockMonat();
+  S.waqPage = h.startsWith("produkt-") || h.startsWith("serie-"); betaNav();
   try{ const nk=document.querySelector('#nav a[data-v="kunden"]'); if(nk){ const nd=Object.values(S.customers).filter(c=>dupesOf(c).length).length; nk.innerHTML=`Kunden${nd?` <span class="pill s-Warteliste" title="${nd} Kunden sehen nach Dublette aus (Name, etron-Nr., Telefon oder E-Mail)" style="font-size:11px;padding:0 6px">${nd}</span>`:""}`; } }catch(e){}
   if (h.startsWith("produkt-")) renderProduct(h.slice(8));
   else if (h.startsWith("kunde-")) renderCustomer(h.slice(6));
