@@ -137,9 +137,9 @@ export function renderMonat(app, X) {
   if (!M.unlocked) {
     app.innerHTML = `<div class="panel" style="max-width:420px"><h1>Monatsabschluss</h1><p class="muted">Bitte PIN nochmals eingeben.</p><form id="mm-pf" class="row"><input type="password" id="mm-pin" inputmode="numeric" autocomplete="off" placeholder="PIN" style="width:140px"><button class="pri" ${M.pinBusy ? "disabled" : ""}>Öffnen</button></form><p class="bad" id="mm-perr" hidden>PIN falsch.</p></div>`;
     const pin = document.getElementById("mm-pin"); pin.focus();
-    document.getElementById("mm-pf").onsubmit = async e => { e.preventDefault(); if (M.pinBusy) return; M.pinBusy = true;
+    document.getElementById("mm-pf").onsubmit = async e => { e.preventDefault(); if (M.pinBusy) return; M.pinBusy = true; const g0 = M.gen;
       const ok = await X.checkPin(String(pin.value || "").trim()).catch(() => false); M.pinBusy = false;
-      if (!X.isPage()) return; if (ok && X.isBoss()) { M.unlocked = true; X.rerender(); } else { pin.value = ""; pin.focus(); const pe = document.getElementById("mm-perr"); if (pe) pe.hidden = false; } };
+      if (!X.isPage() || g0 !== M.gen) return; if (ok && X.isBoss()) { M.unlocked = true; X.rerender(); } else { pin.value = ""; pin.focus(); const pe = document.getElementById("mm-perr"); if (pe) pe.hidden = false; } };
     return;
   }
   if (!M.month) { const d = new Date(), y = d.getMonth() ? d.getFullYear() : d.getFullYear() - 1, mo = d.getMonth() || 12; M.month = `${y}-${String(mo).padStart(2, "0")}`; }
@@ -203,7 +203,7 @@ export function renderMonat(app, X) {
 
 async function load(X) {
   if (M.busy || !M.unlocked || !X.isBoss()) return; const gen = M.gen; M.busy = true; M.err = ""; M.prog = "Verbinde …"; X.rerender();
-  const prog = t => { M.prog = t; const el = document.getElementById("mm-prog"); if (el) el.textContent = t; };
+  const prog = t => { if (gen !== M.gen) return; M.prog = t; const el = document.getElementById("mm-prog"); if (el) el.textContent = t; };
   try {
     const c = await X.ewCfg(), ym = M.month;
     const call = (m, p) => X.ewCall(c, "GET", "/search_read/" + m, p).then(X.ewList);
@@ -213,7 +213,7 @@ async function load(X) {
     const lines = []; let last = 0;
     for (let i = 0; i < 500; i++) {
       const r = await call("account.move.line", { domain: [...dom, ["id", ">", last]], fields, limit: 2000, order: "id" });
-      lines.push(...r); prog(`Buchungszeilen: ${lines.length}`);
+      if (gen !== M.gen) return; lines.push(...r); prog(`Buchungszeilen: ${lines.length}`);
       if (r.length < 2000) break; const nl = Math.max(...r.map(x => +x.id || 0)); if (nl <= last) break; last = nl;
     }
     if (gen !== M.gen) return;
