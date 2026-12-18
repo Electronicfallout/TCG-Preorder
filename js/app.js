@@ -5,7 +5,7 @@ import { SyncDoc, DATA_PATH, emptyData, now, stable, clone, merge } from './stor
 import { APP_VERSION } from './version.js';
 import { renderVerkauf } from './verkauf.js';
 import { renderKosten } from './kosten.js';
-import { renderMonat } from './monat.js';
+import { renderMonat, lockMonat } from './monat.js';
 import { renderCardmarket } from './cardmarket.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
@@ -370,7 +370,7 @@ function renderNow(){
   if (!S.skipImport && !Object.keys(S.products).length && !Object.keys(S.orders).length && h0()!=="einstellungen") return renderImport();
   const h=h0();
   const keepFocus = document.activeElement && document.activeElement.id; const sel = keepFocus && document.activeElement.selectionStart;
-  S.waqPage = h.startsWith("produkt-") || h.startsWith("serie-"); betaNav();
+  S.waqPage = h.startsWith("produkt-") || h.startsWith("serie-"); betaNav(); if(h!=="monat") lockMonat();
   try{ const nk=document.querySelector('#nav a[data-v="kunden"]'); if(nk){ const nd=Object.values(S.customers).filter(c=>dupesOf(c).length).length; nk.innerHTML=`Kunden${nd?` <span class="pill s-Warteliste" title="${nd} Kunden sehen nach Dublette aus (Name, etron-Nr., Telefon oder E-Mail)" style="font-size:11px;padding:0 6px">${nd}</span>`:""}`; } }catch(e){}
   if (h.startsWith("produkt-")) renderProduct(h.slice(8));
   else if (h.startsWith("kunde-")) renderCustomer(h.slice(6));
@@ -932,7 +932,7 @@ const VK_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
 // Kosten-Check (js/kosten.js, Tommy 06.12.): nur lesend, warum der Kostenpreis nach Zubuchungen gleich bleibt
 const KO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="kosten") render(); } };
 // Monatsabschluss (js/monat.js, Tommy 18.12.): nur lesend, gleiche Helfer
-const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); } };
+const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); }, isBoss:()=>isAdmin(), isPage:()=>h0()==="monat", checkPin:async v=>{ const m=staffRec(); return !!(isAdmin()&&m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); } };
 // Cardmarket (js/cardmarket.js, Tommy 11.12.): Hersteller-Link prüfen, Preisabgleich AT/DE. Cardmarket-API nur lesend; VK setzen nur mit PIN (Tommy).
 const CM_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cardmarket") render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), isBoss:()=>typeof isAdmin==="function"?!!isAdmin():!!staffRec()?.pin, checkPin:async v=>{ const m=staffRec(); return !!(m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); }, isPage:()=>h0()==="cardmarket", staffName:()=>staffName(), config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set") };
 // Doppelte etron-Kunden (js/etkunden.js, Tommy 11.12.): Liste + Knopf „Zusammenführen“ (nur Tommy, vb-v342) über den etron-Assistenten.
@@ -3047,7 +3047,8 @@ function betaNav(){ try{ const nav=document.querySelector("#nav"); if(!nav) retu
   if(can("art")&&!a){ a=document.createElement("a"); a.href="#etartikel"; a.dataset.v="etartikel"; a.textContent="Artikel anlegen"; em.insertBefore(a, em.firstChild); }
   if(!can("art")&&a){ a.remove(); a=null; if(h0().startsWith("etartikel")) render(); }
   let g=nav.querySelector('a[data-v="gw"]'); if(can("gw")&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; if(a) a.after(g); else em.insertBefore(g, em.firstChild); }
-  if(!can("gw")&&g){ g.remove(); if(h0()==="gw") render(); } }catch(e){} }
+  if(!can("gw")&&g){ g.remove(); if(h0()==="gw") render(); }
+  /* Monatsabschluss nur für Tommy mit PIN (18.12.) */ const mo=nav.querySelector('a[data-v="monat"]'); if(mo) mo.hidden=!isAdmin(); }catch(e){} }
 document.addEventListener("click", e => { const b=e.target.closest?.("[data-hash]"); if(b){ e.preventDefault(); location.hash=b.dataset.hash; } });
 function betaPanel(){ return ""; /* vb-v326: Beta-Schalter entfällt, Freigabe über die Rechte je Mitarbeiter */
   return `<div class="panel"><h2>Beta-Funktionen <span class="pill s-Warteliste">nur TU</span></h2>
