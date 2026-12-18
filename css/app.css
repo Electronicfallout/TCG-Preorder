@@ -199,3 +199,23 @@ details.artset[open] .artsum,details.artset[open] .artsum-chg{display:none}
 /* Doppelte etron-Kunden (vb-v336) */
 tr.etd-keep td{background:rgba(34,197,94,.10)}
 td.etd-diff,tr.etd-keep td.etd-diff{background:rgba(234,179,8,.22)}
+/* vb-v366: Artikelanlage aufgeräumt (Tommy 18.12.: Display-Ansicht unübersichtlich) */
+#art-f label.row{display:flex;flex-direction:row;align-items:center;gap:6px;font-weight:500;color:var(--fg)}
+#art-f .selrow{flex-direction:column;align-items:stretch;gap:3px}
+#art-f .selrow>input{width:100%!important}
+#art-f .selrow>select,#art-f select{width:100%;min-width:0}
+.artgot{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:4px}
+.artchip{display:inline-block;padding:1px 8px;border-radius:10px;background:rgba(26,127,55,.15);color:var(--fg);font-size:12px}
+.artnotes{display:block}
+.artdisp{margin:10px 0}
+.artdisp-sub{margin:6px 0 8px}
+.artcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.artcard{border:1px solid var(--line,#888);border-radius:8px;padding:8px 10px;background:var(--surface2)}
+.artcard h4{margin:0 0 6px}
+.artcard-m,.artcard-v{margin:6px 0 0}
+.artfh{margin:12px 0 4px;font-size:15px}
+.artfs{margin:10px 0 4px}
+.artfs .artfg{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
+.artfs .artfg>.wide{grid-column:span 2}
+.artfs .artfg>#art-mktbox{grid-column:1/-1}
+@media (max-width:800px){.artfs .artfg{grid-template-columns:repeat(2,minmax(0,1fr))}}
