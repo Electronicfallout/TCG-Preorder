@@ -1032,6 +1032,13 @@ async function ewXbcFind(c,X,eans){ const ids=new Set(); if(!X||!eans.length) re
 async function ewXbcAdd(c,X,pid,cur,ean){ if(!X||!ean||(cur||[]).includes(ean)) return null; if(X.type==="one2many") return {[X.f]:[[0,0,{[X.sub]:ean}]]};
   if(X.type==="many2many"){ const r=await ewCall(c,"POST",`/create/${X.rel}`,null,{values:{[X.sub]:ean}}); const id=typeof r==="number"?r:(r?.id??r?.result??(Array.isArray(r)?r[0]:null)); return id?{[X.f]:[[4,id]]}:null; }
   return {[X.f]:[...(cur||[]),ean].join(", ")}; }
+// vb-v376 (Tommy, 18.12.): US-EAN mit führender 0 (13-stellig, z. B. Exploding Kittens, Fantasy Flight 0841333) → Barcode 12-stellig (der Scanner liest beim Zubuchen nur 12 Stellen),
+// die 0-Form zusätzlich unter „Zusätzliche Barcodes“. Gilt nur für Neuanlagen und leere Barcodes; vorhandene Barcodes bleiben unverändert.
+const ewEan12 = e => { const s=ewStr(e,20); return /^0\d{12}$/.test(s)?{bc:s.slice(1),zero:s}:{bc:s,zero:""}; };
+const ewGtinEq = (a,b) => { const z=x=>{ const t=String(x||"").trim(); return /^\d+$/.test(t)?t.replace(/^0+/,""):""; }; return !!z(a)&&z(a)===z(b); };
+async function ewXbcZero(c,pid,zero){ if(!pid||!zero) return ""; try{ const X=await ewXbc(c); if(!X) return `Zusatz-Barcode ${zero} nicht gesetzt (Feld in etron nicht erkannt oder nicht lesbar)`; const cur=(await ewXbcGet(c,X,[pid]))[pid]||[]; if(cur.includes(zero)) return "";
+    const w=await ewXbcAdd(c,X,pid,cur,zero); if(!w) return `Zusatz-Barcode ${zero} nicht gesetzt`; await ewCall(c,"POST","/call/product.product/write",null,{ids:[pid],args:[w],kwargs:{}}); return `Barcode 12-stellig, ${zero} als zusätzlicher Barcode`; }
+  catch(e){ return `Zusatz-Barcode ${zero} nicht gesetzt: `+String(e.message||e).slice(0,80); } }
 async function ewKindOf(c,tid){ const kind={}; try{ const fg=await ewCall(c,"POST","/call/product.template/fields_get",null,{args:[],kwargs:{attributes:["string","type","readonly"]}}); const F=fg?.result??fg;
     const ks=Object.entries(F||{}).filter(([k,x])=>x.type==="selection"&&!x.readonly&&(/produktart|artikelart|product type/i.test(x.string||"")||["detailed_type","type"].includes(k))).map(([k])=>k).slice(0,6);
     if(ks.length){ const tv=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:[["id","=",tid]],fields:ks,limit:1}))[0]||{}; for(const k of ks) if(tv[k]!=null&&tv[k]!==false) kind[k]=tv[k]; } }catch(e){} return kind; }
@@ -1313,7 +1320,7 @@ const EW_ACTIONS = {
     const cmp=(k,field,val,lab,same)=>{ if(val==null||val==="") return; const cur=t[field]; if(empty(cur)) return opt(k,lab+" ergänzen","",val,{[field]:val},true);
       if(!(same?same(cur,val):String(cur).trim()===String(val).trim())) opt(k,lab+" abweichend",cur,val,{[field]:val},false); };
     cmp("name","name",ewStr(b.name,200),"Name");
-    if(/^\d{8,14}$/.test(ewStr(b.ean))) cmp("ean","barcode",ewStr(b.ean),"Barcode");
+    const E12=ewEan12(b.ean); if(/^\d{8,14}$/.test(E12.bc)) cmp("ean","barcode",E12.bc,"Barcode",ewGtinEq); /* vb-v376: mit/ohne führende 0 = gleich, vorhandener Barcode bleibt */
     if(num(b.vk)!=null){ if(!t.list_price) opt("vk","Verkaufspreis ergänzen","",money(num(b.vk)),{list_price:num(b.vk)},true); else if(Math.abs(t.list_price-num(b.vk))>=0.005) opt("vk","Verkaufspreis abweichend",money(t.list_price),money(num(b.vk)),{list_price:num(b.vk)},false); }
     // Kosten (Einstandspreis) nur ergänzen, wenn leer: ein abweichender Wert kommt aus den Zubuchungen und wird nicht überschrieben
     const net=num(b.ek)!=null?num(b.ek):(num(b.ekList)!=null?Math.round(num(b.ekList)*(100-(num(b.disc)||0)))/100:null); if(net!=null&&!t.standard_price) opt("cost","Kosten ergänzen","",money(net),{standard_price:net},true);
@@ -1378,6 +1385,7 @@ const EW_ACTIONS = {
     if(Object.keys(v).length){ try{ await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[v],kwargs:{}}); }
       catch(e){ /* vb-v311: Bild unlesbar → ohne Bild nochmal, Rest trotzdem übernehmen */ if(!v.image_1920||!/bild|image/i.test(String(e.message||e))) throw e; delete v.image_1920; const il=ch.findIndex(x=>/Hauptbild/.test(x)); if(il>=0) ch.splice(il,1); skip.push("Hauptbild: von etron nicht lesbar"); if(Object.keys(v).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[v],kwargs:{}}); } }
     for(const [sid,w] of sels) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[sid],args:[w],kwargs:{}});
+    if(E12.zero&&chosen.some(o=>o.k==="ean")){ const m=await ewXbcZero(c,pid,E12.zero); if(/^Barcode 12/.test(m)) ch.push(m); else if(m) skip.push(m); } /* vb-v376 */
     if(mainO){ try{ const ls=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_tmpl_id","=",tid]],fields:["id","partner_id","sequence"],limit:30})).sort((x,y)=>(x.sequence||0)-(y.sequence||0)||x.id-y.id);
         const mine=l=>t0(l.partner_id)===mainO.sup, ord=[...ls.filter(mine),...ls.filter(l=>!mine(l))];
         if(!ls.some(mine)) skip.push("Hauptlieferant: keine Einkaufszeile des Lieferanten (bitte „Lieferantenzeile dazu“ mit anhaken)");
@@ -1416,7 +1424,7 @@ const EW_ACTIONS = {
     return {rows,by:b._by,total:T.length}; },
   async art_create(c,b){ const name=ewStr(b.name,200); if(!name) throw new Error("Name fehlt"); const id=x=>parseInt(x,10)>0?parseInt(x,10):null, num=x=>typeof x==="number"&&isFinite(x)&&x>=0?x:null;
     const v={name,sale_ok:true,purchase_ok:true,detailed_type:["product","consu","service"].includes(b.type)?b.type:"product"};
-    if(ewStr(b.code)) v.default_code=ewStr(b.code,60); if(/^\d{8,14}$/.test(ewStr(b.ean))) v.barcode=ewStr(b.ean);
+    const E12=ewEan12(b.ean); if(ewStr(b.code)) v.default_code=ewStr(b.code,60); if(/^\d{8,14}$/.test(E12.bc)) v.barcode=E12.bc;
     if(num(b.vk)!=null) v.list_price=num(b.vk); if(num(b.ek)!=null) v.standard_price=num(b.ek);
     let taxId=id(b.tax); if(taxId){ try{ const all=await ewSaleTaxes(c), t=all.find(x=>x.id===taxId), g=ewTaxGood(all,t); if(t&&g&&g.id!==t.id){ dlog("WARN",`Steuer ${t.name} ist nicht im Preis inbegriffen, nehme ${g.name}`); taxId=g.id; } }catch(e){} }
     if(id(b.categ)) v.categ_id=id(b.categ); if(taxId) v.taxes_id=[[6,0,[taxId]]]; if(id(b.pos)){ v.pos_categ_id=id(b.pos); v.available_in_pos=true; }
@@ -1455,9 +1463,10 @@ const EW_ACTIONS = {
     let gal={n:0,err:""}; if(Array.isArray(b.gallery)&&b.gallery.length){ try{ gal=await EW_ACTIONS.art_gallery(c,{tmpl:tid,images:b.gallery,name}); }catch(e){ gal={n:0,err:String(e.message||e).slice(0,120)}; } }
     /* vb-v363 (Tommy, 17.12.): Nachbestellregel gleich mit anlegen, nur Tommy (TU mit PIN); Fehler bricht die Anlage nicht ab */
     let opMsg=""; if(b.op&&typeof b.op==="object"&&pp[0]?.id){ if((v.detailed_type||v.type)&&(v.detailed_type||v.type)!=="product") opMsg="Nachbestellregel nur bei Lagerartikeln"; else if(!isAdmin()) opMsg="Nachbestellregel nicht angelegt (nur Tommy)"; else { try{ opMsg=(await ewOpSet(c,pp[0].id,tid,id(b.supplier),b.op.min,b.op.max)).txt; }catch(e){ opMsg="Nachbestellregel nicht angelegt: "+String(e.message||e).slice(0,100); } } }
+    const bcMsg=v.barcode&&E12.zero?(pp[0]?.id?await ewXbcZero(c,pp[0].id,E12.zero):`Zusatz-Barcode ${E12.zero} nicht gesetzt (Artikel-ID fehlt)`):""; /* vb-v376: 0-Form als Zusatz-Barcode */
     await ewArtNote(c,tid,"Angelegt",/^Nachbestellregel angelegt/.test(opMsg)?opMsg:"");
     if(b.oos&&fn(M.oos)) await ribbonForNew(WEB_CTX,c,tid); /* Webshop „vorbestellbar“ (Tommy 11.12.) */
-    return {tmpl:tid,id:pp[0]?.id||null,opMsg,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
+    return {tmpl:tid,id:pp[0]?.id||null,opMsg,bcMsg,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
   // GW-Bilder (vb-v203): welche Artikel haben noch kein Bild?
   // GW-Bestellung (Tommy, 30.11.): offene Angebotsanfragen an GW + Rückstandsliste (offene Wareneingänge von GW)
@@ -1554,10 +1563,10 @@ const EW_ACTIONS = {
             if(diff){ opCh=op?(op.active===false?"Regel wieder aktiv, ":"")+`Min. ${op.product_min_qty} → ${x.minq}`:`neue Regel, Min. ${x.minq}`; if(want.route_id) opCh+=", Route Einkaufen"; if(want.supplier_id) opCh+=", Lieferant"; ch.push("Min");
               if(!b.dry){ try{ if(op) await ewCall(c,"POST","/call/stock.warehouse.orderpoint/write",null,{ids:[op.id],args:[want],kwargs:{}}); else await ewCall(c,"POST","/create/stock.warehouse.orderpoint",null,{values:{product_id:x.id,...want}}); }catch(e){ opCh="Fehler: "+String(e.message||e).slice(0,100); } } } } } }
       // EAN geändert (z. B. neue Verpackung) und Lief.-Nr. geändert (z. B. GW-SS-Code): nur anzeigen, schreiben nur mit Haken (setEan/setCode)
-      const xb=XB[p.id]||[], eanCh=!!(x.ean&&String(p.barcode||"")!==x.ean&&!xb.includes(x.ean)); let wp=null; if(eanCh){ ch.push("EAN"); if(x.setEan){ w.barcode=x.ean; if(p.barcode&&X&&!b.dry){ try{ wp=await ewXbcAdd(c,X,p.id,xb,String(p.barcode)); }catch(e){} } if(p.barcode){ const d=new Date(), dd=`${String(d.getDate()).padStart(2,"0")}.${String(d.getMonth()+1).padStart(2,"0")}.${d.getFullYear()}`, old=String(NT[tid]||"").trim(); w.description=(old&&old!=="<p><br></p>"?old:"")+`<p>Alte EAN ${p.barcode} (bis ${dd}, neue EAN ${x.ean})</p>`; } } }
+      const z0=ewEan12(x.ean).zero; if(x.ean) x.ean=ewEan12(x.ean).bc; /* vb-v376: nie mit führender 0 schreiben, 0-Form als Zusatz-Barcode */ const xb=XB[p.id]||[], eanCh=!!(x.ean&&!ewGtinEq(p.barcode,x.ean)&&!xb.some(e=>ewGtinEq(e,x.ean))); let wp=null; if(eanCh){ ch.push("EAN"); if(x.setEan){ w.barcode=x.ean; if(p.barcode&&X&&!b.dry){ try{ wp=await ewXbcAdd(c,X,p.id,xb,String(p.barcode)); }catch(e){} } if(p.barcode){ const d=new Date(), dd=`${String(d.getDate()).padStart(2,"0")}.${String(d.getMonth()+1).padStart(2,"0")}.${d.getFullYear()}`, old=String(NT[tid]||"").trim(); w.description=(old&&old!=="<p><br></p>"?old:"")+`<p>Alte EAN ${p.barcode} (bis ${dd}, neue EAN ${x.ean})</p>`; } } }
       const line=si.find(l=>t0(l.product_tmpl_id)===tid), lw={}; const codeCh=!!(line&&x.code&&line.product_code&&String(line.product_code).trim().toUpperCase()!==x.code.trim().toUpperCase()); if(codeCh){ ch.push("Lief.-Nr."); if(x.setCode) lw.product_code=x.code; } if(line&&x.ekList!=null){ if(Math.abs((line.price||0)-x.ekList)>=0.005) lw.price=x.ekList; if(b.discF&&x.disc!=null&&Math.abs((line.discount||0)-x.disc)>=0.005) lw.discount=x.disc; } else if(line&&x.ek!=null&&Math.abs((line.price||0)-x.ek)>=0.005) lw.price=x.ek; if(line&&x.code&&!line.product_code) lw.product_code=x.code; if(lw.price!=null||lw.discount!=null) ch.push("EK");
       const lineEk=line?Math.round((line.price||0)*(100-(+line.discount||0)))/100:null, newLineEk=x.ekList!=null?Math.round(x.ekList*(100-(x.disc!=null?x.disc:(+line?.discount||0))))/100:x.ek;
-      if(!b.dry){ try{ if(Object.keys(w).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[w],kwargs:{}}); if(Object.keys(lw).length) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[line.id],args:[lw],kwargs:{}}); if(wp) await ewCall(c,"POST","/call/product.product/write",null,{ids:[p.id],args:[wp],kwargs:{}}); }
+      if(!b.dry){ try{ if(Object.keys(w).length) await ewCall(c,"POST","/call/product.template/write",null,{ids:[tid],args:[w],kwargs:{}}); if(Object.keys(lw).length) await ewCall(c,"POST","/call/product.supplierinfo/write",null,{ids:[line.id],args:[lw],kwargs:{}}); if(wp) await ewCall(c,"POST","/call/product.product/write",null,{ids:[p.id],args:[wp],kwargs:{}}); if(w.barcode!=null&&z0) await ewXbcZero(c,p.id,z0); }
         catch(e){ out.push({id:x.id,err:String(e.message||e).slice(0,200)}); continue; }
         const nt=ch.filter(k=>!(k==="VK"||(k==="EAN"&&w.barcode==null)||(k==="Lief.-Nr."&&lw.product_code==null)||(k==="Min"&&/^Fehler/.test(opCh))));
         if(w.list_price!=null) nt.unshift(`VK ${ewEur(p.list_price)} → ${ewEur(w.list_price)}`);
