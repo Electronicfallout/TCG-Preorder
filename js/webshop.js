@@ -171,9 +171,55 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
   finally { WS.busy = false; if (!quiet) X.rerender(); }
 }
 
+// Hängende Webshop-Aufträge (Tommy, 22.12.): Der Kunde hat den Bestellvorgang abgeschlossen (Zahlung „offen“, „autorisiert“
+// oder „erledigt“, z. B. „Bei Abholung bezahlen“), etron hat den Auftrag aber nicht bestätigt. Er bleibt dann „Angebot“ und
+// reserviert nichts (passiert, wenn der Kunde die Bestätigungsseite nicht mehr lädt oder dort ein Fehler kommt).
+// Abgebrochene Warenkörbe (keine Zahlung) und abgebrochene/fehlerhafte Online-Zahlungen zählen nicht.
+// Die App zeigt nur eine Warnung; bestätigen oder stornieren macht Tommy in etron. Gelesen werden nur Nummer, Datum, Betrag.
+export const STUCK_DOMAIN = ["&", "&", ["website_id", "!=", false], ["state", "in", ["draft", "sent"]], ["transaction_ids.state", "in", ["pending", "authorized", "done"]]];
+const WSS = { busy: false, err: "", at: "" };
+// etron liefert UTC („2026-12-02 05:35:40“) → Datum in Ortszeit
+const locDay = d => { const t = new Date(String(d || "").replace(" ", "T") + "Z"); return isNaN(t) ? String(d || "").slice(0, 10) : `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
+const utcAgo = min => new Date(Date.now() - min * 60000).toISOString().slice(0, 19).replace("T", " ");
+export function stuckCfg(X) { return { day: "", list: [], ...(X.config()?.webshopStuck || {}) }; }
+export async function checkStuck(X, { quiet = false } = {}) {
+  if (WSS.busy) return null; WSS.busy = true; WSS.err = ""; if (!quiet) X.rerender();
+  try {
+    const c = await X.ewCfg(); if (!c || !c.key) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
+    // Gerade erst bezahlte Aufträge (etron bestätigt sie Sekunden bis Minuten später) nicht melden
+    const rows = await call(X, c, "sale.order", { domain: ["&", ["date_order", "<", utcAgo(60)], ...STUCK_DOMAIN], fields: ["id", "name", "date_order", "amount_total"], limit: 200 });
+    const list = rows.map(r => ({ id: +r.id, n: String(r.name || ""), d: locDay(r.date_order), a: +r.amount_total || 0 })).sort((a, b) => a.d.localeCompare(b.d) || a.n.localeCompare(b.n));
+    let base = String(c.url || "").trim().replace(/\/+$/, ""); const i = base.indexOf("/api/"); if (i > 0) base = base.slice(0, i);
+    WSS.at = new Date().toLocaleString("de-AT");
+    const v = { day: today(), at: WSS.at, base, list };
+    X.dlog(list.length ? "WARN" : "INFO", `Webshop: ${list.length} hängende Aufträge${list.length ? " (" + list.map(x => x.n).join(", ") + ")" : ""}`);
+    const old = stuckCfg(X);
+    if (old.day !== v.day || JSON.stringify(old.list) !== JSON.stringify(list) || old.base !== base) await X.writeConfig("webshopStuck", v);
+    return v;
+  } catch (e) { WSS.err = String(e.message || e).slice(0, 200); X.dlog("WARN", "Webshop hängende Aufträge: " + WSS.err); return null; }
+  finally { WSS.busy = false; if (!quiet) X.rerender(); }
+}
+// Warnbalken (Produkte-Seite und Einstellungen)
+export function stuckHtml(X, { panel = false } = {}) {
+  const v = stuckCfg(X), esc = X.esc;
+  const L = (Array.isArray(v.list) ? v.list : []).map(o => ({ id: +o?.id || 0, n: String(o?.n || ""), d: String(o?.d || ""), a: +o?.a || 0 }));
+  const at = WSS.at || v.at || v.day || "";
+  const link = o => v.base ? `<a href="${esc(v.base)}/web#id=${+o.id}&model=sale.order&view_type=form" target="_blank" rel="noopener">${esc(o.n)}</a>` : esc(o.n);
+  const eur = a => a.toLocaleString("de-AT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+  const btn = X.canEdit() ? ` <button id="ws-stuck" class="sm" ${WSS.busy ? "disabled" : ""}>Jetzt prüfen</button>` : "";
+  if (!L.length) return panel ? `<p class="muted">Hängende Webshop-Aufträge: ${v.day ? `keine (geprüft ${esc(at)})` : "noch nicht geprüft"}${WSS.busy ? " · läuft …" : ""}${btn}</p>${WSS.err ? `<div class="note bad">${esc(WSS.err)}</div>` : ""}` : "";
+  return `<div class="note bad" style="margin:8px 0"><b>⚠ ${L.length === 1 ? "1 Webshop-Auftrag hängt" : L.length + " Webshop-Aufträge hängen"} als Angebot</b> (Kunde hat fertig bestellt und eine Zahlungsart gewählt, der Auftrag ist aber nicht bestätigt, nichts ist reserviert). Bitte in etron bestätigen oder stornieren:
+    ${L.map(o => `<div>• ${link(o)} vom ${esc(o.d.split("-").reverse().join("."))}, ${esc(eur(o.a))}</div>`).join("")}
+    <div class="muted" style="margin-top:4px">Geprüft ${esc(at)}${WSS.busy ? " · läuft …" : ""}${btn}</div>${WSS.err ? `<div>${esc(WSS.err)}</div>` : ""}</div>`;
+}
+
 // Einmal am Tag automatisch (auf dem ersten PC, der die App öffnet)
 export function webshopDaily(X) {
-  try { const cfg = wsCfg(X); if (!cfg.on || cfg.last === today() || !X.etronOn()) return; syncWebshop(X, { quiet: true }); } catch (e) {}
+  try {
+    if (!X.etronOn()) return;
+    const cfg = wsCfg(X); if (cfg.on && cfg.last !== today()) syncWebshop(X, { quiet: true });
+    if (stuckCfg(X).day !== today()) checkStuck(X, { quiet: true });
+  } catch (e) {}
 }
 
 // Nach der Artikelanlage: Artikel mit „Verkauf fortsetzen“ bekommt gleich das Band (Fehler nur ins Log)
@@ -201,6 +247,7 @@ export function webshopPanel(X) {
       <li>Artikel aus den Kategorien unten, die ausverkauft und beim Händler bestellt sind: Die App setzt „Verkauf fortsetzen“ selbst und nimmt es nach dem Wareneingang wieder weg.</li></ul>
     <p class="muted">Außerdem sortiert der Abgleich die Webshop-Kategorien alphabetisch, jede Ebene für sich. Neue Kategorien sind spätestens am nächsten Tag richtig einsortiert.</p>
     <p class="muted">Läuft einmal täglich automatisch beim Öffnen der App${cfg.last ? ` (zuletzt ${esc(cfg.last.split("-").reverse().join("."))})` : ""}. Kommt Ware rein, zeigt der Shop sofort grün „lagernd“ (Vorbestellartikel ab dem nächsten Abgleich in der Liste; auf der Produktseite zeigen Vorbestellartikel „vorbestellbar“, solange sie in etron als Vorbestellung markiert sind).</p>
+    ${stuckHtml(X, { panel: true })}
     <div class="row" style="gap:6px;flex-wrap:wrap"><b>Kategorien:</b> ${catsHtml} ${add}</div>
     ${WS.catsErr ? `<div class="note bad">${esc(WS.catsErr)}</div>` : ""}
     <div class="row" style="margin-top:8px"><button id="ws-dry" ${WS.busy ? "disabled" : ""}>Vorschau</button>${canEdit ? `<button id="ws-run" class="pri" ${WS.busy ? "disabled" : ""}>Jetzt abgleichen</button>` : ""}
@@ -213,6 +260,7 @@ export function bindWebshop(X) {
   const save = async v => { await X.writeConfig("webshop", { ...wsCfg(X), ...v }); X.rerender(); };
   $("#ws-dry").onclick = () => { if (!X.etronOn()) return X.toast("etron ist nicht verbunden (Erweiterung)."); syncWebshop(X, { dry: true }); };
   if ($("#ws-run")) $("#ws-run").onclick = () => { if (!X.etronOn()) return X.toast("etron ist nicht verbunden (Erweiterung)."); syncWebshop(X).then(r => r && X.toast(`Webshop abgeglichen: ${r.done} Artikel geändert`)); };
+  if ($("#ws-stuck")) $("#ws-stuck").onclick = () => { if (!X.etronOn()) return X.toast("etron ist nicht verbunden (Erweiterung)."); checkStuck(X); };
   if ($("#ws-on")) $("#ws-on").onchange = e => save({ on: e.target.checked });
   if ($("#ws-cats")) $("#ws-cats").onclick = async () => { WS.catsErr = ""; try { const c = await X.ewCfg(); const all = await loadCats(X, c); const cfg = wsCfg(X);
     if (!Array.isArray(cfg.cats)) { const ids = await catIds(X, c, cfg); await save({ cats: all.filter(k => ids.includes(k.id)).map(k => ({ id: k.id, full: k.full })) }); } else X.rerender(); } catch (e) { WS.catsErr = "Kategorien nicht lesbar: " + String(e.message || e).slice(0, 160); X.rerender(); } };
