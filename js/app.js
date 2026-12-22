@@ -5,12 +5,12 @@ import { SyncDoc, DATA_PATH, emptyData, now, stable, clone, merge } from './stor
 import { APP_VERSION } from './version.js';
 import { renderVerkauf } from './verkauf.js';
 import { renderKosten } from './kosten.js';
-import { renderMonat } from './monat.js';
+import { renderMonat, lockMonat } from './monat.js';
 import { renderCardmarket } from './cardmarket.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
-import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew } from './webshop.js';
+import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew, stuckHtml, checkStuck } from './webshop.js';
 import { ART, HEO_URL, CG_ERR, cgParse, cgVkRows, cgLoad, bsParse, bsRowsAll, bsLoad, artBoosterName, artLoadLists, renderArtikel, artLink, artCountryCode, artMfrObj, artAutoOn, artAutoRun, artPubGuess, mktApp, artListSet } from './artikel.js';
 
 const STATUSES = ["Offen","Zugeteilt","Auftrag angelegt","Abgeholt","Warteliste","Storniert"];
@@ -49,12 +49,14 @@ setInterval(() => { if (staffEl.value && !staffRec()?.pin && Date.now()-lastAct 
 function markStaff(){ const v=staffEl.value.toUpperCase().trim(); const known=Object.values(S.staff||{}); const rec=known.find(m=>m.kuerzel===v);
   const btn=$("#staffbtn"), lab=$("#staffl"); if(btn){ btn.hidden=!known.length; lab.hidden=known.length>0;
     btn.textContent = rec ? `${rec.name} (${rec.kuerzel})` : "Wer bist du?"; btn.classList.toggle("need", !rec); btn.title = rec ? "Klicken, um zu wechseln" : "Bitte deinen Namen auswählen"; }
-  gateStaff(); betaNav();
+  gateStaff(); betaNav(); if(v!==markStaff.last){ markStaff.last=v; monatStaffChanged(); }
   staffEl.classList.toggle("need", !v || (known.length>0 && !rec)); staffEl.title = rec ? `Angemeldet als ${rec.name}` : (v && known.length ? "Kürzel nicht angelegt" : ""); }
 staffEl.addEventListener("change", () => { const k=staffEl.value.toUpperCase().trim(); if(staffRec(k)?.pin && k!==keepK()){ staffEl.value=""; sess("vb.staff", null); markStaff(); return askPin(k); } staffEl.value = k; sess("vb.staff", k); markStaff(); });
 staffEl.addEventListener("input", markStaff); $("#staffbtn").onclick=()=>pickStaff(); markStaff();
 const staff = () => staffEl.value.toUpperCase().trim();
 function setStaff(k, keep){ staffEl.value=k||""; sess("vb.staff", k||null); try{ if(keep&&k) localStorage.setItem(KEEP,k); else localStorage.removeItem(KEEP); }catch(e){} touch(); markStaff(); }
+/* Mitarbeiterwechsel/Abmelden: Monatsabschluss sofort sperren (Fable 18.12.) */
+function monatStaffChanged(){ lockMonat(); try{ if(h0()==="monat"&&S.loaded?.o) renderNow(); }catch(e){ /* beim Start ist h0 noch nicht definiert */ } }
 // PIN als Prüfsumme (SHA-256), nie im Klartext gespeichert
 async function pinHash(id, pin){ const b=await crypto.subtle.digest("SHA-256", new TextEncoder().encode("vb-pin|"+id+"|"+pin)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join(""); }
 function askPin(k, done){
@@ -365,6 +367,7 @@ function render(){
   if (typing != null && ae.id) { const el = document.getElementById(ae.id); if (el && el !== ae && /^(INPUT|TEXTAREA)$/.test(el.tagName) && el.value !== typing) el.value = typing; }
 }
 function renderNow(){
+  if(h0()!=="monat") lockMonat(); /* Monatsabschluss beim Verlassen sperren, auch bei frühem return */
   if (S.err) { app.innerHTML = `<div class="note bad">${esc(S.err)}</div>`; return; }
   if (!(S.loaded.p&&S.loaded.c&&S.loaded.o)) return;
   if (!S.skipImport && !Object.keys(S.products).length && !Object.keys(S.orders).length && h0()!=="einstellungen") return renderImport();
@@ -427,6 +430,7 @@ function renderProducts(){
   const tot = ps.reduce((a,p)=>{const s=stats(p);a.pre+=s.pre;a.open+=s.open;a.over+=s.over?1:0;a.wait+=s.wait;return a},{pre:0,open:0,over:0,wait:0});
   app.innerHTML = `
   <div class="row spread"><div><h1>Produkte${S.game==="Alle"?"":" · "+esc(S.game)}</h1><p class="sub">Sortiert nach Release. Auf ein Produkt klicken, um Bestellungen zu sehen und zuzuteilen.</p></div></div>
+  ${stuckHtml(WEB_CTX)}
   <div class="tiles">
     <div class="tile"><b>${ps.length}</b><span>Produkte</span></div>
     <div class="tile"><b>${tot.pre}</b><span>Stück vorbestellt</span></div>
@@ -453,6 +457,7 @@ function renderProducts(){
       <button class="pri" ${S.canWrite?"":"disabled"}>Anlegen</button>
     </form><p class="muted">Varianten (Decks, Artworks) als eigenes Produkt anlegen, z. B. „ST45 | Rot“. Dann zählt jede Variante getrennt. Mehrere Produkte in einer gemeinsamen Liste (z. B. zwei Sets am selben Release): erstes Produkt anlegen, dann auf seiner Seite „+ Weiteres Produkt in diese Liste“.</p></div>`;
   $("#pq").oninput = e => { S.pq=e.target.value; render(); };
+  { const sb=$("#ws-stuck"); if(sb) sb.onclick=()=>{ if(!etronOn()) return toast("etron ist nicht verbunden (Erweiterung)."); checkStuck(WEB_CTX); }; }
   const sa=$("#showall"); if(sa) sa.onclick=()=>setGame("Alle");
   $("#parch").onchange = e => { S.parch=e.target.checked; renderProducts(); };
   app.querySelectorAll("tr[data-go]").forEach(tr=>tr.onclick=e=>{ if(e.target.tagName!=="A"&&e.target.tagName!=="INPUT") location.hash=tr.dataset.go; });
@@ -932,7 +937,7 @@ const VK_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
 // Kosten-Check (js/kosten.js, Tommy 06.12.): nur lesend, warum der Kostenpreis nach Zubuchungen gleich bleibt
 const KO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="kosten") render(); } };
 // Monatsabschluss (js/monat.js, Tommy 18.12.): nur lesend, gleiche Helfer
-const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); } };
+const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); }, isBoss:()=>isAdmin(), isPage:()=>h0()==="monat", checkPin:async v=>{ const m=staffRec(); return !!(isAdmin()&&m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); } };
 // Cardmarket (js/cardmarket.js, Tommy 11.12.): Hersteller-Link prüfen, Preisabgleich AT/DE. Cardmarket-API nur lesend; VK setzen nur mit PIN (Tommy).
 const CM_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cardmarket") render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), isBoss:()=>typeof isAdmin==="function"?!!isAdmin():!!staffRec()?.pin, checkPin:async v=>{ const m=staffRec(); return !!(m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); }, isPage:()=>h0()==="cardmarket", staffName:()=>staffName(), config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set") };
 // Doppelte etron-Kunden (js/etkunden.js, Tommy 11.12.): Liste + Knopf „Zusammenführen“ (nur Tommy, vb-v342) über den etron-Assistenten.
@@ -946,7 +951,7 @@ const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
   extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f) };
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
 // Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
-const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen") render(); } };
+const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen"||h0()==="produkte") render(); } };
 setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,60*60*1000); },15000);
 setTimeout(function abTick(){ try{ if(etronOn()&&!S.desktop&&h0()!=="abholungen") loadPickups(AB_CTX,true); else abBadge(AB_CTX); }catch(e){} setTimeout(abTick,30*60*1000); },8000);
 
@@ -1247,24 +1252,24 @@ const EW_ACTIONS = {
   async art_sup_search(c,b){ const q=ewStr(b.q,60); if(q.length<2) return {items:[]};
     return {items:ewList(await ewCall(c,"GET","/search_read/res.partner",{domain:["&",["is_company","=",true],["name","ilike",q]],fields:["id","name"],limit:20,order:"name"})).map(x=>({id:x.id,name:ewStr(x.name,80)}))}; },
   async art_dupes(c,b){ const codes=[...new Set((b.codes||[]).map(x=>ewStr(x,60)).filter(Boolean))].slice(0,600), eans=[...new Set((b.eans||[]).map(x=>ewStr(x,20)).filter(x=>/^\d{8,14}$/.test(x)))].slice(0,300);
-    const F=["id","default_code","barcode","name","active","product_tmpl_id"], A=["active","in",[true,false]], items=[], sup=[];
+    const F=["id","default_code","barcode","name","active","product_tmpl_id","list_price","standard_price"], A=["active","in",[true,false]], items=[], sup=[]; /* vb-v372: VK/EK für die Liste (Tommy 18.12.) */ const pr=p=>({vk:typeof p.list_price==="number"?p.list_price:null,ekEt:typeof p.standard_price==="number"&&p.standard_price>0?p.standard_price:null});
     for(let i=0;i<codes.length;i+=80){ const cc=codes.slice(i,i+80); items.push(...ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,"|",["default_code","in",cc],["default_code","in",cc.map(x=>x.toLowerCase())]],fields:F,limit:400})));
       try{ const si=ewList(await ewCall(c,"GET","/search_read/product.supplierinfo",{domain:[["product_code","in",cc]],fields:["product_code","product_tmpl_id"],limit:400}));
         const tids=[...new Set(si.map(s=>Array.isArray(s.product_tmpl_id)?s.product_tmpl_id[0]:s.product_tmpl_id).filter(Boolean))];
         const pp=tids.length?ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["product_tmpl_id","in",tids]],fields:[...F,"product_tmpl_id"],limit:400})):[];
-        for(const s of si){ const t=Array.isArray(s.product_tmpl_id)?s.product_tmpl_id[0]:s.product_tmpl_id; for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t)) sup.push({supcode:s.product_code,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||"",active:p.active!==false}); } }
+        for(const s of si){ const t=Array.isArray(s.product_tmpl_id)?s.product_tmpl_id[0]:s.product_tmpl_id; for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t)) sup.push({supcode:s.product_code,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||"",active:p.active!==false,...pr(p)}); } }
       catch(e){ dlog("WARN","Lieferanten-Nummern in etron nicht lesbar: "+String(e.message||e).slice(0,160)); } }
     const hf=/^[a-z_][a-z0-9_]{1,60}$/.test(String(b.herst||""))?b.herst:"";
     if(hf) for(let i=0;i<codes.length;i+=80){ const cc=codes.slice(i,i+80); try{
         const tt=ewList(await ewCall(c,"GET","/search_read/product.template",{domain:["&",A,[hf,"in",cc]],fields:["id",hf],limit:400}));
         const pp=tt.length?ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["product_tmpl_id","in",tt.map(t=>t.id)]],fields:[...F,"product_tmpl_id"],limit:400})):[];
-        for(const t of tt) for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t.id)) sup.push({supcode:String(t[hf]||""),herst:true,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||"",active:p.active!==false}); }
+        for(const t of tt) for(const p of pp.filter(p=>(Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id)===t.id)) sup.push({supcode:String(t[hf]||""),herst:true,id:p.id,product_tmpl_id:p.product_tmpl_id,name:ewStr(p.name,120),code:p.default_code||"",barcode:p.barcode||"",active:p.active!==false,...pr(p)}); }
       catch(e){ dlog("WARN","Herstellercode in etron nicht lesbar: "+String(e.message||e).slice(0,160)); } }
     for(let i=0;i<eans.length;i+=80) items.push(...ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["barcode","in",eans.slice(i,i+80)]],fields:F,limit:400})));
     // Zusätzliche Barcodes (Tommy, 09.12.): alte EAN einer Neuauflage findet den Artikel trotzdem
     let XB={}; try{ const X=await ewXbc(c); if(X&&eans.length){ const ids=[...await ewXbcFind(c,X,eans)], have=new Set(items.map(p=>p.id)), miss=ids.filter(id=>!have.has(id)); if(miss.length) items.push(...ewList(await ewCall(c,"GET","/search_read/product.product",{domain:["&",A,["id","in",miss]],fields:F,limit:600}))); if(ids.length) XB=await ewXbcGet(c,X,ids); } }catch(e){ dlog("WARN","Zusätzliche Barcodes nicht lesbar: "+String(e.message||e).slice(0,160)); }
     dlog("INFO",`Artikel-Abgleich: ${codes.length} Nummern, ${eans.length} EAN → ${items.length} Treffer, ${sup.length} über Lieferanten-Nr.`);
-    return {items:items.map(p=>({id:p.id,product_tmpl_id:Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id||0,code:p.default_code||"",barcode:p.barcode||"",...(XB[p.id]?.length?{xbc:XB[p.id]}:{}),name:ewStr(p.name,120),active:p.active!==false})),sup,base:ewBase(c).replace(/\/api\/v2$/,"")}; },
+    return {items:items.map(p=>({id:p.id,product_tmpl_id:Array.isArray(p.product_tmpl_id)?p.product_tmpl_id[0]:p.product_tmpl_id||0,code:p.default_code||"",barcode:p.barcode||"",...(XB[p.id]?.length?{xbc:XB[p.id]}:{}),name:ewStr(p.name,120),active:p.active!==false,...pr(p)})),sup,base:ewBase(c).replace(/\/api\/v2$/,"")}; },
   async art_names(c,b){ const A=["active","in",[true,false]], out=[];
     for(const w of (b.names||[]).slice(0,150)){ const ws=(w||[]).map(x=>ewStr(x,40)).filter(Boolean).slice(0,4); if(!ws.length){ out.push([]); continue; }
       const dom=[]; for(let i=0;i<ws.length;i++) dom.push("&"); dom.push(A,...ws.map(x=>["name","ilike",x]));
@@ -3070,7 +3075,8 @@ function betaNav(){ try{ const nav=document.querySelector("#nav"); if(!nav) retu
   if(can("art")&&!a){ a=document.createElement("a"); a.href="#etartikel"; a.dataset.v="etartikel"; a.textContent="Artikel anlegen"; em.insertBefore(a, em.firstChild); }
   if(!can("art")&&a){ a.remove(); a=null; if(h0().startsWith("etartikel")) render(); }
   let g=nav.querySelector('a[data-v="gw"]'); if(can("gw")&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; if(a) a.after(g); else em.insertBefore(g, em.firstChild); }
-  if(!can("gw")&&g){ g.remove(); if(h0()==="gw") render(); } }catch(e){} }
+  if(!can("gw")&&g){ g.remove(); if(h0()==="gw") render(); }
+  /* Monatsabschluss nur für Tommy mit PIN (18.12.) */ const mo=nav.querySelector('a[data-v="monat"]'); if(mo) mo.hidden=!isAdmin(); }catch(e){} }
 document.addEventListener("click", e => { const b=e.target.closest?.("[data-hash]"); if(b){ e.preventDefault(); location.hash=b.dataset.hash; } });
 function betaPanel(){ return ""; /* vb-v326: Beta-Schalter entfällt, Freigabe über die Rechte je Mitarbeiter */
   return `<div class="panel"><h2>Beta-Funktionen <span class="pill s-Warteliste">nur TU</span></h2>

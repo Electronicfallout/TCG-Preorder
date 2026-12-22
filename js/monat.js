@@ -5,7 +5,8 @@
 // Aufbau der Excel = Tommys Vorlage „November 2026.xlsx“ (Tabelle1), gleiche Zellen und Formeln, schlicht ohne Formatierung.
 // Zuordnung (Tommy, 12.12.):
 //  - UST_022 20 % / UST_022 20 % (Sonstige Leistungen) / UST_029 10 %: Haben = Umsatz Netto, Soll = GS & Ret.
-//  - UST_0: Postversand (Artikel „Post Versand“, Kassa-Zeilen auf Konto 4000) → „Versandkosten Post“ (gehört zur Differenzbesteuerung);
+//  - UST_0: Postversand (Zeilen mit Artikel, z. B. „Post Versand“) → „Versandkosten Post“ (gehört zur Differenzbesteuerung);
+//           Kassa-Sammelzeilen ohne Artikel (nicht Pfand) → eigene Zeile 18 „prüfen“, NICHT Post (Tommy 18.12.);
 //           Pfand (Artikel „Pfand“ bzw. Konto 11000 „Pfand verkauft“) → eigene Zeile, nicht in der Differenzbesteuerung.
 //  - Differenzbesteuerung 0 %: Haben = „Differenzbesteuert Etron“ (Einnahmen), Soll = Ankäufe von Privat (Ausgaben). Alle Artikel zählen.
 //  - EU-OSS-Steuern („19.0% DE VAT“ …): nicht im Monatsabschluss (eigene Quartalsabgabe), nur zur Info.
@@ -17,7 +18,7 @@ const idOf = v => Array.isArray(v) ? +v[0] : +v || 0, nameOf = v => Array.isArra
 
 export const GROUPS = {
   u20: "Umsatz 20%", u20s: "Umsatz 20% Sonstige Leistungen", u10: "Umsatz 10%",
-  post: "Versandkosten Post (UST_0)", pfand: "Pfand (UST_0)", diff: "Differenzbesteuerung 0%",
+  post: "Versandkosten Post (UST_0)", pfand: "Pfand (UST_0)", u0k: "UST_0 Kassa ohne Artikel (Konto ≠ Pfand)", diff: "Differenzbesteuerung 0%",
 };
 
 // Steuer einordnen (nach Name, wie in etron: „UST_022 Normalsteuersatz 20%“, „UST_0“, „Differenzbesteuerung 0%“, „19.0% DE VAT“)
@@ -34,8 +35,9 @@ export function taxClass(t) {
   }
   return { k: "other" };
 }
-// UST_0-Zeile: Pfand oder Postversand?
+// UST_0-Zeile: Pfand, Postversand (Artikel) oder Kassa-Sammelzeile ohne Artikel (Tommy 18.12.: die gehört NICHT zur Post)
 export const isPfand = l => /pfand/i.test(nameOf(l.product_id)) || /^\s*11000\b|pfand/i.test(nameOf(l.account_id));
+export const u0Kind = l => isPfand(l) ? "pfand" : idOf(l.product_id) ? "post" : "u0k";
 
 // Auswertung ohne etron-Zugriff (testbar). lines = account.move.line wie von etron, taxes = account.tax.
 export function summarize(lines, taxes) {
@@ -52,9 +54,9 @@ export function summarize(lines, taxes) {
       const t = T.get(id) || { id, name: "Steuer " + id }, c = taxClass(t);
       if (c.k === "oss") { const o = oss[c.land] || (oss[c.land] = { n: 0, soll: 0, haben: 0, name: t.name }); o.n++; o.soll += +l.debit || 0; o.haben += +l.credit || 0; continue; }
       if (c.k === "other") { const o = other[t.name] || (other[t.name] = { n: 0, soll: 0, haben: 0 }); o.n++; o.soll += +l.debit || 0; o.haben += +l.credit || 0; continue; }
-      const k = c.k === "u0" ? (isPfand(l) ? "pfand" : "post") : c.k;
+      const k = c.k === "u0" ? u0Kind(l) : c.k;
       add(k, l);
-      if (k === "post" || k === "pfand" || k === "diff") { const lab = (nameOf(l.product_id) || "(ohne Artikel)") + " · " + (nameOf(l.account_id) || "?"); const d = (det[k] || (det[k] = {}))[lab] || (det[k][lab] = { n: 0, soll: 0, haben: 0 }); d.n++; d.soll += +l.debit || 0; d.haben += +l.credit || 0; }
+      if (k === "post" || k === "pfand" || k === "u0k" || k === "diff") { const lab = (nameOf(l.product_id) || "(ohne Artikel)") + " · " + (nameOf(l.account_id) || "?"); const d = (det[k] || (det[k] = {}))[lab] || (det[k][lab] = { n: 0, soll: 0, haben: 0 }); d.n++; d.soll += +l.debit || 0; d.haben += +l.credit || 0; }
     }
   }
   const rd = o => { for (const v of Object.values(o)) { v.soll = r2(v.soll); v.haben = r2(v.haben); } return o; };
@@ -90,6 +92,7 @@ export function sheetCells(s, m) {
   v("A9", "Umsatz MKM ");
   MKM_ROWS.forEach((t, i) => { v("A" + (10 + i), t); v("B" + (10 + i), num(m.mkm?.[i])); });
   v("A17", "Gesamt"); f("B17", "SUM(B10:B16)");
+  if (G && (val("u0k").soll || val("u0k").haben)) { v("A18", "UST_0 Kassa ohne Artikel (prüfen, nicht in Summe)"); v("B18", val("u0k").soll); v("C18", val("u0k").haben); f("D18", "C18-B18"); }
   v("A19", "Bezeichnung"); v("B19", "Ausgaben"); v("C19", "Bezeichnung"); v("D19", "Einnahmen"); v("E19", "Mit Cardmarket bezahlt");
   AUS_FIX.forEach((t, i) => { v("A" + (20 + i), t); v("B" + (20 + i), num(m.aus?.[i])); });
   v("A23", "Differenzbesteuert Etron"); v("B23", val("diff").soll);
@@ -118,13 +121,27 @@ export function preview(C) {
   const out = {}; for (const a of Object.keys(C)) if (C[a].f) out[a] = r2(dv(a)); return out;
 }
 
-const M = { month: "", busy: false, prog: "", err: "", res: null, at: "", m: { exp: "", expGs: "", mkm: [], aus: [], ank: Array.from({ length: 4 }, () => ({ t: "", b: "" })), mkb: Array.from({ length: 2 }, () => ({ t: "", e: "", v: "" })) } };
+const M = { gen: 0, unlocked: false, pinBusy: false, posArt: null, posErr: "", month: "", busy: false, prog: "", err: "", res: null, at: "", m: null };
 const MONTHS = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 const monthName = ym => { const [y, mo] = ym.split("-").map(Number); return `${MONTHS[mo - 1]} ${y}`; };
 const lastDay = ym => { const [y, mo] = ym.split("-").map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 
+const freshInputs = () => ({ exp: "", expGs: "", mkm: [], aus: [], ank: Array.from({ length: 4 }, () => ({ t: "", b: "" })), mkb: Array.from({ length: 2 }, () => ({ t: "", e: "", v: "" })) });
+// Tommy 18.12.: nur Tommy, PIN bei jedem Öffnen. Beim Verlassen der Seite alles vergessen und wieder sperren.
+export function lockMonat() { M.gen++; M.unlocked = false; M.busy = false; M.res = null; M.posArt = null; M.posErr = ""; M.err = ""; M.prog = ""; M.m = freshInputs(); }
+
 export function renderMonat(app, X) {
   const { esc } = X;
+  if (!M.m) M.m = freshInputs();
+  if (!X.isBoss()) { lockMonat(); app.innerHTML = `<div class="panel"><h1>Monatsabschluss</h1><p class="bad">Nur für Tommy (mit PIN angemeldet).</p></div>`; return; }
+  if (!M.unlocked) {
+    app.innerHTML = `<div class="panel" style="max-width:420px"><h1>Monatsabschluss</h1><p class="muted">Bitte PIN nochmals eingeben.</p><form id="mm-pf" class="row"><input type="password" id="mm-pin" inputmode="numeric" autocomplete="off" placeholder="PIN" style="width:140px"><button class="pri" ${M.pinBusy ? "disabled" : ""}>Öffnen</button></form><p class="bad" id="mm-perr" hidden>PIN falsch.</p></div>`;
+    const pin = document.getElementById("mm-pin"); pin.focus();
+    document.getElementById("mm-pf").onsubmit = async e => { e.preventDefault(); if (M.pinBusy) return; M.pinBusy = true; const g0 = M.gen;
+      const ok = await X.checkPin(String(pin.value || "").trim()).catch(() => false); M.pinBusy = false;
+      if (!X.isPage() || g0 !== M.gen) return; if (ok && X.isBoss()) { M.unlocked = true; X.rerender(); } else { pin.value = ""; pin.focus(); const pe = document.getElementById("mm-perr"); if (pe) pe.hidden = false; } };
+    return;
+  }
   if (!M.month) { const d = new Date(), y = d.getMonth() ? d.getFullYear() : d.getFullYear() - 1, mo = d.getMonth() || 12; M.month = `${y}-${String(mo).padStart(2, "0")}`; }
   if (!X.etronOn()) {
     app.innerHTML = `<div class="panel"><h1>Monatsabschluss</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`;
@@ -136,8 +153,9 @@ export function renderMonat(app, X) {
   const txt = (id, val, ph = "", w = 240) => `<input data-mm="${id}" id="mm-${id.replace(/\./g, "-")}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" style="width:${w}px">`;
   const gRow = k => { const g = s?.G[k]; return `<tr><td>${esc(GROUPS[k])}</td><td style="text-align:right">${g ? g.n : ""}</td><td style="text-align:right">${g ? money(g.soll) : ""}</td><td style="text-align:right">${g ? money(g.haben) : ""}</td></tr>`; };
   const detT = k => { const d = s?.det[k]; if (!d || !Object.keys(d).length) return ""; return `<details style="margin-top:6px"><summary class="muted">${esc(GROUPS[k])}: nach Artikel und Konto</summary><table><tr><th>Artikel · Konto</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(d).sort((a, b) => b[1].haben - a[1].haben).map(([lab, x]) => `<tr><td>${esc(lab)}</td><td style="text-align:right">${x.n}</td><td style="text-align:right">${money(x.soll)}</td><td style="text-align:right">${money(x.haben)}</td></tr>`).join("")}</table></details>`; };
+  const posT = () => M.posErr ? `<p class="muted">Kassenartikel mit UST_0 nicht lesbar: ${esc(M.posErr)}</p>` : M.posArt && M.posArt.length ? `<details style="margin-top:6px" open><summary class="muted">Kassa: welche Artikel wurden mit UST_0 verkauft (aus den Kassenaufträgen, netto)</summary><table><tr><th>Artikel</th><th>Menge</th><th>Netto</th></tr>${M.posArt.map(x => `<tr><td>${esc(x.name)}</td><td style="text-align:right">${money(x.qty).replace(/,00$/, "")}</td><td style="text-align:right">${money(x.sum)}</td></tr>`).join("")}</table></details>` : "";
   const L = (lab, a) => `<tr><td>${esc(lab)}</td><td style="text-align:right"><b>${money(cv(a))}</b></td></tr>`;
-  const resT = () => `${L("Umsatz 20% (netto nach GS & Ret)", "D3")}${L("Umsatz 20% Sonstige Leistungen", "D4")}${L("Umsatz 10%", "D5")}${L("Export 0%", "D2")}${L("Differenzbesteuerung (Einnahmen)", "D6")}${L("Gesamt Netto", "D7")}${L("Pfand-Gewinn (eigene Zeile)", "D8")}${L("Umsatz MKM gesamt", "B17")}${L("Ausgaben Differenzbesteuerung", "B37")}${L("Brutto Gewinn Differenzbesteuerung", "D38")}${L("Netto Gewinn", "D39")}${L("20% MwSt", "D40")}`;
+  const resT = () => `${L("Umsatz 20% (netto nach GS & Ret)", "D3")}${L("Umsatz 20% Sonstige Leistungen", "D4")}${L("Umsatz 10%", "D5")}${L("Export 0%", "D2")}${L("Differenzbesteuerung (Einnahmen)", "D6")}${L("Gesamt Netto", "D7")}${L("Pfand-Gewinn (eigene Zeile)", "D8")}${C.D18 ? L("UST_0 Kassa ohne Artikel (prüfen)", "D18") : ""}${L("Umsatz MKM gesamt", "B17")}${L("Ausgaben Differenzbesteuerung", "B37")}${L("Brutto Gewinn Differenzbesteuerung", "D38")}${L("Netto Gewinn", "D39")}${L("20% MwSt", "D40")}`;
   app.innerHTML = `<div><h1>Monatsabschluss</h1><p class="sub">Holt die Netto-Umsätze je Steuer aus den etron-Buchungszeilen (wie „Fibu Daten → Buchungszeilen“, nach Steuer gruppiert) und erstellt die Excel im Aufbau deiner Vorlage. Liest nur Beträge, Steuer, Artikel und Konto, keine Kundendaten. In etron wird nichts geändert, nichts wird gespeichert.</p></div>
   <div class="panel"><div class="row">
     <label>Monat <input type="month" id="mm-month" value="${esc(M.month)}" ${M.busy ? "disabled" : ""}></label>
@@ -147,8 +165,8 @@ export function renderMonat(app, X) {
     ${s ? `<p class="muted">${esc(monthName(M.res.month))}, gelesen ${esc(M.at)}. Nur gebuchte Zeilen, Zeilen ohne Steuer (Kassa) zählen nicht.</p>
     ${s.warn.length ? `<div class="note bad">${s.warn.map(esc).join("<br>")}</div>` : ""}
     <table><tr><th>Steuergruppe</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.keys(GROUPS).map(gRow).join("")}</table>
-    <p class="muted" style="font-size:12px">Gegenprobe: Zeilenzahl, Soll und Haben müssen zu etron passen (Buchungszeilen, Preset „Steuern &amp; Produkt“, Datum = Monat). UST_0 ist hier in Post und Pfand geteilt.</p>
-    ${detT("post")}${detT("pfand")}${detT("diff")}
+    <p class="muted" style="font-size:12px">Gegenprobe: Zeilenzahl, Soll und Haben müssen zu etron passen (Buchungszeilen, Preset „Steuern &amp; Produkt“, Datum = Monat). UST_0 ist hier in Post (mit Artikel), Pfand und Kassa ohne Artikel geteilt.</p>
+    ${detT("post")}${detT("pfand")}${detT("u0k")}${detT("diff")}${posT()}
     ${Object.keys(s.oss).length ? `<details style="margin-top:6px"><summary class="muted">EU-OSS (nicht in der Excel, für die Quartalsabgabe): ${Object.keys(s.oss).length} Länder, Haben ${money(Object.values(s.oss).reduce((t, o) => t + o.haben, 0))}</summary><table><tr><th>Land</th><th>Steuer</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(s.oss).sort().map(([k, o]) => `<tr><td>${esc(k)}</td><td>${esc(o.name)}</td><td style="text-align:right">${o.n}</td><td style="text-align:right">${money(o.soll)}</td><td style="text-align:right">${money(o.haben)}</td></tr>`).join("")}</table></details>` : ""}` : `<p class="muted">Monat wählen und „Aus etron holen“.</p>`}
   </div>
   <div class="panel"><h2 style="margin-top:0">Von Hand</h2><p class="muted">Optional: was du hier einträgst, kommt in die Excel. Du kannst es auch erst in der Excel ergänzen. Eingaben bleiben nur, bis die App neu geladen wird.</p>
@@ -184,8 +202,8 @@ export function renderMonat(app, X) {
 }
 
 async function load(X) {
-  if (M.busy) return; M.busy = true; M.err = ""; M.prog = "Verbinde …"; X.rerender();
-  const prog = t => { M.prog = t; const el = document.getElementById("mm-prog"); if (el) el.textContent = t; };
+  if (M.busy || !M.unlocked || !X.isBoss()) return; const gen = M.gen; M.busy = true; M.err = ""; M.prog = "Verbinde …"; X.rerender();
+  const prog = t => { if (gen !== M.gen) return; M.prog = t; const el = document.getElementById("mm-prog"); if (el) el.textContent = t; };
   try {
     const c = await X.ewCfg(), ym = M.month;
     const call = (m, p) => X.ewCall(c, "GET", "/search_read/" + m, p).then(X.ewList);
@@ -195,25 +213,40 @@ async function load(X) {
     const lines = []; let last = 0;
     for (let i = 0; i < 500; i++) {
       const r = await call("account.move.line", { domain: [...dom, ["id", ">", last]], fields, limit: 2000, order: "id" });
-      lines.push(...r); prog(`Buchungszeilen: ${lines.length}`);
+      if (gen !== M.gen) return; lines.push(...r); prog(`Buchungszeilen: ${lines.length}`);
       if (r.length < 2000) break; const nl = Math.max(...r.map(x => +x.id || 0)); if (nl <= last) break; last = nl;
     }
-    M.res = { ...summarize(lines, taxes), month: ym }; M.at = new Date().toLocaleString("de-AT");
+    if (gen !== M.gen) return;
+    M.res = { ...summarize(lines, taxes), month: ym };
+    // Kassenartikel mit UST_0 (nur Artikel, Menge, Netto; keine Kunden)
+    M.posArt = null; M.posErr = "";
+    const u0 = taxes.filter(t => taxClass(t).k === "u0").map(t => +t.id);
+    if (u0.length) try {
+      prog("Kassenaufträge mit UST_0 …");
+      // date_order ist UTC: Monatsgrenzen in Ortszeit nach UTC umrechnen; nur abgeschlossene Kassenaufträge
+      const [y, mo] = ym.split("-").map(Number), utc = d => d.toISOString().slice(0, 19).replace("T", " ");
+      const pdom = [["order_id.date_order", ">=", utc(new Date(y, mo - 1, 1))], ["order_id.date_order", "<", utc(new Date(y, mo, 1))], ["order_id.state", "in", ["paid", "done", "invoiced"]], ["tax_ids", "in", u0]];
+      const pl = []; let pl0 = 0;
+      for (let i = 0; i < 200; i++) { const r = await call("pos.order.line", { domain: [...pdom, ["id", ">", pl0]], fields: ["id", "product_id", "qty", "price_subtotal"], limit: 2000, order: "id" }); if (gen !== M.gen) return; pl.push(...r); if (r.length < 2000) break; const nl = Math.max(...r.map(x => +x.id || 0)); if (nl <= pl0) break; pl0 = nl; }
+      const by = new Map(); for (const l of pl) { const n = nameOf(l.product_id) || "(ohne Artikel)", e = by.get(n) || { name: n, qty: 0, sum: 0 }; e.qty += +l.qty || 0; e.sum += +l.price_subtotal || 0; by.set(n, e); }
+      M.posArt = [...by.values()].map(e => ({ ...e, sum: r2(e.sum) })).sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+    } catch (e) { if (gen !== M.gen) return; M.posErr = String(e.message || e).slice(0, 200); } M.at = new Date().toLocaleString("de-AT");
     X.dlog("INFO", `Monatsabschluss ${ym}: ${lines.length} Buchungszeilen mit Steuer gelesen`);
     M.prog = "";
-  } catch (e) { M.err = "etron: " + (e.message || e); M.prog = ""; }
-  M.busy = false; X.rerender();
+  } catch (e) { if (gen !== M.gen) return; M.err = "etron: " + (e.message || e); M.prog = ""; }
+  if (gen !== M.gen) return; M.busy = false; X.rerender();
 }
 
 async function xlsx(X) {
-  if (!M.res) return; await X.loadXlsx(); const XL = window.XLSX;
+  if (!M.res || !M.unlocked || !X.isBoss()) return; await X.loadXlsx(); const XL = window.XLSX;
   const C = sheetCells(M.res, M.m), ws = {}; let maxR = 1;
   for (const [a, c] of Object.entries(C)) { const cell = c.f ? { t: "n", f: c.f } : typeof c.v === "number" ? { t: "n", v: c.v } : { t: "s", v: String(c.v) }; if (cell.t === "n") cell.z = "#,##0.00"; ws[a] = cell; maxR = Math.max(maxR, +a.replace(/^[A-Z]+/, "")); }
   ws["!ref"] = "A1:F" + maxR; ws["!cols"] = [{ wch: 44 }, { wch: 14 }, { wch: 30 }, { wch: 14 }, { wch: 14 }, { wch: 14 }];
   const s = M.res, D = [["etron-Buchungszeilen " + monthName(s.month), "", "", ""], ["gelesen " + M.at + ", nur gebuchte Zeilen mit Steuer", "", "", ""], [], ["Steuergruppe", "Zeilen", "Soll", "Haben"]];
   for (const k of Object.keys(GROUPS)) D.push([GROUPS[k], s.G[k].n, s.G[k].soll, s.G[k].haben]);
-  for (const k of ["post", "pfand", "diff"]) if (s.det[k]) { D.push([], [GROUPS[k] + ": nach Artikel · Konto", "Zeilen", "Soll", "Haben"]); for (const [lab, x] of Object.entries(s.det[k])) D.push([lab, x.n, x.soll, x.haben]); }
+  for (const k of ["post", "pfand", "u0k", "diff"]) if (s.det[k]) { D.push([], [GROUPS[k] + ": nach Artikel · Konto", "Zeilen", "Soll", "Haben"]); for (const [lab, x] of Object.entries(s.det[k])) D.push([lab, x.n, x.soll, x.haben]); }
   if (Object.keys(s.oss).length) { D.push([], ["EU-OSS (nicht im Monatsabschluss)", "Zeilen", "Soll", "Haben"]); for (const [k, o] of Object.entries(s.oss).sort()) D.push([k + " · " + o.name, o.n, o.soll, o.haben]); }
+  if (M.posArt?.length) { D.push([], ["Kassa: Artikel mit UST_0 (Kassenaufträge, netto)", "Menge", "", "Netto"]); for (const x of M.posArt) D.push([x.name, x.qty, "", x.sum]); }
   if (s.warn.length) { D.push([], ["Hinweise"]); for (const w of s.warn) D.push([w]); }
   const ws2 = XL.utils.aoa_to_sheet(D); ws2["!cols"] = [{ wch: 60 }, { wch: 8 }, { wch: 14 }, { wch: 14 }];
   const wb = XL.utils.book_new(); XL.utils.book_append_sheet(wb, ws, "Tabelle1"); XL.utils.book_append_sheet(wb, ws2, "etron-Details");
