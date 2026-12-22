@@ -1982,7 +1982,7 @@ function artApCalc(){ const P=ART.AP; if(!P||!P.items) return []; const bySku=ne
     const ch=ov!=null?Math.abs(ov-(it.vk||0))>=0.005||(!done&&Math.abs(it.line.price-r.neu)>=0.005):!done&&(Math.abs(vk-it.vk)>=0.005||Math.abs(it.line.price-r.neu)>=0.005);
     const net=vk/1.2, m=net-ek, key=String(it.id);
     // Neue EAN (neue Verpackung) bzw. neue Asmodee-Artikelnummer (Tommy, 08.12.): nur mit eigenem Haken übernehmen
-    const eanChg=!!(it.ean&&r.ean&&it.ean!==r.ean&&!(it.xbc||[]).includes(r.ean)), codeChg=!!(it.line&&it.line.code&&r.sku&&it.line.code.toUpperCase()!==r.sku.toUpperCase()), fix=(eanChg&&!!P.eanOn?.[key])||(codeChg&&!!P.codeOn?.[key]);
+    const eanChg=!!(it.ean&&r.ean&&!gtinEq(it.ean,r.ean)&&!(it.xbc||[]).some(e=>gtinEq(e,r.ean))), codeChg=!!(it.line&&it.line.code&&r.sku&&it.line.code.toUpperCase()!==r.sku.toUpperCase()), fix=(eanChg&&!!P.eanOn?.[key])||(codeChg&&!!P.codeOn?.[key]);
     return {it,r,disc,ek,oldEk,vk,vk0,ov,f,done,ch,eanChg,codeChg,fix,marge:net>0?Math.round(m/net*100):null,key}; }).filter(Boolean).sort((a,b)=>a.it.name.localeCompare(b.it.name,"de")); }
 const apTodo = () => { const P=ART.AP; return artApCalc().filter(e=>(P.all||e.it.qty>0)&&((e.ch&&P.off?.[e.key]!==true)||e.fix)); };
 // Blätter vorab bauen (vor dem Nachführen der Werte), Speichern danach mit paExport
