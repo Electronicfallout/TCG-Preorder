@@ -6,9 +6,11 @@ import { APP_VERSION } from './version.js';
 import { norm } from './namen.js';
 
 export const ART = { pid:undefined, f:{}, lists:null, loading:false, supX:[], dup:null, force:false, busy:false, res:"", scrSt:"", L:null };
-const artDef = () => { try{ return JSON.parse(store("vb.artdef")||"{}")||{}; }catch(e){ return {}; } };
-const artDefSave = o => store("vb.artdef", JSON.stringify({...artDef(),...o}));
-const ART_COMMON = ["supplier","categ","tax","pos","type","pub","imgRepl","resp","respName","publish","oos"];
+const artDef = () => { let o={}; try{ o=JSON.parse(store("vb.artdef")||"{}")||{}; }catch(e){} const r={}; for(const k of ART_KEEP) if(o[k]!=null) r[k]=o[k]; return r; };
+const artDefSave = o => { const r={...artDef()}; for(const k of ART_KEEP) if(o&&o[k]!==undefined) r[k]=o[k]; store("vb.artdef", JSON.stringify(r)); };
+/* vb-v374 (Tommy 22.12.: „wenn die Kategorie nicht 100% ist nichts ausfüllen“, Lieferant/Kategorie blieben von der letzten Anlage stehen):
+   gemerkt und übernommen werden nur noch Produktart, Steuer und die beiden Webshop-Haken; Lieferant, Kategorien, Kasse, GPSR und „Hauptbild ersetzen“ starten leer */
+const ART_KEEP = ["tax","type","publish","oos"];
 const artMapStored = () => { try{ return JSON.parse(store("vb.artmap")||"{}")||{}; }catch(e){ return {}; } };
 // Erkannte Felder; fehlt etwas, gilt was etron von sich aus hat (z. B. Herstellercode = manufacturer_pref)
 const artMap = () => { const M=artMapStored(), A=ART.lists?.auto||{}; return {...M, herst:M.herst||A.herst||"", pub:M.pub||A.pub||"", desc:M.desc||A.desc||"", resp:M.resp||A.resp||"", publ:M.publ||A.publ||"", oos:M.oos||A.oos||"", disc:!!(M.disc||A.disc)}; };
@@ -698,7 +700,7 @@ export function renderArtikel(pid){ pid=pid||null;
   if(!etronOn()){ app.innerHTML=`<div class="panel"><h1>Artikel anlegen</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; extCheck().then(v=>v&&render()); return; }
   if(pid!==ART.pid){ ART.pid=pid; ART.f={}; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; const p=S.products[pid];
     if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||"",vk:p.price!=null?String(p.price).replace(".",","):"",release:p.release||"",game:gameOf(p)}); }
-  const f=ART.f, d=artDef(); for(const k of ART_COMMON) if(f[k]==null&&d[k]!=null) f[k]=d[k]; if(f.type==null) f.type="product"; if(!f.categ) f.categ="auto"; f.app=false; /* etron-Artikel und Vorbestellungs-Produkte sind getrennt (Tommy, 28.11.) */ if(f.game==null) f.game=S.game==="Alle"?"One Piece":S.game; if(f.imgOn==null) f.imgOn=true;
+  const f=ART.f, d=artDef(); for(const k of ART_KEEP) if(f[k]==null&&d[k]!=null) f[k]=d[k]; if(f.type==null) f.type="product"; if(!f.categ) f.categ="auto"; f.app=false; /* etron-Artikel und Vorbestellungs-Produkte sind getrennt (Tommy, 28.11.) */ if(f.game==null) f.game=S.game==="Alle"?"One Piece":S.game; if(f.imgOn==null) f.imgOn=true;
   if((!ART.lists||(ART.lists.err&&(ART.listN||0)<3&&Date.now()-(ART.listT||0)>8000))&&!ART.loading){ ART.listT=Date.now(); ART.listN=(ART.listN||0)+1; artLoadLists(); }
   const Ls=ART.lists||{}, sup=Ls.sup?[...Ls.sup,...ART.supX.filter(x=>!Ls.sup.some(y=>y.id===x.id))]:null;
   const v=k=>esc(f[k]??""), p=pid&&S.products[pid];
@@ -900,13 +902,18 @@ const artAlias = name => { const t=String(name||""); return t+(/\bMTG\b/i.test(t
 const artCatMap = () => { try{ return JSON.parse(store("vb.catmap")||"{}")||{}; }catch(e){ return {}; } };
 const artMakerKey = m => String(m||"").toLowerCase().replace(/\s+/g," ").trim();
 function artCatRemember(maker, id){ const k=artMakerKey(maker); if(!k||!id) return; const M=artCatMap(); M[k]=String(id); store("vb.catmap",JSON.stringify(M)); }
-function artCategFor(name, maker){ const k=artMakerKey(maker); if(k){ const m=artCatMap()[k]; if(m&&(ART.lists?.cat||[]).some(x=>String(x.id)===m)) return m; const c=artAutoCateg(maker,true); if(c) return c; } return artAutoCateg(name); }
-function artAutoCateg(name,strict){ const n=" "+artAlias(name).toLowerCase()+" "; let best=null, bl=0;
-  for(const x of ART.lists?.cat||[]){ const seg=String(x.name).split("/").pop().trim().toLowerCase(); if(seg.length<4) continue;
+/* vb-v374 (Tommy 22.12.): Kategorie nach dem Hersteller benannt (Zubehör / Ultra Pro) zuerst; dann zählt ein Spiel im Namen vor der gemerkten Hersteller-Kategorie
+   (sonst bekäme ein Pokémon-Artikel von Amigo nach Bohnanza „Brettspiele LCG“) */
+const artNameGame = name => { const n=artAlias(name); return ART_GAMES.some(g=>g.test(n)); };
+function artCategFor(name, maker){ const k=artMakerKey(maker); if(k){ const c=artAutoCateg(maker,true); if(c) return c; } if(artNameGame(name)) return artAutoCateg(name); if(k){ const m=artCatMap()[k]; if(m&&(ART.lists?.cat||[]).some(x=>String(x.id)===m)) return m; } return artAutoCateg(name); }
+// vb-v374: Füllwörter zählen nie als Treffer („Bohnanza 30 Jahre-Edition“ landete über „Edition“ bei Deckboxen)
+const ART_FILL = new Set(["edition","jahre","jahres","jubiläum","jubilaeum","spiel","spiele","game","games","version","deluxe","collection","sammlung","neuware","special","limited","ausgabe","neue","neues","sonder","sonderedition","erweiterung","expansion"]);
+function artAutoCateg(name,strict){ const n=" "+artAlias(name).toLowerCase()+" "; let best=null, bl=0, tie=false;
+  for(const x of ART.lists?.cat||[]){ const seg=String(x.name).split("/").pop().trim().toLowerCase(); if(seg.length<4) continue; if(ART_GAMES.some(g=>g.test(x.name)&&!g.test(n))) continue; /* vb-v374: Spiel-Kategorie nur, wenn das Spiel im Namen steht (Magic-Display ≠ Pokémon / Display) */
     // ganzer Name (z. B. „ultimate guard“) oder erstes Wort (z. B. „Magic“ aus „Magic Neuware“, Tommy 29.11.)
-    const w0=(seg.match(/^[a-zäöü0-9!-]{4,}/)||[""])[0]; let sc=0; if(n.includes(seg)) sc=seg.length*10; else if(!strict&&w0&&new RegExp("[^a-z]"+w0.replace(/[.*+?^${}()|[\]\\!-]/g,"\\$&")+"[^a-z]").test(n)) sc=w0.length*5+(/neuware/i.test(seg)?3:0); if(!sc) continue;
-    sc+=(/zubeh/i.test(x.name)?5:0); if(sc>bl){ bl=sc; best=x; } }
-  return best?String(best.id):""; }
+    const w0=(seg.match(/^[a-zäöü0-9!-]{4,}/)||[""])[0]; let sc=0; if(n.includes(seg)&&!ART_FILL.has(seg)) sc=seg.length*10; else if(!strict&&w0&&!ART_FILL.has(w0)&&ART_GAMES.some(g=>g.test(seg)&&g.test(n))&&new RegExp("[^a-z]"+w0.replace(/[.*+?^${}()|[\]\\!-]/g,"\\$&")+"[^a-z]").test(n)) sc=w0.length*5+(/neuware/i.test(seg)?3:0); if(!sc) continue; /* vb-v374: erstes Wort nur noch, wenn es ein Spiel ist (Magic, Pokémon …) */
+    sc+=(/zubeh/i.test(x.name)?5:0); if(sc>bl){ bl=sc; best=x; tie=false; } else if(sc===bl&&best&&String(best.id)!==String(x.id)) tie=true; }
+  return best&&!tie?String(best.id):""; /* vb-v374: zwei gleich gute Treffer = nicht sicher → leer */ }
 // Onlineshop-Kategorie aus dem Namen vorschlagen (Tommy, 29.11.): „Sleeves“ → Standard Sleeves, „Playmat/Play-Mat“ → Playmats usw.
 const artSing = w => w.replace(/(ies)$/,"y").replace(/(?<!s)s$/,"");
 // Produkttyp hat Vorrang vor Spiel/Marke (Tommy, 29.11.: Sidewinder „Middle-earth“ landete bei Games Workshop, Play-Mats bei Magic)
@@ -917,13 +924,13 @@ function artAutoPub(name,only,maker){ const acc=!!maker&&(()=>{ const c=artAutoC
   const n=" "+nm.toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").split(" ").map(artSing).join(" ")+" ";
   // Spiel-Kategorien nur, wenn das Spiel auch im Namen steht (Tommy, 29.11.: Magic-Art-Sleeves landeten bei Yu-Gi-Oh!)
   const okGame=x=>ART_GAMES.every(g=>!g.test(x.name)||(g.test(nm)&&!acc)); /* Zubehör-Hersteller (Ultra Pro …): keine Spiel-Kategorie wegen Lizenzmotiv im Namen */
-  const score=x=>{ const seg=String(x.name).toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim(); const ws=[...new Set(seg.split(" ").filter(w=>w.length>=4).map(artSing))]; const hit=ws.filter(w=>n.includes(" "+w+" ")).length;
+  const score=x=>{ const seg=String(x.name).toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim(); const ws=[...new Set(seg.split(" ").filter(w=>w.length>=4).map(artSing))].filter(w=>!ART_FILL.has(w)); if(!ws.length) return -1e9; /* vb-v374: Füllwörter („Edition“) zählen nicht */ const hit=ws.filter(w=>n.includes(" "+w+" ")).length;
     return hit*10-(ws.length-hit)+(/standard/.test(seg)&&!/small|japan|mini/i.test(nm)?3:0)+(!acc&&ART_GAMES.some(g=>g.test(x.name)&&g.test(nm))?4:0); };
   /* vb-v311 (Tommy, 08.12.): Brettspiel-Kategorien (Brettspiele / <Spiel>) nur, wenn der ganze Spielname im Namen steht („Hidden Wonders“ ≠ „7 Wonders“) */
   const okBoard=x=>{ const P=String(x.name).split("/").map(z=>z.trim()); if(P.length<2||!/^brettspiel/i.test(P[0])) return true; const leaf=P[P.length-1]; if(/sleeve|abverkauf|zubeh/i.test(leaf)) return true; const ws=leaf.toLowerCase().replace(/[-‐]/g,"").replace(/[^a-z0-9äöüß]+/g," ").trim().split(" ").filter(Boolean).map(artSing); return ws.every(w=>n.includes(" "+w+" ")); };
   const T=only?null:ART_TYPES.find(([re])=>re.test(nm)); const L2=(only?L:L.filter(okGame)).filter(okBoard);
   let C=T?L2.filter(x=>T[1].test(String(x.name).split("/").pop())):L2; if(T&&!C.length) C=L2.filter(x=>T[1].test(String(x.name))); if(T&&!C.length){ if(!T[2]) return ""; C=L2; }
-  let best=null, bs=T?-1e9:0; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; } } return best?String(best.id):""; }
+  let best=null, bs=T?-1e9+1:0, tie=false; for(const x of C){ const sc=score(x); if(sc>bs){ bs=sc; best=x; tie=false; } else if(sc===bs&&best&&String(best.id)!==String(x.id)) tie=true; } return best&&!tie?String(best.id):""; /* vb-v374: Gleichstand = nicht sicher → leer */ }
 // Auswahllisten mit Suchfeld: Teilwort genügt („sleeves“ findet alle mit Sleeves), Enter wählt den ersten Treffer
 function artFilterSel(sel, onEnter, keepQ){ if(!sel||sel.dataset.filt) return; sel.dataset.filt="1"; const inp=document.createElement("input"); inp.placeholder="suchen …"; inp.style.cssText="width:7.5em;flex:0 0 auto"; const wrap=document.createElement("span"); wrap.className="selrow"; sel.parentNode.insertBefore(wrap,sel); wrap.appendChild(inp); wrap.appendChild(sel); sel.style.flex="1"; sel.style.minWidth="0";
   // Suche: filtert sofort; übernommen wird erst nach kurzer Tipp-Pause (bei genau einem Treffer bzw. ohne onEnter der erste Treffer) oder mit Enter/Anklicken.
@@ -1030,12 +1037,12 @@ export async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSe
     cg={r:rows[0],toList}; }
   const saved=ART.f; try{
     await put({ok:false,done:false,msg:"lese Seite"}); if(!ART.lists||ART.lists.err) await artLoadLists(); if(ART.lists?.err) return put({ok:false,msg:"etron-Auswahllisten nicht ladbar: "+ART.lists.err});
-    const d=artDef(), f={}; for(const k of ART_COMMON) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; ART.f=f; const firmsP=artFirmsLoad(); /* parallel zum Auslesen, vor dem Prüffeld abgewartet */
+    const d=artDef(), f={}; for(const k of ART_KEEP) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; ART.f=f; const firmsP=artFirmsLoad(); /* parallel zum Auslesen, vor dem Prüffeld abgewartet */
     const o=cg?{...cg.r,name:artBrandName(cg.r.name,cg.r.maker),mfrNo:cg.r.mfrNo||"",img:cg.r.img,ekNet:cg.r.ek}:await artScrape(url); if(!o.name) return open("Auf der Seite wurden keine Artikeldaten gefunden"+(o.login?" (angemeldet?)":"")+". App geöffnet.");
     for(const k of ["name","ean","supcode","desc","img","release","imgs"]) if(o[k]) f[k]=o[k]; f.mfrNo=o.mfrNo||""; f.maker=o.maker||""; f.minQty=o.minQty||""; f.note=o.note||""; f.hints=isPg(url)?artPgHints(o):isKm(url)?kmHints(o):[];
     if(o.vk!=null) f.vk=String(vkRound(o.vk)).replace(".",","); if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; } else if(o.ek!=null) f.ekList=String(o.ek).replace(".",",");
     artPickFor(url); f.attrs=o.attrs||[];
-    { const ap=artAutoPub(f.name,null,f.maker); if(ap) f.pub=ap; } { const ac0=artCategFor(f.name,f.maker); if(ac0) f.categ=ac0; /* Name passt zu einer Kategorie (z. B. Riftbound): vor der Vorgabe (Tommy, 30.11.) */ } if(isAsm(url)){ f.pub=artAsmPubFix(f.pub); const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ){ f.categ=ac.categ; ART.f.categ=ac.categ; } if(ac.pub) f.pub=ac.pub; } f.resp=""; /* GPSR-Adresse vorhanden: erst genau suchen, sonst im Prüffeld neu anlegen (vb-v319) */ const q=o.mfrAddr?await artRespPlan(f.name,f.maker,o.mfrAddr):null; const rp=q?.resp||(q?.neu?null:await artAsmResp(o,f.name)); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } else if(q?.neu){ f.respNew=q.neu; f.respSim=q.similar; } } else { const q=await artRespPlan(f.name,f.maker,o.mfrAddr); if(q.resp){ f.resp=String(q.resp.id); f.respName=q.resp.name; } else if(q.neu){ f.respNew=q.neu; f.respSim=q.similar; } if(o.mfrAddr&&!q.resp){ f.resp=""; f.respName=""; } }
+    { const ap=artAutoPub(f.name,null,f.maker); if(ap) f.pub=ap; } { const ac0=artCategFor(f.name,f.maker); if(ac0) f.categ=ac0; /* Name passt zu einer Kategorie (z. B. Riftbound): vor der Vorgabe (Tommy, 30.11.) */ } if(isAmigo(url)){ const a=artAmigoCateg(f.name); f.categ=a.categ; f.pub=a.pub; } if(isAsm(url)){ f.pub=artAsmPubFix(f.pub); const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ){ f.categ=ac.categ; ART.f.categ=ac.categ; } if(ac.pub) f.pub=ac.pub; } f.resp=""; /* GPSR-Adresse vorhanden: erst genau suchen, sonst im Prüffeld neu anlegen (vb-v319) */ const q=o.mfrAddr?await artRespPlan(f.name,f.maker,o.mfrAddr):null; const rp=q?.resp||(q?.neu?null:await artAsmResp(o,f.name)); if(rp){ f.resp=String(rp.id); f.respName=rp.name; } else if(q?.neu){ f.respNew=q.neu; f.respSim=q.similar; } } else { const q=await artRespPlan(f.name,f.maker,o.mfrAddr); if(q.resp){ f.resp=String(q.resp.id); f.respName=q.resp.name; } else if(q.neu){ f.respNew=q.neu; f.respSim=q.similar; } if(o.mfrAddr&&!q.resp){ f.resp=""; f.respName=""; } }
     /* vb-v354: Hersteller mit Adresse auf der Seite → nie stillschweigend der Lieferant (Standardwert/Gedächtnis) */ if(o.mfrAddr&&artExt154()){ f.respReq=o.mfrAddr.name; /* vb-v355: erst ab 1.54 (vorher kam der Haken nicht im Prüffeld an) */ if(f.resp&&artRespIsSup(f.resp,o.mfrAddr.name)){ f.resp=""; f.respName=""; } }
     const dn=artDispN({...o,url}), U=artDispUnit(f.name);
     if(dn&&U==="Booster") return open(`Display mit ${dn} Boostern: bitte in der App anlegen (Booster + Display-Set). App geöffnet.`);
@@ -1124,7 +1131,11 @@ function artAutoPub2(name, p1){ const L=ART.lists?.pub||[], nm=artAlias(String(n
   const G=ART_GAMES.filter(g=>g.test(nm)&&!/workshop/.test(g.source)); if(!G.length||G.some(g=>g.test(x1.name))) return "";
   const C=L.filter(x=>G.some(g=>g.test(x.name))&&String(x.id)!==String(p1)); if(!C.length) return ""; C.sort((a,b)=>String(a.name).split("/").length-String(b.name).split("/").length||String(a.name).length-String(b.name).length); return String(C[0].id); }
 // Vorschlag für die Auswahl am Knopf (nur nach Name/Seite); was dort gewählt ist, wird beim Anlegen verwendet
-export function artPubGuess(url,name){ name=String(name||""); if(isKm(url)){ const b=(ART.lists?.pub||[]).find(x=>/^brettspiele$/i.test(String(x.name||"").trim())); if(b) return String(b.id); } let p=artAutoPub(name); if(isAsm(url)){ p=artAsmPubFix(p); if(!ART_TYPES.some(([re])=>re.test(name))){ const a=artAsmCateg(name,true); if(a&&a.pub) p=a.pub; } } return p; }
+export function artPubGuess(url,name){ name=String(name||""); if(isKm(url)){ const b=(ART.lists?.pub||[]).find(x=>/^brettspiele$/i.test(String(x.name||"").trim())); if(b) return String(b.id); } let p=artAutoPub(name); if(isAmigo(url)) return artAmigoCateg(name).pub; if(isAsm(url)){ p=artAsmPubFix(p); if(!ART_TYPES.some(([re])=>re.test(name))){ const a=artAsmCateg(name,true); if(a&&a.pub) p=a.pub; } } return p; }
+// vb-v374 (Tommy 22.12.: „Amigo ist Pokemon oder brettspiele“, „Wenn PKM im Namen ist ist es Pokemon“): Pokémon → nur Pokémon-Kategorien (nach Artart, sonst leer), alles andere Brettspiele LCG / Webshop Brettspiele
+function artAmigoCateg(name){ name=String(name||""); if(/pok[eé]mon|\bPKM\b/i.test(name)){ const nm=(L,id)=>String((L||[]).find(x=>String(x.id)===String(id))?.name||""), c=artAutoCateg(name), p=artAutoPub(name);
+    return {categ:/pok[eé]mon/i.test(nm(ART.lists?.cat,c))?c:"",pub:/pok[eé]mon/i.test(nm(ART.lists?.pub,p))?p:""}; }
+  const c=(ART.lists?.cat||[]).find(x=>/brettspiele\s*lcg/i.test(x.name)), p=(ART.lists?.pub||[]).find(x=>/^\s*brettspiele\s*$/i.test(String(x.name).split("/").pop()))||(ART.lists?.pub||[]).find(x=>/^\s*brettspiel/i.test(x.name)); return {categ:c?String(c.id):"",pub:p?String(p.id):""}; }
 function artAsmCateg(name,board){ if(!board||ART_GAMES.some(g=>!g.test("games workshop")&&g.test(String(name||"")))) return null; const c=(ART.lists?.cat||[]).find(x=>/brettspiele\s*lcg/i.test(x.name)), p=(ART.lists?.pub||[]).find(x=>/^\s*brettspiele\s*$/i.test(String(x.name).split("/").pop()))||(ART.lists?.pub||[]).find(x=>/brettspiel/i.test(x.name));
   return {categ:c?String(c.id):"",pub:p?String(p.id):""}; }
 // Verantwortliche Person: GPSR-Reiter, sonst gemerkt je Verlag, sonst (leer =) Lieferant
@@ -1253,7 +1264,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
   if(ART.pendUrl&&$("#art-scr")){ f.url=ART.pendUrl; ART.pendUrl=null; const u=$("#art-url"); if(u) u.value=f.url; setTimeout(()=>{ $("#art-scr")?.click(); $("#art-url")?.scrollIntoView({block:"center"}); },50); } app.querySelectorAll('select[data-af="categ"],select[data-af="pub"]').forEach(x=>artFilterSel(x)); { const asd=$("#art-set"); if(asd) asd.ontoggle=()=>store("vb.artsetopen",asd.open?"1":"0"); }
   { const z=$("#art-ownimg"), fi=$("#art-ownimg-f"); const take=async file=>{ if(!file||!/^image\//.test(file.type)) return; try{ const bmp=await createImageBitmap(file), k=Math.min(1,1600/Math.max(bmp.width,bmp.height)), cv=document.createElement("canvas"); cv.width=Math.round(bmp.width*k); cv.height=Math.round(bmp.height*k); const g=cv.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,cv.width,cv.height); g.drawImage(bmp,0,0,cv.width,cv.height); f.img=cv.toDataURL("image/jpeg",0.9); f.imgOn=true; render(); }catch(e){ toast("Bild konnte nicht gelesen werden."); } };
     if(fi) fi.onchange=()=>take(fi.files&&fi.files[0]); if(z){ z.addEventListener("paste",e=>{ const it=[...(e.clipboardData?.items||[])].find(x=>/^image\//.test(x.type)); if(it){ e.preventDefault(); take(it.getAsFile()); } }); z.addEventListener("dragover",e=>e.preventDefault()); z.addEventListener("drop",e=>{ e.preventDefault(); take(e.dataTransfer?.files?.[0]); }); } }
-  app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_COMMON.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(k==="vars"&&el.dataset.vr!=="1"){ el.dataset.vr="1"; el.addEventListener("change",()=>render()); } if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
+  app.querySelectorAll("[data-af]").forEach(el=>{ const k=el.dataset.af; const set=()=>{ f[k]=el.type==="checkbox"?el.checked:el.value; if(ART_KEEP.includes(k)) artDefSave({[k]:f[k]}); if(k==="bOn") return render(); if(k==="vars"&&el.dataset.vr!=="1"){ el.dataset.vr="1"; el.addEventListener("change",()=>render()); } if(["code","ean","supcode"].includes(k)){ ART.dup=null; ART.force=false; const d=$("#art-dup"); if(d) d.innerHTML=""; const g=$("#art-go"); if(g) g.textContent="In etron anlegen"; } };
     el.addEventListener(el.tagName==="SELECT"||el.type==="checkbox"?"change":"input", set); if(["vk","ekList","disc","ek"].includes(k)) el.addEventListener("input",()=>{ const m=$("#art-marge"); if(m) m.innerHTML=artMargeTxt(f); }); });
   app.querySelectorAll("[data-amap]").forEach(el=>el.onchange=()=>{ const M=artMap(); M[el.dataset.amap]=el.type==="checkbox"?el.checked:el.value.trim(); const MS=artMapStored(); MS[el.dataset.amap]=M[el.dataset.amap]; store("vb.artmap",JSON.stringify(MS)); if(el.dataset.amap==="pub") render(); });
   $("#art-ref").onclick=async()=>{ const q=$("#art-refq").value.trim(); if(!q) return toast("Bitte eine Artikel-ID oder Lieferanten-Nr. eintragen."); const b=$("#art-ref"); b.disabled=true; b.textContent="… lese";
@@ -1270,7 +1281,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
     try{ const r=await etronCall("art_sup_search",{q}); out.innerHTML=(r.items||[]).length?r.items.map(x=>`<button type="button" class="sm" data-resp="${x.id}" data-n="${esc(x.name)}">${esc(x.name)}</button>`).join(" "):"Keine Firma mit diesem Namen gefunden.";
       out.querySelectorAll("[data-resp]").forEach(b=>b.onclick=()=>{ f.resp=String(b.dataset.resp); f.respName=b.dataset.n; artDefSave({resp:f.resp,respName:f.respName}); if(artRespKey(f.name,f.maker)){ artRespRemember(f.name,f.maker,f.resp,f.respName); toast(`Gemerkt: ${artRespKey(f.name,f.maker).key.replace(/^M:/,"")} → ${f.respName}`); } render(); }); }
     catch(e){ out.innerHTML=`<span class="bad">${esc(e.message||e)}</span>`; } };
-  $("#art-clr").onclick=()=>{ const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; ART.wpn=null; ART.setRef=""; const p=S.products[ART.pid]; if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||""}); render(); };
+  $("#art-clr").onclick=()=>{ const keep={}; for(const k of [...ART_KEEP,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.res=""; ART.scrSt=""; ART.wpn=null; ART.setRef=""; const p=S.products[ART.pid]; if(p) Object.assign(ART.f,{name:p.name,code:p.articleNo||""}); render(); };
   $("#art-url").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); $("#art-scr").click(); } };
   { const au=$("#art-auto"); if(au) au.onchange=async()=>{ store("vb.autocreate",au.checked?"1":"0"); EXTQ.cfg=null; const ext=String(S.extOk||""); if(au.checked&&!/^1\.(1[5-9]|[2-9]\d)/.test(ext)) toast("Dafür braucht es Erweiterung 1.15 (Link oben).",6000); else { await extQueuePoll(); toast(au.checked?"Direkt anlegen ist an.":"Direkt anlegen ist aus, der Knopf öffnet wieder die App."); } }; }
   $("#art-scr").onclick=async()=>{ let url=String(f.url||"").trim();
@@ -1287,8 +1298,9 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
     try{ const o=await artScrape(url); const got=[];
       f.imgs=null; for(const k of ["name","ean","supcode","desc","img","release","imgs"]) if(o[k]){ f[k]=o[k]; got.push(k); } f.mfrNo=o.mfrNo||""; if(o.mfrNo) got.push("mfrNo"); f.minQty=o.minQty||""; f.note=o.note||"";
       if(o.vk!=null){ f.vk=String(vkRound(o.vk)).replace(".",","); got.push("vk"); } if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; f.ek=""; got.push("ek"); } else if(o.ek!=null){ f.ekList=String(o.ek).replace(".",","); f.ek=""; got.push("ek"); }
+      /* vb-v374: nichts vom vorherigen Artikel stehen lassen */ ART.f.supplier=""; f.resp=""; f.respName=""; f.imgRepl=false; f.pub2="";
       if(pg){ if(!artPickSup(/pegasus/i)) toast("Lieferant „Pegasus Spiele GmbH“ nicht in der Auswahl gefunden, bitte oben suchen.",6000); } else if(bf) artPickSup(/blackfire/i); else if(cube) artPickSup(/cube\s*golem(?!.*deutschland)/i); else if(asm){ if(!artPickSup(/asmodee/i)) toast("Lieferant „Asmodee GmbH“ nicht in der Auswahl gefunden, bitte oben suchen.",6000); } else if(!artPickSup(/\bheo\b/i)&&!ART.f.supplier){ artPickHeo(); if(ART.f.supplier) artDefSave({supplier:ART.f.supplier}); }
-      { const ap=artAutoPub(f.name); f.pub=ap||""; ART.pubAuto=ap||""; f.categ=artAutoCateg(f.name)?"auto":""; }
+      { const ap=artAutoPub(f.name); f.pub=ap||""; ART.pubAuto=ap||""; f.categ=artAutoCateg(f.name)?"auto":""; if(amigo){ const a=artAmigoCateg(f.name); f.categ=a.categ; f.pub=a.pub; ART.pubAuto=a.pub; } }
       f.attrs=o.attrs||[]; f.maker=o.maker||""; let rpVia="";
       if(asm){ f.pub=artAsmPubFix(f.pub); ART.pubAuto=f.pub; const ac=artAsmCateg(f.name,o.board); if(ac){ if(ac.categ) f.categ=ac.categ; if(ac.pub){ f.pub=ac.pub; ART.pubAuto=ac.pub; } } f.resp=""; f.respName=""; const rp=await artAsmResp(o,f.name); if(rp){ f.resp=String(rp.id); f.respName=rp.name; rpVia=rp.via; got.push("resp"); } }
       else { const q=pg&&o.mfrAddr?await artRespPlan(f.name,f.maker,o.mfrAddr).catch(()=>null):null; /* Pegasus: Hersteller aus „Produktsicherheit“ genau suchen */ const rp=q?.resp||await artRespFor(f.name,f.maker); if(rp){ f.resp=String(rp.id); f.respName=rp.name; got.push("resp"); } else if(q?.neu) rpVia="fehlt"; }
@@ -1349,7 +1361,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
       out.textContent="… lege in etron an"; const img=f.img&&f.imgOn?await artImage(f.img):null;
       const VL=split?artVarList(f):[]; if(VL.length){ const made=[]; for(const [i,x] of VL.entries()){ out.textContent=`… lege Variante ${i+1} von ${VL.length} an`; const rv=await artCreate({...vals,name:artVarName(vals.name,x),ean:""},img); if(!rv.id) throw new Error(`Variante „${x}“: keine Artikel-ID von etron. Bitte in etron prüfen.`); made.push({...rv,name:artVarName(vals.name,x)}); }
         ART.res=`<p class="ok">✓ ${made.length} Varianten in etron angelegt: ${made.map(m=>`<a href="${esc(m.link||"")}" target="_blank" rel="noopener">${esc(m.name)}</a> (ID ${m.id}${m.code?", "+esc(m.code):""})`).join(" · ")}${img?", mit Bild":""}.</p>`; dlog("INFO",`${made.length} Varianten in etron angelegt`);
-        const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.catWarn=null; ART.busy=false; return render(); }
+        const keep={}; for(const k of [...ART_KEEP,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.catWarn=null; ART.busy=false; return render(); }
       const r=await artCreate(vals,img); if(!r.id) throw new Error("etron hat den Artikel angelegt (Vorlage "+r.tmpl+"), aber keine Artikel-ID zurückgegeben. Bitte in etron prüfen.");
       let note=""; const p=S.products[ART.pid];
       if(p){ await write("products",p.id,{etronArtId:String(r.id),...(r.code?{articleNo:r.code}:{}),...(vals.vk!=null?{etronPrice:vals.vk,...(p.price==null?{price:vals.vk}:{})}:{})}); note=` Das Produkt „${esc(p.name)}“ ist jetzt damit verknüpft.`; }
@@ -1357,7 +1369,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
       if(f.dispN&&f.bOn&&!split){ out.textContent="… lege Booster und Set an"; note+=await artBoosterSet(vals,r,img); }
       ART.res=`<p class="ok">✓ In etron angelegt: <a href="${esc(r.link||"")}" target="_blank" rel="noopener">„${esc(vals.name)}“ in etron öffnen</a> (Artikel-ID ${r.id}${r.code?", Art.-Nr. "+esc(r.code):""}${img?", mit Bild":f.img&&f.imgOn?", "+esc(ART.imgErr||"Bild nicht ladbar"):", kein Bild auf der Lieferanten-Seite gefunden"}).${esc(artAttrNote(r))}${note}${artPreBtn(r.id,r.code,vals.name,vals.vk,f.release)}</p>`;
       dlog("INFO",`Artikel in etron angelegt: ID ${r.id}, Vorlage ${r.tmpl}`);
-      const keep={}; for(const k of [...ART_COMMON,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.catWarn=null; }
+      const keep={}; for(const k of [...ART_KEEP,"app","game"]) keep[k]=f[k]; ART.f=keep; ART.dup=null; ART.force=false; ART.catWarn=null; }
     catch(e){ ART.res=`<p class="bad">✗ ${esc(e.message||e)}</p>`; }
     ART.busy=false; render(); };
   const fl=$("#art-file"); if(fl) fl.onchange=async e=>{ const file=e.target.files[0]; if(!file) return; try{ let rows;
