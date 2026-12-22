@@ -1121,7 +1121,7 @@ async function artBfFind(r){ const ext=String(S.extOk||""); if(ext&&ext!=="true"
     const hit=H.find(h=>h.no===String(q)||new RegExp("\\b"+String(q).replace(/[^A-Za-z0-9-]/g,"")+"\\b","i").test(h.info))||(H.length===1?H[0]:null); if(hit) return hit.url; }
   return ""; }
 // Attribute nach dem Anlegen: gesetzt / fehlende Werte (nur Hinweis, Tommy 30.11.)
-const artAttrNote = r => (r&&r.attrSet?` Attribute gesetzt: ${r.attrSet}.`:"")+(r&&r.attrMiss&&r.attrMiss.length?` Nicht gesetzt (bitte in etron ergänzen): ${r.attrMiss.join("; ")}.`:"");
+const artAttrNote = r => (r&&r.bcMsg?` ${r.bcMsg}.`:"")+(r&&r.attrSet?` Attribute gesetzt: ${r.attrSet}.`:"")+(r&&r.attrMiss&&r.attrMiss.length?` Nicht gesetzt (bitte in etron ergänzen): ${r.attrMiss.join("; ")}.`:"");
 // Hinweis-Text nach dem Lesen einer Asmodee-Seite
 function artAsmNote(o,f){ const A=o.attrs||[]; return ` ${A.length?`<b>Attribute:</b> ${A.map(x=>esc(x.a+" "+x.v)).join(", ")} (werden nur beim Neuanlegen gesetzt).`:"Keine Spieldauer/Spieleranzahl/Alter gefunden."}${o.disc===0?" <b>Kein Rabatt</b> auf der Seite angegeben (0 %).":""}${!f.resp?" Verantwortliche Person: keine gefunden, es wird der Lieferant eingetragen.":""}${o.gpsrName&&!f.resp?` (GPSR: ${esc(o.gpsrName)})`:""}`; }
 // Asmodee-Suche (Erweiterung 1.22): erst EAN, dann Artikelnummer (SKU)
@@ -2218,7 +2218,7 @@ function bindArtList(){ const L=ART.L; if(!L||!L.rows) return; artFilterSel($("#
         { const pn=artPackN(r.name); if(pn>1){ Object.assign(vals,{name:artVarBase(r.name),ean:"",ek:vals.ek!=null?r2(vals.ek/pn):null,ekList:vals.ekList!=null?r2(vals.ekList/pn):null,vk:vals.vk??null,minQty:pn}); /* vb-v334 (Tommy 11.12.): VK der Zeile = VK des Einzelstücks, nicht ÷ N */ r.dispN=undefined; } }
         const res=await artCreate(vals,img); if(!res.id) throw new Error("keine Artikel-ID zurück (Vorlage "+res.tmpl+")");
         let note=""; if(ART.f.app){ const pn=artPackN(r.name), a=await artAppProduct(vals.name,res,vals.vk,{release:r.release||"",supplierOrdered:r.qty!=null&&pn>1?r.qty*pn:r.qty}); /* vb-v335 (Naruto ST-01): App-Produkt bekommt den angelegten Namen/VK (Einzeldeck), nicht „… Deck Display (6 Packs)“; bestellte Menge in Decks */ note=`, <a href="#produkt-${esc(a.id)}">${esc(a.note)}</a>`; }
-        r.resId=res.id; if(res.attrSet||res.attrMiss?.length) note+=" ·"+esc(artAttrNote(res));
+        r.resId=res.id; if(res.attrSet||res.attrMiss?.length||res.bcMsg) note+=" ·"+esc(artAttrNote(res));
         if(r.gw){ const mq=artGwMinQ(r); if(mq!=null&&mq>0){ try{ const pr=await etronCall("art_prices",{supplier:ART.f.supplier||"",noNote:true,items:[{id:res.id,minq:mq}]}); const o=(pr.rows||[])[0]; if(o?.opCh) note+=` · ${esc(o.opCh)}`; }catch(e){ note+=` · <span class="bad">Nachbestellregel: ${esc(e.message||e)}</span>`; } } }
         if(isD(r)){ const b=artListBoosterOf(L.rows,r); const bid=b?(b.resId||artHard(b.dup)[0]?.id||null):null;
           note+=await artBoosterSet(vals,res,null,{n:r.dispN,name:b?b.name:"",ean:b?b.ean:"",vk:b?b.vk:null,id:bid}); if(b&&!bid&&b.on){ b.on=false; b.st='<span class="muted">mit dem Display angelegt</span> '; } }
