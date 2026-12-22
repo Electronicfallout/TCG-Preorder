@@ -1036,7 +1036,7 @@ export async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSe
     cg={r:rows[0],toList}; }
   const saved=ART.f; try{
     await put({ok:false,done:false,msg:"lese Seite"}); if(!ART.lists||ART.lists.err) await artLoadLists(); if(ART.lists?.err) return put({ok:false,msg:"etron-Auswahllisten nicht ladbar: "+ART.lists.err});
-    const d=artDef(), f={}; for(const k of ART_COMMON) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; ART.f=f; const firmsP=artFirmsLoad(); /* parallel zum Auslesen, vor dem Prüffeld abgewartet */
+    const d=artDef(), f={}; for(const k of ART_COMMON) if(d[k]!=null) f[k]=d[k]; if(!f.type) f.type="product"; if(!f.categ) f.categ="auto"; f.imgOn=true; f.publish=false; f.oos=false; /* vb-v374 (Tommy, 18./22.12.): auf Händlerseiten Webshop/Nicht vorrätig nie vorangehakt, nur was im Prüffeld angehakt wird */ ART.f=f; const firmsP=artFirmsLoad(); /* parallel zum Auslesen, vor dem Prüffeld abgewartet */
     const o=cg?{...cg.r,name:artBrandName(cg.r.name,cg.r.maker),mfrNo:cg.r.mfrNo||"",img:cg.r.img,ekNet:cg.r.ek}:await artScrape(url); if(!o.name) return open("Auf der Seite wurden keine Artikeldaten gefunden"+(o.login?" (angemeldet?)":"")+". App geöffnet.");
     for(const k of ["name","ean","supcode","desc","img","release","imgs"]) if(o[k]) f[k]=o[k]; f.mfrNo=o.mfrNo||""; f.maker=o.maker||""; f.minQty=o.minQty||""; f.note=o.note||""; f.hints=isPg(url)?artPgHints(o):isKm(url)?kmHints(o):[];
     if(o.vk!=null) f.vk=String(vkRound(o.vk)).replace(".",","); if(o.ekList!=null){ f.ekList=String(o.ekList).replace(".",","); f.disc=o.disc!=null?String(o.disc).replace(".",","):""; } else if(o.ek!=null) f.ekList=String(o.ek).replace(".",",");
@@ -1061,7 +1061,7 @@ export async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSe
     // Gibt es schon (Tommy, 08.12.): auf der Händlerseite zeigen, was fehlt/abweicht (Haken), Kategorie/Webshop/GPSR änderbar, „Übernehmen“ – ohne in die App zu springen
     if(h.length){ const link=ART.ebase?`${ART.ebase}/web#id=${+h[0].id}&model=product.product&view_type=form`:"";
       if(!/^1\.(4[2-9]|[5-9]\d)/.test(String(S.extOk||""))) return cg?cg.toList(`Gibt es in etron schon: „${h[0].name}“. Was fehlt oder abweicht, zeigt die App mit Haken (Liste geöffnet).`):put({ok:false,msg:`Gibt es in etron schon: „${h[0].name}“ (ID ${h[0].id}, ${h[0].why||"gleiche Nummer/EAN"}). Nichts angelegt.`,link});
-      await put({ok:false,done:false,msg:"vergleiche mit etron"}); const uv={...vals,...artUpdNames(vals)}; const d=await etronCall("art_update",{...uv,id:h[0].id,dry:true,hasImg:!!f.img,galN:artGalN(uv),pubOffer:true,opOffer:true});
+      await put({ok:false,done:false,msg:"vergleiche mit etron"}); const uv={...vals,...artUpdNames(vals)}; const d=await etronCall("art_update",{...uv,id:h[0].id,dry:true,hasImg:!!f.img,galN:artGalN(uv),pubOffer:true,oosOffer:true,opOffer:true});
       const P={exist:{id:+h[0].id,name:h[0].name},vals,img:f.img||"",miss:[],t:Date.now(),respNew:f.respNew||null}; (ART.autoPend=ART.autoPend||{})[url]=P;
       /* vb-v319 (Tommy, 10.12.): Kategorien/GPSR mit den etron-Werten vorausfüllen; nur leere Felder bekommen den Vorschlag. Abweichungs-Haken dafür entfallen (Änderung über die Auswahl) */
       const C=d.cur||{}, hasC=!!C.categ, hasP=(C.pub||[]).length>0, hasR=!!(C.resp&&C.resp.id);
@@ -1094,7 +1094,7 @@ const artAutoApply = (P,it) => { if(typeof it.imgData==="string"&&/^data:image\/
 async function artAutoUpdate(url,P,it,put){ const v=P.vals; try{ await put({ok:false,done:false,msg:"übernehme"});
     const pick=new Set((Array.isArray(it.pick)?it.pick:[]).map(String)); if(artGalN(v)<1) pick.delete("gal"); /* alle Galerie-Bilder abgewählt: Galerie in etron nicht anfassen */ const uv={...v,...artUpdNames(v)};
     const img=pick.has("img")&&P.img?await artImage(P.img):null, gallery=pick.has("gal")?await artGalleryB64(v.imgs):[];
-    const d=await etronCall("art_update",{...uv,id:P.exist.id,pick:[...pick],pubOffer:true,hasImg:!!P.img,...(img?{image:img}:{}),...(gallery.length?{gallery}:{})});
+    const d=await etronCall("art_update",{...uv,id:P.exist.id,pick:[...pick],pubOffer:true,oosOffer:true,hasImg:!!P.img,...(img?{image:img}:{}),...(gallery.length?{gallery}:{})});
     /* vb-v316: Grund nennen statt nur „Bild: nicht ladbar“ */ const sk=(d.skip||[]).map(x=>/^Bild: nicht ladbar$/.test(x)&&ART.imgErr?"Bild: "+ART.imgErr:x);
     return put({ok:true,msg:`✓ „${P.exist.name}“ ergänzt: ${d.changes?.join(", ")||"nichts geändert"}${sk.length?` (nicht: ${sk.join(" · ")})`:""}.`,link:d.link||""}); }
   catch(e){ return put({ok:false,msg:"Fehler beim Ergänzen: "+String(e.message||e).slice(0,200)}); } }

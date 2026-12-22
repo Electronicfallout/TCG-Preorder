@@ -1332,7 +1332,7 @@ const EW_ACTIONS = {
         if(old) opt("note","Notiz abweichend",old.trim(),note,{description:cur.split(old.trim()).join(esc1(note))},false); else opt("note",empty(cur)?"Notiz ergänzen":"Notiz dazu",empty(cur)?"":cur,note,{description:(empty(cur)?"":cur)+"<p>"+esc1(note)+"</p>"},true); } }
     /* vb-v363 (Tommy, 17.12.): im Prüffeld der Händlerseite (pubOffer) Webshop-Freigabe auch ohne Gemeinsame Einstellung anbieten, dann nicht vorangehakt */
     if(b.publish||b.pubOffer){ if(!fn(M.publ)){ if(b.publish) skip.push("Veröffentlichen: Feld in etron nicht erkannt"); } else if(t[fn(M.publ)]!==true) opt("publ","Im Webshop veröffentlichen","nein","ja",{[fn(M.publ)]:true},!!b.publish); }
-    if(b.oos){ if(!fn(M.oos)) skip.push("Nicht vorrätig verkaufen: Feld in etron nicht erkannt"); else if(t[fn(M.oos)]!==true) opt("oos","Nicht vorrätig: Verkauf fortsetzen","nein","ja",{[fn(M.oos)]:true},true); }
+    if(b.oos||(b.oosOffer&&betaOk())){ if(!fn(M.oos)){ if(b.oos) skip.push("Nicht vorrätig verkaufen: Feld in etron nicht erkannt"); } else if(t[fn(M.oos)]!==true) opt("oos","Nicht vorrätig: Verkauf fortsetzen","nein","ja",{[fn(M.oos)]:true},!!b.oos); } /* vb-v374: im Prüffeld (oosOffer) immer anbieten, nicht vorangehakt */
     // Hauptbild: leer → ergänzen; vorhanden → nur auf Wunsch ersetzen
     const hasNew=!!b.hasImg||typeof b.image==="string"; if(!hasNew) skip.push("Bild: beim Lieferanten keins gefunden");
     else if(empty(t.image_128)) opt("img","Hauptbild ergänzen","","Bild vom Lieferanten",{},true,{img:true}); else opt("img","Hauptbild ersetzen","vorhanden","Bild vom Lieferanten",{},!!b.imgReplace,{img:true});
