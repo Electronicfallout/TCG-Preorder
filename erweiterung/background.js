@@ -64,6 +64,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   chrome.storage.local.get('res').then((o) => reply(((o.res || {})[msg.url]) || null), () => reply(null)); return true;
 });
 
+// 1.59 (Tommy, 23.12.): Knopf „In Asmodee-Warenkorb“ in etron → App-Seite mit dieser Bestellung öffnen
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.type !== 'asm_open' || sender.id !== chrome.runtime.id || !/^\d{1,9}$/.test(String(msg.po || ''))) return;
+  (async () => { const hash = '#asmkorb-' + msg.po + '.' + Date.now(), t = (await chrome.tabs.query({ url: APP_URL + '*' }))[0];
+    if (t) { await chrome.tabs.update(t.id, { url: t.url.split('#')[0] + hash, active: true }); try { await chrome.windows.update(t.windowId, { focused: true }); } catch (e) {} } else await chrome.tabs.create({ url: APP_URL + hash });
+    reply({ ok: true }); })().catch((e) => reply({ error: String(e && e.message || e) })); return true;
+});
+
 chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
   if (!ALLOWED_ORIGINS.includes(origin)) { reply({ error: 'Herkunft nicht erlaubt' }); return; }
@@ -110,6 +118,17 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     const q = String(msg.q || '').trim().slice(0, 80); if (!q) { reply({ error: 'leer' }); return; }
     asmFind(q, msg.base).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
+  // 1.59 (Tommy, 23.12.): Asmodee-Warenkorb über die Schnellbestellung füllen (bestellt nie)
+  if (msg && msg.type === 'asmcart') {
+    const all = (Array.isArray(msg.items) ? msg.items : []).map((x) => ({ sku: String(x && x.sku || '').trim().toUpperCase(), qty: Math.round(Number(x && x.qty)) })), items = all.filter((x) => /^[A-Z0-9][A-Z0-9._-]{1,39}$/.test(x.sku) && x.qty > 0 && x.qty <= 9999).slice(0, 300), rej = all.filter((x) => !items.includes(x));
+    if (!items.length) { reply({ error: 'Keine gültigen Artikel für den Warenkorb.' }); return; }
+    // Sperre im Sitzungsspeicher: gilt auch, wenn Chrome die Erweiterung zwischendurch neu startet
+    (async () => { const o = await chrome.storage.session.get('asmBusy'); if (o.asmBusy && Date.now() - o.asmBusy < 300e3) return { error: 'Der Asmodee-Warenkorb wird gerade gefüllt, bitte kurz warten.' };
+      await chrome.storage.session.set({ asmBusy: Date.now() }); try { const r = await asmCart(items); if (r.rows) r.rows.push(...rej.map((x) => ({ sku: x.sku, want: x.qty || 0, got: -1, msg: 'Nummer oder Menge ungültig, nicht übertragen' }))); return r; } finally { await chrome.storage.session.remove('asmBusy'); }
+    })().then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+  }
+  // 1.59: etron-Planer läuft (für den Knopf in etron: solange gesperrt)
+  if (msg && msg.type === 'asm_state') { chrome.storage.local.set({ asmPl: msg.on ? Date.now() : 0 }).then(() => reply({ ok: true }), (e) => reply({ error: String(e) })); return true; }
   // 1.57 (Tommy, 18.12.): Kosmos – öffentliche Produktseiten auf kosmos.de (Shopify): Daten über <Seite>.js + Seitentext, ohne Tab; Suche per EAN
   if (msg && msg.type === 'km_get') {
     const url = typeof msg.url === 'string' ? msg.url : '', ean = String(msg.ean || '').replace(/\D/g, '');
@@ -218,6 +237,59 @@ async function asmRead() { const sleep = (ms) => new Promise((r) => setTimeout(r
   const pg = await open(/^gpsr$/i); if (pg) { out.tabs++; out.gpsr = String(vis(pg) ? pg.innerText : pg.textContent).replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500); }
   const pd2 = tabEl(/^details$/i); if (pd2) try { (pd2.closest('a,button,[role=tab]') || pd2).click(); } catch (x) {}
   return out; }
+// 1.59: Asmodee-Warenkorb. Ablauf im sichtbaren Tab: Anmeldung + Warenkorb lesen → Nummern vom Shop prüfen lassen → nur die fehlenden Mengen
+// über das Formular der Schnellbestellung in den Warenkorb → Warenkorb erneut lesen und vergleichen. Ein zweiter Klick legt deshalb nichts doppelt hinein.
+async function asmState() { // läuft in der Asmodee-Seite: angemeldet? was liegt im Warenkorb?
+  const r = await fetch('/customer/section/load/?sections=cart,customer&force_new_section_timestamp=false', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+  if (!r.ok) return { err: 'Warenkorb nicht lesbar (HTTP ' + r.status + ')' }; const j = await r.json(); if (!j.cart) return { err: 'Warenkorb nicht lesbar' };
+  const n = Number(j.cart.summary_count) || 0, items = (Array.isArray(j.cart.items) ? j.cart.items : []).map((x) => ({ sku: String(x.product_sku || '').trim().toUpperCase(), qty: Number(x.qty) || 0 }));
+  // summary_count = Zahl der Zeilen oder der Stücke; passt beides nicht, fehlen Zeilen → lieber abbrechen als doppelt hineinlegen
+  if (n !== items.length && Math.abs(n - items.reduce((s, x) => s + x.qty, 0)) > 0.001 || items.some((x) => !x.sku)) return { err: 'Der Asmodee-Warenkorb konnte nicht vollständig gelesen werden. Bitte dort nachsehen.' };
+  return { login: !(j.customer && (j.customer.firstname || j.customer.fullname)), items };
+}
+async function asmCheck(items) { // läuft in der Asmodee-Seite: Nummern prüfen wie beim Eintippen in der Schnellbestellung, legt nichts in den Warenkorb
+  const key = (document.querySelector('input[name="form_key"]') || {}).value || '', out = {};
+  for (let i = 0; i < items.length; i += 40) { const r = await fetch('/quickorder/ajax/search/', { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, body: new URLSearchParams({ items: JSON.stringify(items.slice(i, i + 40)), errorType: 'item', form_key: key }) });
+    if (!r.ok) return { err: 'Schnellbestellung antwortet nicht (HTTP ' + r.status + ')' }; const j = await r.json();
+    for (const x of Object.values(j.items || {})) { const t = new DOMParser().parseFromString(String(x.result || ''), 'text/html').body.textContent.trim(); out[String(x.sku).toUpperCase()] = { ok: !Number(x.isError), msg: t.slice(0, 200) }; } }
+  return { items: out };
+}
+function asmSubmit(items) { // läuft in der Asmodee-Seite: Formular „Schnellbestellung“ mit unseren Zeilen abschicken (Knopf „In den Warenkorb“)
+  const form = document.querySelector('form.form-addbysku[action*="/quickorder/"]'); if (!form) return { err: 'Die Schnellbestellung sieht anders aus als erwartet. Es wurde nichts in den Warenkorb gelegt.' };
+  const key = (document.querySelector('input[name="form_key"]') || {}).value; if (!key) return { err: 'Sicherheitsschlüssel der Seite fehlt. Es wurde nichts in den Warenkorb gelegt.' };
+  form.querySelectorAll('[name^="items["],[name="multiple_skus"],[name="form_key"]').forEach((e) => e.removeAttribute('name'));
+  const add = (n, v) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; form.appendChild(i); };
+  items.forEach((x, i) => { add('items[' + i + '][sku]', x.sku); add('items[' + i + '][qty]', String(x.qty)); }); add('form_key', key);
+  setTimeout(() => HTMLFormElement.prototype.submit.call(form), 50); return { ok: true };
+}
+async function asmCart(items) {
+  const ROOT = 'https://retail.asmodee.de/', old = (await chrome.storage.session.get('asmTab')).asmTab, prev = old ? await chrome.tabs.get(old).catch(() => null) : null;
+  // nur den eigenen Tab vom letzten Mal wiederverwenden, nie einen von Tommy geöffneten (oder einen, der schon in der Kassa ist)
+  const tab = prev && /^https:\/\/retail\.asmodee\.de\/(checkout\/cart|quickorder|customer\/account)/.test(prev.url || '') ? await chrome.tabs.update(old, { url: ROOT + 'quickorder/?vb=' + Date.now(), active: true }) : await chrome.tabs.create({ url: ROOT + 'quickorder/', active: true });
+  await chrome.storage.session.set({ asmTab: tab.id }); try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {} await wait(300);
+  const run = async (func, args) => { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args: args || [] }); if (!r || !r.result) throw new Error('Die Asmodee-Seite antwortet nicht.'); if (r.result.err) throw new Error(r.result.err); return r.result; };
+  const loaded = async (test) => { for (let i = 0; i < 60; i++) { await wait(500); const t = await chrome.tabs.get(tab.id).catch(() => null); if (!t) throw new Error('Der Asmodee-Tab wurde geschlossen.'); if (t.status === 'complete' && test(t.url || '')) return t.url; } return ''; };
+  const nk = (k) => (/^\d+$/.test(k) ? k.replace(/^0+(?=\d)/, '') : k), sum = (s) => { const m = {}; for (const x of s.items) m[nk(x.sku)] = (m[nk(x.sku)] || 0) + x.qty; return m; };
+  if (!await loaded((u) => u.startsWith(ROOT + 'quickorder'))) throw new Error('Die Asmodee-Seite lädt nicht.');
+  const s0 = await run(asmState); if (s0.login) { await chrome.tabs.update(tab.id, { url: ROOT + 'customer/account/login/' }); return { login: true }; }
+  const have = sum(s0), chk = (await run(asmCheck, [items])).items, msg = {};
+  for (const x of items) if (!chk[x.sku] || !chk[x.sku].ok) msg[x.sku] = (chk[x.sku] && chk[x.sku].msg) || 'vom Shop nicht angenommen';
+  const todo = items.filter((x) => !msg[x.sku]).map((x) => ({ sku: x.sku, qty: x.qty - (have[nk(x.sku)] || 0) })).filter((x) => x.qty > 0);
+  let now = have;
+  if (todo.length) {
+    // Das Absenden lädt die Seite neu: Marke setzen und warten, bis sie weg ist
+    await run(() => { window.__vbAsm = 1; return { ok: true }; }); await run(asmSubmit, [todo]);
+    let gone = false; for (let i = 0; i < 120 && !gone; i++) { await wait(500); const t = await chrome.tabs.get(tab.id).catch(() => null); if (!t) throw new Error('Der Asmodee-Tab wurde geschlossen. Bitte den Warenkorb dort prüfen.'); if (t.status !== 'complete') continue;
+      try { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => !window.__vbAsm }); gone = !!(r && r.result); } catch (e) {} }
+    if (!gone) throw new Error('Der Asmodee-Shop hat nicht rechtzeitig geantwortet. Bitte den Warenkorb dort prüfen, ein zweiter Klick ergänzt nur, was fehlt.');
+    now = sum(await run(asmState));
+  }
+  const t = await chrome.tabs.get(tab.id).catch(() => null); if (t && !/\/checkout\/cart/.test(t.url || '')) await chrome.tabs.update(tab.id, { url: ROOT + 'checkout/cart/' });
+  const mine = new Set(items.map((x) => nk(x.sku)));
+  // Neue, unbekannte Nummern im Warenkorb und eigene fehlen: Shop führt sie anders → App sperrt den zweiten Klick
+  if (todo.some((x) => !now[nk(x.sku)]) && Object.keys(now).some((k) => !mine.has(k) && (now[k] || 0) > (have[k] || 0))) return { odd: true };
+  return { rows: items.map((x) => ({ sku: x.sku, want: x.qty, got: now[nk(x.sku)] || 0, msg: msg[x.sku] || '' })), other: Object.keys(now).filter((k) => !mine.has(k)).length };
+}
 async function asmFind(q, base) {
   const root = typeof base === 'string' && /^http:\/\/127\.0\.0\.1:8792\/asm\/$/.test(base) ? base : 'https://retail.asmodee.de/';
   const u = root + 'catalogsearch/result/?q=' + encodeURIComponent(q);
