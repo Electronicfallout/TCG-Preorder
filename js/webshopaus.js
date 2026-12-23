@@ -11,7 +11,7 @@
 
 export const AUS_MAX = 15;
 const RIB = { html: "Aus dem Webshop (App)", html_class: "vb-raus d-none", bg_color: "#6c757d", text_color: "#ffffff" };
-const TCG_CATEG = /^(Hive Games|Pokemon|TCGs|Yu-Gi-Oh)/; // etron-Produktkategorien der Sammelkartenspiele
+const TCG_CATEG = /^(Hive Games|Pok[eé]mon|TCGs|Yu-Gi-Oh)/; // etron-Produktkategorien der Sammelkartenspiele
 const LIM = 5000;
 
 const idOf = v => Array.isArray(v) ? +v[0] || 0 : +v || 0;
@@ -39,15 +39,16 @@ export function planDrop(cands, f, S) {
   return cands.filter(p => !f.po.has(p.id) && !f.so.has(p.id) && (S.out.has(p.id) || (!f.rule.has(p.id) && f.stocked.has(p.id))));
 }
 // Artikel mit unserem Band: back = Ware da, wieder freigeben; hand = jemand hat sie selbst freigegeben (Band weg), davon
-// keep = ausverkauft freigegeben → bleibt künftig im Shop; adopt = fehlt in der Liste; clear = nicht von der App (z. B. Kopie eines Artikels)
+// keep = ausverkauft freigegeben → bleibt künftig im Shop; adopt = fehlt in der Liste;
+// lost = fehlt in der Liste und hat schon wieder Ware (nur anzeigen); clear = nicht von der App (z. B. Kopie eines Artikels)
 export function planMarked(marked, logIds, stocked) {
-  const r = { back: [], hand: [], keep: [], adopt: [], clear: [] };
+  const r = { back: [], hand: [], keep: [], adopt: [], lost: [], clear: [] };
   for (const p of marked) {
     if (p.active === false) continue;
     const qty = +p.qty_available > 0;
     if (p.is_published) { r.hand.push(p); if (!qty && !p.allow_out_of_stock_order && !p.is_preorder_product) r.keep.push(p); }
     else if (logIds.has(p.id)) { if (qty && p.sale_ok) r.back.push(p); }
-    else if (!qty && stocked.has(p.id)) r.adopt.push(p);
+    else if (stocked.has(p.id)) (qty ? r.lost : r.adopt).push(p);
     else r.clear.push(p);
   }
   return r;
@@ -56,7 +57,9 @@ export function planMarked(marked, logIds, stocked) {
 // ---------- etron
 const AS = { busy: false, err: "", res: null, q: "", hits: null };
 export function ausCfg(X) { return { on: true, keep: [], out: [], log: [], ask: null, ...(X.config()?.webshopAus || {}) }; }
-const save = (X, v) => X.writeConfig("webshopAus", { ...ausCfg(X), ...v });
+// Nur die geänderten Felder speichern, damit Eingaben an einem anderen PC nicht überschrieben werden
+const save = (X, v) => X.patchConfig("webshopAus", v);
+const trimLog = L => { let n = 0; return L.filter(l => !l.back || ++n <= 200); }; // noch entfernte Artikel nie kürzen
 const short = p => ({ id: p.id, name: String(p.name || "").slice(0, 120), ref: String(p.default_code || "") });
 const F = ["id", "name", "default_code", "categ_id", "public_categ_ids", "qty_available", "incoming_qty", "outgoing_qty", "reordering_min_qty", "allow_out_of_stock_order", "is_preorder_product", "website_ribbon_id", "is_published", "sale_ok", "active", "bundle_line_ids"];
 
@@ -103,11 +106,12 @@ async function facts(X, c, tmpls) {
 
 // Abgleich. dry = nur zeigen; only = Set der freigegebenen IDs (Antwort „Ja“ auf die Rückfrage), dann ohne Obergrenze
 export async function syncAus(X, { dry = false, quiet = false, only = null } = {}) {
-  if (AS.busy) return null; AS.busy = true; AS.err = ""; if (!quiet) X.rerender();
+  if (AS.busy) return null; AS.busy = true; AS.err = ""; const hadAsk = !!ausCfg(X).ask; if (!quiet) X.rerender();
   try {
     const c = await X.ewCfg(); if (!c || !c.key) throw new Error("etron-Zugang ist nicht eingerichtet (Einstellungen → etron-Schnittstelle).");
+    if (!await X.freshConfig()) throw new Error("Dropbox ist gerade nicht abgeglichen, darum nichts geändert.");
     const cfg = ausCfg(X), S = { keep: new Set(cfg.keep.map(k => +k.id)), out: new Set(cfg.out.map(k => +k.id)), abv: new Set() };
-    S.abv = new Set((await read(X, c, "product.public.category", [["display_name", "ilike", "bverkauf"]], ["id"])).map(k => +k.id));
+    S.abv = new Set((await read(X, c, "product.public.category", [], ["id", "display_name"])).filter(k => /abverkauf/i.test(String(k.display_name || ""))).map(k => +k.id));
     let ribs = await ribbon(X, c, false);
     // 1) Schon herausgenommene Artikel: wieder Ware da? von Hand freigegeben?
     const marked = ribs.length ? await read(X, c, "product.template", [["active", "in", [true, false]], ["website_ribbon_id", "in", ribs]], F) : [];
@@ -117,15 +121,15 @@ export async function syncAus(X, { dry = false, quiet = false, only = null } = {
     // 2) Neu ausverkaufte Artikel. Sets findet etron über „Bestand ≤ 0“ nicht, darum extra lesen und hier prüfen.
     const pub = [["is_published", "=", true], ["sale_ok", "=", true]];
     const items = [...await read(X, c, "product.template", [...pub, ["type", "=", "product"], ["qty_available", "<=", 0], ["website_ribbon_id", "=", false]], F),
-      ...await read(X, c, "product.template", [...pub, ["detailed_type", "=", "bundle"]], F)];
+      ...await read(X, c, "product.template", [...pub, ["bundle_line_ids", "!=", false]], F)];
     const cands = preCand([...new Map(items.map(p => [p.id, p])).values()], S);
     let drop = planDrop(cands, await facts(X, c, cands), S); if (only) drop = drop.filter(p => only.has(p.id));
     const ask = !only && drop.length > AUS_MAX;
-    const res = { dry, at: new Date().toLocaleString("de-AT"), nDrop: drop.length, nBack: M.back.length, nHand: M.hand.length, ask, drop: drop.map(p => ({ ...short(p), why: ausGroup(p, S) })), back: M.back.map(short) };
+    const res = { dry, at: new Date().toLocaleString("de-AT"), nDrop: drop.length, nBack: M.back.length, nHand: M.hand.length, ask, drop: drop.map(p => ({ ...short(p), why: ausGroup(p, S) })), back: M.back.map(short), lost: M.lost.map(short) };
     if (!dry) {
       // Liste nach jedem Schreibvorgang gleich speichern, damit sie auch bei einem Abbruch stimmt
       const upd = async (ids, fn) => { const s = new Set(ids.map(p => p.id)); if (s.size) await save(X, { log: ausCfg(X).log.map(l => !l.back && s.has(+l.id) ? { ...l, ...fn } : l) }); };
-      const addLog = async (L, why) => { if (!L.length) return; const s = new Set(L.map(p => p.id)); await save(X, { log: [...L.map(p => ({ ...short(p), at: today(), why: why(p) })), ...ausCfg(X).log.filter(l => l.back || !s.has(+l.id))].slice(0, 500) }); };
+      const addLog = async (L, why) => { if (!L.length) return; const s = new Set(L.map(p => p.id)); await save(X, { log: trimLog([...L.map(p => ({ ...short(p), at: today(), why: why(p) })), ...ausCfg(X).log.filter(l => l.back || !s.has(+l.id))]) }); };
       if (M.clear.length) { await write(X, c, M.clear.map(p => p.id), { website_ribbon_id: false }); X.dlog("WARN", "Webshop aus: Band bei fremden Artikeln entfernt: " + M.clear.map(p => p.id).join(", ")); }
       if (M.hand.length) { await write(X, c, M.hand.map(p => p.id), { website_ribbon_id: false }); await upd(M.hand, { back: today(), hand: true });
         const k = ausCfg(X).keep, n = M.keep.filter(p => !k.some(x => +x.id === p.id)); if (n.length) await save(X, { keep: [...k, ...n.map(short)] }); }
@@ -134,15 +138,18 @@ export async function syncAus(X, { dry = false, quiet = false, only = null } = {
       if (ask) { const key = L => L.map(p => p.id).sort((a, b) => a - b).join(); if (!cfg.ask || key(cfg.ask.list) !== key(drop)) await save(X, { ask: { at: today(), list: drop.map(p => ({ ...short(p), why: ausGroup(p, S) })) } }); }
       else {
         if (drop.length) { if (!ribs.length) ribs = await ribbon(X, c, true);
-          for (const L of chunks(drop, 100)) { await write(X, c, L.map(p => p.id), { is_published: false, website_ribbon_id: ribs[0] }); await addLog(L, p => ausGroup(p, S)); } }
+          for (const P of chunks(drop, 100)) {
+            // direkt vor dem Schreiben noch einmal lesen (jemand könnte den Artikel inzwischen geändert haben)
+            const L = preCand(await read(X, c, "product.template", [["id", "in", P.map(p => p.id)]], F), S); if (!L.length) continue;
+            await write(X, c, L.map(p => p.id), { is_published: false, website_ribbon_id: ribs[0] }); await addLog(L, p => ausGroup(p, S)); } }
         if (ausCfg(X).ask) await save(X, { ask: null });
       }
       lastRun(Date.now());
     }
-    X.dlog("INFO", `Webshop aus${dry ? " (Vorschau)" : ""}: geprüft ${items.length}, Kandidaten ${cands.length}, raus ${ask ? "Rückfrage " : ""}${drop.length}, zurück ${M.back.length}, von Hand ${M.hand.length}`);
+    X.dlog("INFO", `Webshop aus${dry ? " (Vorschau)" : ""}: geprüft ${items.length}, Kandidaten ${cands.length}, raus ${ask ? "Rückfrage " : ""}${drop.length}, zurück ${M.back.length}${M.lost.length ? ", ohne Listeneintrag " + M.lost.map(p => p.id).join("/") : ""}, von Hand ${M.hand.length}`);
     return AS.res = res;
   } catch (e) { AS.err = String(e.message || e).slice(0, 300); X.dlog("WARN", "Webshop aus: " + AS.err); return null; }
-  finally { AS.busy = false; if (!quiet || AS.res?.ask) X.rerender(); }
+  finally { AS.busy = false; if (!quiet || (AS.res?.ask && !hadAsk)) X.rerender(); }
 }
 
 // Antwort auf die Rückfrage: Ja = genau diese Artikel (soweit noch ausverkauft) heraus, Nein = alle auf „immer im Shop lassen“
@@ -174,7 +181,7 @@ export function ausPanel(X) {
   const pills = (L, k) => L.length ? L.map(p => `<span class="pill">${esc(p.name)}${ed ? ` <a href="#" data-wadel="${k}:${+p.id}" title="von der Liste nehmen">✕</a>` : ""}</span>`).join(" ") : `<span class="muted">keine</span>`;
   const row = p => `<div>• ${esc(p.name)} <span class="muted">${esc(p.ref)}${p.why ? " · " + esc(p.why) : ""}</span></div>`;
   const out = cfg.log.filter(l => !l.back), back = cfg.log.filter(l => l.back);
-  const res = r ? `<div class="note" style="margin-top:8px"><b>${r.dry ? "Vorschau" : "Abgleich"} ${esc(r.at)}</b>: ${r.ask ? `<b>${r.nDrop}</b> Artikel wären ausverkauft, die App fragt zuerst` : `${r.dry ? "würde" : "✓"} <b>${r.nDrop}</b> herausnehmen`}, <b>${r.nBack}</b> wieder freigeben.${r.drop.map(row).join("")}${r.back.length ? `<div><b>Wieder da:</b></div>${r.back.map(row).join("")}` : ""}</div>` : "";
+  const res = r ? `<div class="note" style="margin-top:8px"><b>${r.dry ? "Vorschau" : "Abgleich"} ${esc(r.at)}</b>: ${r.ask ? `<b>${r.nDrop}</b> Artikel wären ausverkauft, die App fragt zuerst` : `${r.dry ? "würde" : "✓"} <b>${r.nDrop}</b> herausnehmen`}, <b>${r.nBack}</b> wieder freigeben.${r.drop.map(row).join("")}${r.back.length ? `<div><b>Wieder da:</b></div>${r.back.map(row).join("")}` : ""}${r.lost.length ? `<div class="bad"><b>Haben wieder Ware, stehen aber nicht auf der Liste der App (bitte in etron selbst freigeben):</b></div>${r.lost.map(row).join("")}` : ""}</div>` : "";
   const hits = AS.hits ? (AS.hits.length ? AS.hits.map(p => `<div class="row" style="gap:6px;margin-top:4px"><span>${esc(p.name)} <span class="muted">${esc(p.ref)}</span></span><button class="sm" data-waadd="keep:${+p.id}">immer im Shop lassen</button><button class="sm" data-waadd="out:${+p.id}">ausgelaufen</button></div>`).join("") : `<div class="muted">Nichts gefunden.</div>`) : "";
   return `<div class="panel"><h2>Webshop: ausverkaufte Artikel</h2>
     <p class="muted">TCG- und Abverkaufsartikel ohne Nachbestellregel verschwinden aus dem Webshop, sobald sie ausverkauft sind und nichts mehr bestellt ist. Andere Artikel nur, wenn du sie unten als „ausgelaufen“ markierst.

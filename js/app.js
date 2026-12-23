@@ -953,7 +953,10 @@ const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
   extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f) };
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
 // Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
-const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen"||h0()==="produkte") render(); } };
+const WEB_CTX = { ...VK_CTX, config:()=>S.config,
+  // vb-v381: nur einzelne Felder ändern (andere PCs) / vorher den aktuellen Dropbox-Stand holen
+  patchConfig:(k,v)=>{ const o=S.doc?.obj?.config?.[k]; return write("config",k,v,o&&!o.deleted?"update":"set"); }, freshConfig:async()=>{ if(!S.doc) return false; await S.doc.sync(); return S.doc.status==="ok"||(S.doc.status==="syncing"&&Date.now()-S.doc.lastSync<60000); },
+  writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen"||h0()==="produkte") render(); } };
 setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); if(S.config) tcgDaily(WEB_CTX); if(S.config) ausDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,10*60*1000); },15000);
 setTimeout(function abTick(){ try{ if(etronOn()&&!S.desktop&&h0()!=="abholungen") loadPickups(AB_CTX,true); else abBadge(AB_CTX); }catch(e){} setTimeout(abTick,30*60*1000); },8000);
 
