@@ -165,7 +165,7 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
     } catch (e) { catErr = "nicht lesbar: " + String(e.message || e).slice(0, 160); }
     X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}, Kategorien umsortiert ${catMoved}${catErr ? " (Fehler: " + catErr + ")" : ""}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
     WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length, catMoved, catErr };
-    if (!dry && !errs.length) await X.writeConfig("webshop", { ...cfg, last: today() });
+    if (!dry && !errs.length) { lastRun(Date.now()); if (cfg.last !== today()) await X.writeConfig("webshop", { ...cfg, last: today() }); }
     return WS.res;
   } catch (e) { WS.err = String(e.message || e); X.dlog("WARN", "Webshop vorbestellbar: " + WS.err); return null; }
   finally { WS.busy = false; if (!quiet) X.rerender(); }
@@ -213,11 +213,14 @@ export function stuckHtml(X, { panel = false } = {}) {
     <div class="muted" style="margin-top:4px">Geprüft ${esc(at)}${WSS.busy ? " · läuft …" : ""}${btn}</div>${WSS.err ? `<div>${esc(WSS.err)}</div>` : ""}</div>`;
 }
 
-// Einmal am Tag automatisch (auf dem ersten PC, der die App öffnet)
+// Letzter erfolgreicher Abgleich auf diesem PC (nur lokal, damit die gemeinsamen Einstellungen nicht stündlich geschrieben werden)
+const lastRun = t => { try { if (t) localStorage.setItem("vb.wsLast", String(t)); return +localStorage.getItem("vb.wsLast") || 0; } catch (e) { return t || 0; } };
+// Automatisch beim Öffnen der App und dann stündlich (Band „vorbestellbar“, Kategorien); hängende Aufträge einmal am Tag
 export function webshopDaily(X) {
   try {
     if (!X.etronOn()) return;
-    const cfg = wsCfg(X); if (cfg.on && cfg.last !== today()) syncWebshop(X, { quiet: true });
+    // Stündlich (Tommy 23.12.): neue Artikel mit „Verkauf fortsetzen“ bekommen ihr Band spätestens nach einer Stunde
+    const cfg = wsCfg(X); if (cfg.on && (cfg.last !== today() || Date.now() - lastRun() > 55 * 60000)) syncWebshop(X, { quiet: true });
     if (stuckCfg(X).day !== today()) checkStuck(X, { quiet: true });
   } catch (e) {}
 }
@@ -246,12 +249,12 @@ export function webshopPanel(X) {
       Vorbestellartikel zeigen „vorbestellbar“, solange keine Ware zugebucht ist, auch wenn etron die bestellte Menge schon als verfügbar zählt.</li>
       <li>Artikel aus den Kategorien unten, die ausverkauft und beim Händler bestellt sind: Die App setzt „Verkauf fortsetzen“ selbst und nimmt es nach dem Wareneingang wieder weg.</li></ul>
     <p class="muted">Außerdem sortiert der Abgleich die Webshop-Kategorien alphabetisch, jede Ebene für sich. Neue Kategorien sind spätestens am nächsten Tag richtig einsortiert.</p>
-    <p class="muted">Läuft einmal täglich automatisch beim Öffnen der App${cfg.last ? ` (zuletzt ${esc(cfg.last.split("-").reverse().join("."))})` : ""}. Kommt Ware rein, zeigt der Shop sofort grün „lagernd“ (Vorbestellartikel ab dem nächsten Abgleich in der Liste; auf der Produktseite zeigen Vorbestellartikel „vorbestellbar“, solange sie in etron als Vorbestellung markiert sind).</p>
+    <p class="muted">Läuft automatisch beim Öffnen der App und dann stündlich, solange sie offen ist${cfg.last ? ` (zuletzt ${esc(cfg.last.split("-").reverse().join("."))})` : ""}. Kommt Ware rein, zeigt der Shop sofort grün „lagernd“ (Vorbestellartikel ab dem nächsten Abgleich in der Liste; auf der Produktseite zeigen Vorbestellartikel „vorbestellbar“, solange sie in etron als Vorbestellung markiert sind).</p>
     ${stuckHtml(X, { panel: true })}
     <div class="row" style="gap:6px;flex-wrap:wrap"><b>Kategorien:</b> ${catsHtml} ${add}</div>
     ${WS.catsErr ? `<div class="note bad">${esc(WS.catsErr)}</div>` : ""}
     <div class="row" style="margin-top:8px"><button id="ws-dry" ${WS.busy ? "disabled" : ""}>Vorschau</button>${canEdit ? `<button id="ws-run" class="pri" ${WS.busy ? "disabled" : ""}>Jetzt abgleichen</button>` : ""}
-      <label class="row" style="gap:6px"><input type="checkbox" id="ws-on" ${cfg.on ? "checked" : ""} ${canEdit ? "" : "disabled"}> täglich automatisch</label>${WS.busy ? `<span class="muted">läuft …</span>` : ""}</div>
+      <label class="row" style="gap:6px"><input type="checkbox" id="ws-on" ${cfg.on ? "checked" : ""} ${canEdit ? "" : "disabled"}> automatisch (stündlich)</label>${WS.busy ? `<span class="muted">läuft …</span>` : ""}</div>
     ${WS.err ? `<div class="note bad">${esc(WS.err)}</div>` : ""}${res}</div>`;
 }
 
