@@ -10,6 +10,7 @@ import { renderCardmarket } from './cardmarket.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
+import { tcgPanel, bindTcg, tcgDaily, tcgForNew, KW as TCG_KW } from './tcg.js';
 import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew, stuckHtml, checkStuck } from './webshop.js';
 import { ART, HEO_URL, CG_ERR, cgParse, cgVkRows, cgLoad, bsParse, bsRowsAll, bsLoad, artBoosterName, artLoadLists, renderArtikel, artLink, artCountryCode, artMfrObj, artAutoOn, artAutoRun, artPubGuess, mktApp, artListSet } from './artikel.js';
 
@@ -952,7 +953,7 @@ const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
 // Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
 const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen"||h0()==="produkte") render(); } };
-setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,60*60*1000); },15000);
+setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); if(S.config) tcgDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,60*60*1000); },15000);
 setTimeout(function abTick(){ try{ if(etronOn()&&!S.desktop&&h0()!=="abholungen") loadPickups(AB_CTX,true); else abBadge(AB_CTX); }catch(e){} setTimeout(abTick,30*60*1000); },8000);
 
 // ---------- etron in der Web-Version: über die Chrome-Erweiterung „TCG Vorbestellungen – etron-Verbindung“ (Ordner erweiterung/)
@@ -1447,7 +1448,8 @@ const EW_ACTIONS = {
     if(fn(M.resp)&&(id(b.resp)||id(b.supplier))) v[fn(M.resp)]=id(b.resp)||id(b.supplier);
     // Herstellercode: Herstellernummer, wenn der Lieferant eine angibt (Blackfire, Tommy 29.11.), sonst Lieferanten-Nr.
     if(fn(M.herst)&&!b.noHerst&&ewStr(b.mfr||b.supcode)) v[fn(M.herst)]=ewStr(b.mfr||b.supcode,60);
-    { const P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); if(P.length&&fn(M.pub)) v[fn(M.pub)]=[[6,0,P]]; }
+    /* vb-v378 (Tommy 23.12.): Sammelkartenspiele bekommen Hauptkategorie, Unterkategorie und Suchbegriffe gleich mit (js/tcg.js) */
+    let tcgMsg=""; { let P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); const T=await tcgForNew(WEB_CTX,c,name,P); if(fn(M.pub)) P=T.pubs; if(P.length&&fn(M.pub)) v[fn(M.pub)]=[[6,0,P]]; if(T.words) v[TCG_KW]=T.words; tcgMsg=T.msg; }
     if(b.publish&&fn(M.publ)) v[fn(M.publ)]=true;
     if(b.oos&&fn(M.oos)) v[fn(M.oos)]=true;
     if(ewStr(b.deName)&&fn(b.deField)) v[fn(b.deField)]=ewStr(b.deName,200);
@@ -1474,7 +1476,7 @@ const EW_ACTIONS = {
     const bcMsg=v.barcode&&E12.zero?(pp[0]?.id?await ewXbcZero(c,pp[0].id,E12.zero):`Zusatz-Barcode ${E12.zero} nicht gesetzt (Artikel-ID fehlt)`):""; /* vb-v376: 0-Form als Zusatz-Barcode */
     await ewArtNote(c,tid,"Angelegt",/^Nachbestellregel angelegt/.test(opMsg)?opMsg:"");
     if(b.oos&&fn(M.oos)) await ribbonForNew(WEB_CTX,c,tid); /* Webshop „vorbestellbar“ (Tommy 11.12.) */
-    return {tmpl:tid,id:pp[0]?.id||null,opMsg,bcMsg,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
+    return {tmpl:tid,id:pp[0]?.id||null,opMsg,bcMsg,tcgMsg,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },
   // Preisabgleich (Tommy, 29.11., Games-Workshop-Liste): VK und EK vorhandener Artikel aktualisieren; dry = nur Vorschau
   // GW-Bilder (vb-v203): welche Artikel haben noch kein Bild?
   // GW-Bestellung (Tommy, 30.11.): offene Angebotsanfragen an GW + Rückstandsliste (offene Wareneingänge von GW)
@@ -3051,7 +3053,7 @@ function renderSettings(){
     <div class="row"><button id="inv">Einladungscode anzeigen</button></div><textarea id="invt" hidden rows="3" style="width:100%" readonly></textarea></div>` : ""}
   ${etronPanel()}
   ${etronApiPanel()}
-  ${etronOn()||S.config?.webshop?webshopPanel(WEB_CTX):""}
+  ${etronOn()||S.config?.webshop?webshopPanel(WEB_CTX)+tcgPanel(WEB_CTX):""}
   ${heoApiPanel()}
   ${paPanel()}
   ${betaPanel()}
@@ -3068,7 +3070,7 @@ function renderSettings(){
     <p class="muted">Liest eine Excel-Liste (z. B. Name, Telefon, E-Mail, Produkt A, Produkt B) nur hier im Browser ein. In den Produktspalten zählt eine Zahl als Menge, jeder andere Eintrag als 1 Stück.</p>
     <div class="row"><input type="file" id="xlf" accept=".xlsx,.xls,.csv"></div><div id="xlui"></div></div>`;
   $("#xlf").onchange = e => xlStart(e.target.files[0]);
-  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindWebshop(WEB_CTX); bindHeoApi(); bindPa(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
+  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindWebshop(WEB_CTX); bindTcg(WEB_CTX); bindHeoApi(); bindPa(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
   if (isDisk) { bindMigrate();
     $("#openlog").onclick = () => desk("/api/openlog", { method: "POST" }).then(r => r.json()).then(j => toast("Log: " + j.path, 6000));
     $("#openlogdir").onclick = () => desk("/api/openlog?folder=1", { method: "POST" }).then(r => r.json()).then(j => toast("Ordner: " + j.path, 6000)); $("#quit").onclick = async () => { await S.doc.sync(); try { await desk("/api/quit", { method: "POST" }); } catch (e) {}
