@@ -262,29 +262,45 @@ function asmSubmit(items) { // läuft in der Asmodee-Seite: Formular „Schnellb
   items.forEach((x, i) => { add('items[' + i + '][sku]', x.sku); add('items[' + i + '][qty]', String(x.qty)); }); add('form_key', key);
   setTimeout(() => HTMLFormElement.prototype.submit.call(form), 50); return { ok: true };
 }
+// 1.60 (Tommy, 23.12.: „nix passiert“): Stand und Fehler groß im Asmodee-Tab zeigen, die Meldung in der App sieht man von dort nicht
+function asmNote(txt, bad, done) { // läuft in der Asmodee-Seite
+  let d = document.getElementById('vb-asm-note'); if (!d) { d = document.createElement('div'); d.id = 'vb-asm-note'; d.setAttribute('role', 'status'); (document.body || document.documentElement).appendChild(d); }
+  d.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;max-width:640px;padding:16px 22px;border-radius:8px;color:#fff;font:600 17px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);background:' + (bad ? '#b00020' : '#1a7f37'); d.textContent = txt + (bad || done ? ' (Klick schließt)' : ''); if (bad || done) { d.style.cursor = 'pointer'; d.onclick = () => d.remove(); } if (done) setTimeout(() => d.remove(), 20000); return { ok: true };
+}
+// Die Anzeige darf das Ergebnis nie aufhalten (Seite lädt nicht fertig): sofort einfügen, höchstens 2 s warten
+const asmSay = (tabId, args) => Promise.race([chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: asmNote, args }).catch(() => {}), wait(2000)]);
 async function asmCart(items) {
+  const st = { step: 'Seite öffnen', tab: 0 };
+  try { return await asmCart1(items, st); }
+  catch (e) { const m = String(e && e.message || e); if (st.tab) await asmSay(st.tab, ['✗ Nicht fertig geworden bei „' + st.step + '“: ' + m, true]); throw new Error(m + ' (Schritt: ' + st.step + ')'); }
+}
+async function asmCart1(items, st) {
   const ROOT = 'https://retail.asmodee.de/', old = (await chrome.storage.session.get('asmTab')).asmTab, prev = old ? await chrome.tabs.get(old).catch(() => null) : null;
   // nur den eigenen Tab vom letzten Mal wiederverwenden, nie einen von Tommy geöffneten (oder einen, der schon in der Kassa ist)
   const tab = prev && /^https:\/\/retail\.asmodee\.de\/(checkout\/cart|quickorder|customer\/account)/.test(prev.url || '') ? await chrome.tabs.update(old, { url: ROOT + 'quickorder/?vb=' + Date.now(), active: true }) : await chrome.tabs.create({ url: ROOT + 'quickorder/', active: true });
-  await chrome.storage.session.set({ asmTab: tab.id }); try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {} await wait(300);
+  st.tab = tab.id; await chrome.storage.session.set({ asmTab: tab.id }); try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {} await wait(300);
   const run = async (func, args) => { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args: args || [] }); if (!r || !r.result) throw new Error('Die Asmodee-Seite antwortet nicht.'); if (r.result.err) throw new Error(r.result.err); return r.result; };
   const loaded = async (test) => { for (let i = 0; i < 60; i++) { await wait(500); const t = await chrome.tabs.get(tab.id).catch(() => null); if (!t) throw new Error('Der Asmodee-Tab wurde geschlossen.'); if (t.status === 'complete' && test(t.url || '')) return t.url; } return ''; };
   const nk = (k) => (/^\d+$/.test(k) ? k.replace(/^0+(?=\d)/, '') : k), sum = (s) => { const m = {}; for (const x of s.items) m[nk(x.sku)] = (m[nk(x.sku)] || 0) + x.qty; return m; };
   if (!await loaded((u) => u.startsWith(ROOT + 'quickorder'))) throw new Error('Die Asmodee-Seite lädt nicht.');
-  const s0 = await run(asmState); if (s0.login) { await chrome.tabs.update(tab.id, { url: ROOT + 'customer/account/login/' }); return { login: true }; }
-  const have = sum(s0), chk = (await run(asmCheck, [items])).items, msg = {};
+  const say = async (step, txt) => { st.step = step; await asmSay(tab.id, ['⏳ ' + txt, false]); };
+  await say('Warenkorb lesen', 'Asmodee-Warenkorb wird gefüllt, bitte warten und nichts anklicken …'); const s0 = await run(asmState); if (s0.login) { await chrome.tabs.update(tab.id, { url: ROOT + 'customer/account/login/' }); return { login: true }; }
+  await say('Artikelnummern prüfen', items.length + ' Artikelnummern werden geprüft, bitte warten …'); const have = sum(s0), chk = (await run(asmCheck, [items])).items, msg = {};
   for (const x of items) if (!chk[x.sku] || !chk[x.sku].ok) msg[x.sku] = (chk[x.sku] && chk[x.sku].msg) || 'vom Shop nicht angenommen';
   const todo = items.filter((x) => !msg[x.sku]).map((x) => ({ sku: x.sku, qty: x.qty - (have[nk(x.sku)] || 0) })).filter((x) => x.qty > 0);
   let now = have;
-  if (todo.length) {
+  if (todo.length) { await say('In den Warenkorb legen', todo.length + ' Artikel werden in den Warenkorb gelegt, bitte warten …');
     // Das Absenden lädt die Seite neu: Marke setzen und warten, bis sie weg ist
     await run(() => { window.__vbAsm = 1; return { ok: true }; }); await run(asmSubmit, [todo]);
     let gone = false; for (let i = 0; i < 120 && !gone; i++) { await wait(500); const t = await chrome.tabs.get(tab.id).catch(() => null); if (!t) throw new Error('Der Asmodee-Tab wurde geschlossen. Bitte den Warenkorb dort prüfen.'); if (t.status !== 'complete') continue;
       try { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => !window.__vbAsm }); gone = !!(r && r.result); } catch (e) {} }
     if (!gone) throw new Error('Der Asmodee-Shop hat nicht rechtzeitig geantwortet. Bitte den Warenkorb dort prüfen, ein zweiter Klick ergänzt nur, was fehlt.');
-    now = sum(await run(asmState));
+    st.step = 'Warenkorb nachprüfen'; now = sum(await run(asmState));
   }
   const t = await chrome.tabs.get(tab.id).catch(() => null); if (t && !/\/checkout\/cart/.test(t.url || '')) await chrome.tabs.update(tab.id, { url: ROOT + 'checkout/cart/' });
+  // Zum Schluss den Warenkorb zeigen, mit Ergebnis obenauf
+  { const ok = items.filter((x) => (now[nk(x.sku)] || 0) >= x.qty).length; for (let i = 0; i < 20; i++) { const q = await chrome.tabs.get(tab.id).catch(() => null); if (!q || (q.status === 'complete' && /\/checkout\/cart/.test(q.url || ''))) break; await wait(500); }
+    await asmSay(tab.id, [ok + ' von ' + items.length + ' Artikeln liegen im Warenkorb. Bitte prüfen und selbst bestellen.' + (ok < items.length ? ' Was fehlt, steht in der App.' : ''), false, true]); }
   const mine = new Set(items.map((x) => nk(x.sku)));
   // Neue, unbekannte Nummern im Warenkorb und eigene fehlen: Shop führt sie anders → App sperrt den zweiten Klick
   if (todo.some((x) => !now[nk(x.sku)]) && Object.keys(now).some((k) => !mine.has(k) && (now[k] || 0) > (have[k] || 0))) return { odd: true };
