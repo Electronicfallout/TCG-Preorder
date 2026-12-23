@@ -10,6 +10,7 @@ import { renderCardmarket } from './cardmarket.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
+import { ausPanel, bindAus, ausDaily, ausHtml, bindAusAsk } from './webshopaus.js';
 import { tcgPanel, bindTcg, tcgDaily, tcgForNew, tcgWordsWrite } from './tcg.js';
 import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew, stuckHtml, checkStuck } from './webshop.js';
 import { ART, HEO_URL, CG_ERR, cgParse, cgVkRows, cgLoad, bsParse, bsRowsAll, bsLoad, artBoosterName, artLoadLists, renderArtikel, artLink, artCountryCode, artMfrObj, artAutoOn, artAutoRun, artPubGuess, mktApp, artListSet } from './artikel.js';
@@ -431,7 +432,7 @@ function renderProducts(){
   const tot = ps.reduce((a,p)=>{const s=stats(p);a.pre+=s.pre;a.open+=s.open;a.over+=s.over?1:0;a.wait+=s.wait;return a},{pre:0,open:0,over:0,wait:0});
   app.innerHTML = `
   <div class="row spread"><div><h1>Produkte${S.game==="Alle"?"":" · "+esc(S.game)}</h1><p class="sub">Sortiert nach Release. Auf ein Produkt klicken, um Bestellungen zu sehen und zuzuteilen.</p></div></div>
-  ${stuckHtml(WEB_CTX)}
+  ${stuckHtml(WEB_CTX)}${ausHtml(WEB_CTX)}
   <div class="tiles">
     <div class="tile"><b>${ps.length}</b><span>Produkte</span></div>
     <div class="tile"><b>${tot.pre}</b><span>Stück vorbestellt</span></div>
@@ -458,7 +459,7 @@ function renderProducts(){
       <button class="pri" ${S.canWrite?"":"disabled"}>Anlegen</button>
     </form><p class="muted">Varianten (Decks, Artworks) als eigenes Produkt anlegen, z. B. „ST45 | Rot“. Dann zählt jede Variante getrennt. Mehrere Produkte in einer gemeinsamen Liste (z. B. zwei Sets am selben Release): erstes Produkt anlegen, dann auf seiner Seite „+ Weiteres Produkt in diese Liste“.</p></div>`;
   $("#pq").oninput = e => { S.pq=e.target.value; render(); };
-  { const sb=$("#ws-stuck"); if(sb) sb.onclick=()=>{ if(!etronOn()) return toast("etron ist nicht verbunden (Erweiterung)."); checkStuck(WEB_CTX); }; }
+  { const sb=$("#ws-stuck"); if(sb) sb.onclick=()=>{ if(!etronOn()) return toast("etron ist nicht verbunden (Erweiterung)."); checkStuck(WEB_CTX); }; bindAusAsk(WEB_CTX); }
   const sa=$("#showall"); if(sa) sa.onclick=()=>setGame("Alle");
   $("#parch").onchange = e => { S.parch=e.target.checked; renderProducts(); };
   app.querySelectorAll("tr[data-go]").forEach(tr=>tr.onclick=e=>{ if(e.target.tagName!=="A"&&e.target.tagName!=="INPUT") location.hash=tr.dataset.go; });
@@ -952,8 +953,11 @@ const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
   extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f) };
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
 // Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
-const WEB_CTX = { ...VK_CTX, config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen"||h0()==="produkte") render(); } };
-setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); if(S.config) tcgDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,10*60*1000); },15000);
+const WEB_CTX = { ...VK_CTX, config:()=>S.config,
+  // vb-v381: nur einzelne Felder ändern (andere PCs) / vorher den aktuellen Dropbox-Stand holen
+  patchConfig:(k,v)=>{ const o=S.doc?.obj?.config?.[k]; return write("config",k,v,o&&!o.deleted?"update":"set"); }, freshConfig:async()=>{ if(!S.doc) return false; await S.doc.sync(); return S.doc.status==="ok"||(S.doc.status==="syncing"&&Date.now()-S.doc.lastSync<60000); },
+  writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen"||h0()==="produkte") render(); } };
+setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); if(S.config) tcgDaily(WEB_CTX); if(S.config) ausDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,10*60*1000); },15000);
 setTimeout(function abTick(){ try{ if(etronOn()&&!S.desktop&&h0()!=="abholungen") loadPickups(AB_CTX,true); else abBadge(AB_CTX); }catch(e){} setTimeout(abTick,30*60*1000); },8000);
 
 // ---------- etron in der Web-Version: über die Chrome-Erweiterung „TCG Vorbestellungen – etron-Verbindung“ (Ordner erweiterung/)
@@ -3054,7 +3058,7 @@ function renderSettings(){
     <div class="row"><button id="inv">Einladungscode anzeigen</button></div><textarea id="invt" hidden rows="3" style="width:100%" readonly></textarea></div>` : ""}
   ${etronPanel()}
   ${etronApiPanel()}
-  ${etronOn()||S.config?.webshop?webshopPanel(WEB_CTX)+tcgPanel(WEB_CTX):""}
+  ${etronOn()||S.config?.webshop?webshopPanel(WEB_CTX)+ausPanel(WEB_CTX)+tcgPanel(WEB_CTX):""}
   ${heoApiPanel()}
   ${paPanel()}
   ${betaPanel()}
@@ -3071,7 +3075,7 @@ function renderSettings(){
     <p class="muted">Liest eine Excel-Liste (z. B. Name, Telefon, E-Mail, Produkt A, Produkt B) nur hier im Browser ein. In den Produktspalten zählt eine Zahl als Menge, jeder andere Eintrag als 1 Stück.</p>
     <div class="row"><input type="file" id="xlf" accept=".xlsx,.xls,.csv"></div><div id="xlui"></div></div>`;
   $("#xlf").onchange = e => xlStart(e.target.files[0]);
-  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindWebshop(WEB_CTX); bindTcg(WEB_CTX); bindHeoApi(); bindPa(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
+  $("#syncnow").onclick = () => S.doc.sync(); bindTemplates(); bindStaff(); bindGames(); bindEtron(); bindEtronApi(); bindWebshop(WEB_CTX); bindAus(WEB_CTX); bindTcg(WEB_CTX); bindHeoApi(); bindPa(); bindFix(); bindBeta(); document.querySelectorAll('input[name="wamode"]').forEach(r=>r.onchange=()=>{ setWaMode(r.value); toast(r.value==="web"?"WhatsApp Web wird verwendet":"WhatsApp-App am PC wird verwendet"); });
   if (isDisk) { bindMigrate();
     $("#openlog").onclick = () => desk("/api/openlog", { method: "POST" }).then(r => r.json()).then(j => toast("Log: " + j.path, 6000));
     $("#openlogdir").onclick = () => desk("/api/openlog?folder=1", { method: "POST" }).then(r => r.json()).then(j => toast("Ordner: " + j.path, 6000)); $("#quit").onclick = async () => { await S.doc.sync(); try { await desk("/api/quit", { method: "POST" }); } catch (e) {}
