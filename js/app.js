@@ -10,7 +10,7 @@ import { renderCardmarket } from './cardmarket.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
-import { tcgPanel, bindTcg, tcgDaily, tcgForNew, KW as TCG_KW } from './tcg.js';
+import { tcgPanel, bindTcg, tcgDaily, tcgForNew, tcgWordsWrite } from './tcg.js';
 import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew, stuckHtml, checkStuck } from './webshop.js';
 import { ART, HEO_URL, CG_ERR, cgParse, cgVkRows, cgLoad, bsParse, bsRowsAll, bsLoad, artBoosterName, artLoadLists, renderArtikel, artLink, artCountryCode, artMfrObj, artAutoOn, artAutoRun, artPubGuess, mktApp, artListSet } from './artikel.js';
 
@@ -1449,7 +1449,7 @@ const EW_ACTIONS = {
     // Herstellercode: Herstellernummer, wenn der Lieferant eine angibt (Blackfire, Tommy 29.11.), sonst Lieferanten-Nr.
     if(fn(M.herst)&&!b.noHerst&&ewStr(b.mfr||b.supcode)) v[fn(M.herst)]=ewStr(b.mfr||b.supcode,60);
     /* vb-v378 (Tommy 23.12.): Sammelkartenspiele bekommen Hauptkategorie, Unterkategorie und Suchbegriffe gleich mit (js/tcg.js) */
-    let tcgMsg=""; { let P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); const T=await tcgForNew(WEB_CTX,c,name,P); if(fn(M.pub)) P=T.pubs; if(P.length&&fn(M.pub)) v[fn(M.pub)]=[[6,0,P]]; if(T.words) v[TCG_KW]=T.words; tcgMsg=T.msg; }
+    let tcgMsg="", tcgW=""; { let P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); const T=await tcgForNew(WEB_CTX,c,name,P); if(fn(M.pub)&&T.pubs.length) v[fn(M.pub)]=[[6,0,T.pubs]]; tcgW=T.words; tcgMsg=fn(M.pub)?T.msg:""; }
     if(b.publish&&fn(M.publ)) v[fn(M.publ)]=true;
     if(b.oos&&fn(M.oos)) v[fn(M.oos)]=true;
     if(ewStr(b.deName)&&fn(b.deField)) v[fn(b.deField)]=ewStr(b.deName,200);
@@ -1474,6 +1474,7 @@ const EW_ACTIONS = {
     /* vb-v363 (Tommy, 17.12.): Nachbestellregel gleich mit anlegen, nur Tommy (TU mit PIN); Fehler bricht die Anlage nicht ab */
     let opMsg=""; if(b.op&&typeof b.op==="object"&&pp[0]?.id){ if((v.detailed_type||v.type)&&(v.detailed_type||v.type)!=="product") opMsg="Nachbestellregel nur bei Lagerartikeln"; else if(!isAdmin()) opMsg="Nachbestellregel nicht angelegt (nur Tommy)"; else { try{ opMsg=(await ewOpSet(c,pp[0].id,tid,id(b.supplier),b.op.min,b.op.max)).txt; }catch(e){ opMsg="Nachbestellregel nicht angelegt: "+String(e.message||e).slice(0,100); } } }
     const bcMsg=v.barcode&&E12.zero?(pp[0]?.id?await ewXbcZero(c,pp[0].id,E12.zero):`Zusatz-Barcode ${E12.zero} nicht gesetzt (Artikel-ID fehlt)`):""; /* vb-v376: 0-Form als Zusatz-Barcode */
+    if(tcgW){ const e=await tcgWordsWrite(WEB_CTX,c,tid,tcgW); if(e) tcgMsg=(tcgMsg?tcgMsg.replace(/( · )?Suchbegriffe: .*$/,"")+" · ":"").replace(/^ · /,"")+e; }
     await ewArtNote(c,tid,"Angelegt",/^Nachbestellregel angelegt/.test(opMsg)?opMsg:"");
     if(b.oos&&fn(M.oos)) await ribbonForNew(WEB_CTX,c,tid); /* Webshop „vorbestellbar“ (Tommy 11.12.) */
     return {tmpl:tid,id:pp[0]?.id||null,opMsg,bcMsg,tcgMsg,attrMiss,attrSet:(v.attribute_line_ids||[]).length,galN:gal.n,galErr:gal.err,code:pp[0]?.default_code||v.default_code||"",link:ewBase(c).replace(/\/api\/v2$/,"")+`/web#id=${tid}&model=product.template&view_type=form`}; },

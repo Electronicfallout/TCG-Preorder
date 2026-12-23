@@ -43,6 +43,7 @@ export function tcgType(name) {
   if (/bundle|scene box|draft night|\btins?\b|fat pack|gift (box|edition)|collection box/i.test(n)) return "Boxen & Bundles";
   if (/secret lair/i.test(n)) return "Secret Lair";
   if (/booster/i.test(n)) return "Booster";
+  if (/deck[\s-]*build/i.test(n)) return ""; // „Deck Build Pack“ ist ein Booster-Produkt, „Deck Builder's Toolkit“ eine Box
   if (/\bdecks?\b|\w+deck\b/i.test(n)) return "Decks";
   if (/\bbox(en)?\b/i.test(n)) return "Boxen & Bundles";
   return "";
@@ -107,17 +108,23 @@ export async function tcgForNew(X, c, name, pubs) {
     const cfg = tcgCfg(X); if (!cfg.on) return none;
     if (!TS.cache || Date.now() - TS.cache.t > 10 * 60000) {
       const cats = await readCats(X, c); let kw = true;
-      try { await list(X, c, "product.template", { domain: [], fields: ["id", KW], limit: 1 }); } catch (e) { kw = false; X.dlog("WARN", "TCG: Feld für Suchbegriffe nicht lesbar: " + String(e.message || e).slice(0, 120)); }
+      try { const r = await list(X, c, "product.template", { domain: [], fields: ["id", KW], limit: 1 }); kw = !!r[0] && KW in r[0]; } catch (e) { kw = false; X.dlog("WARN", "TCG: Feld für Suchbegriffe nicht lesbar: " + String(e.message || e).slice(0, 120)); }
       TS.cache = { t: Date.now(), cats, kw };
     }
     const { cats, kw } = TS.cache, CT = tcgCats(cats, cfg.ids), nm = id => cats.find(k => k.id === id)?.name || "ID " + id;
-    let P = [...pubs]; const msg = [];
+    let P = [...pubs]; const msg = [], miss = TCG.filter(g => !CT[g.k]).map(g => g.n); if (miss.length) X.dlog("WARN", "TCG: Hauptkategorie nicht eindeutig: " + miss.join(", "));
     // Beim Anlegen „Display + einzelne Booster“ bekommt der einzelne Artikel dieselbe Auswahl: „Displays“ durch die richtige Artikelart ersetzen
     const t = tcgType(name); for (const g of TCG) { const K = CT[g.k]; if (K && t && t !== "Displays" && K.sub.Displays && K.sub[t] && P.includes(K.sub.Displays)) { P = [...new Set(P.map(id => id === K.sub.Displays ? K.sub[t] : id))]; msg.push(`Webshop „${nm(K.sub[t])}“ statt „${nm(K.sub.Displays)}“`); } }
     const { add } = tcgPubs(name, P, CT); if (add.length) msg.push("Webshop dazu: " + add.map(nm).join(" + ")); P = [...new Set([...P, ...add])];
     const w = kw ? tcgWords(name, "", tcgGames(name, P, CT), cfg.words) : []; if (w.length) msg.push("Suchbegriffe: " + w.join(", "));
     return { pubs: P, words: w.join("\n"), msg: msg.join(" · ") };
   } catch (e) { X.dlog("WARN", "TCG bei Neuanlage: " + String(e.message || e).slice(0, 160)); return none; }
+}
+
+// Suchbegriffe erst nach dem Anlegen schreiben: ein Fehler dabei darf die Anlage nicht abbrechen
+export async function tcgWordsWrite(X, c, tmplId, words) {
+  try { await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: [tmplId], args: [{ [KW]: words }], kwargs: {} }); return ""; }
+  catch (e) { X.dlog("WARN", `TCG: Suchbegriffe für Artikel ${tmplId} nicht gesetzt: ${String(e.message || e).slice(0, 160)}`); return "Suchbegriffe noch nicht gesetzt (der tägliche Abgleich holt es nach)"; }
 }
 
 // Plan für alle Artikel (ohne etron testbar): rows [{id,name,pubs,kw}]
@@ -142,21 +149,22 @@ export async function syncTcg(X, { dry = false, quiet = false } = {}) {
     const ors = [["public_categ_ids", "child_of", roots], ...NAMES.map(n => ["name", "ilike", n])];
     const raw = await list(X, c, "product.template", { domain: ["&", ["is_published", "=", true], ...Array(ors.length - 1).fill("|"), ...ors], fields: ["id", "name", "public_categ_ids", KW], limit: 5000 });
     if (raw.length >= 5000) throw new Error("Zu viele Artikel, nichts geändert.");
-    const rows = raw.map(r => { if (!(KW in r)) throw new Error("etron liefert das Feld für Suchbegriffe nicht, nichts geändert."); return { id: +r.id, name: String(r.name || ""), pubs: (Array.isArray(r.public_categ_ids) ? r.public_categ_ids : []).map(idOf).filter(Boolean), kw: typeof r[KW] === "string" ? r[KW] : "" }; });
+    const rows = raw.map(r => { if (!(KW in r)) throw new Error("etron liefert das Feld für Suchbegriffe nicht, nichts geändert."); return { id: +r.id, name: String(r.name || ""), pubs: (Array.isArray(r.public_categ_ids) ? r.public_categ_ids : []).map(idOf).filter(Boolean), kw: typeof r[KW] === "string" ? r[KW] : "", odd: !!r[KW] && typeof r[KW] !== "string" }; }).filter(r => !r.odd);
     let plan = planTcg(rows, CT, cfg.words); const first = plan; let done = 0; const made = [];
     if (!dry) {
-      // fehlende Unterkategorie (z. B. erster „Prerelease“-Artikel bei Yu-Gi-Oh!) anlegen, dann neu planen
-      for (const n of plan.need) { try { const r = await X.ewCall(c, "POST", "/create/product.public.category", null, { values: { name: n.t, parent_id: CT[n.g].root } }); const v = r?.result ?? r, id = typeof v === "number" ? v : +(Array.isArray(v) ? v[0]?.id ?? v[0] : v?.id) || 0; if (!id) throw new Error("keine Nummer zurück"); made.push(n.t); } catch (e) { errs.push(`Kategorie „${n.t}“: ` + String(e.message || e).slice(0, 120)); } }
+      // fehlende Unterkategorie (z. B. erster „Prerelease“-Artikel bei Yu-Gi-Oh!) nur beim Knopf anlegen, nie im stillen Tageslauf
+      // (zwei PCs gleichzeitig oder eine umbenannte Kategorie würden sonst doppelte Kategorien erzeugen); dann neu planen
+      if (!quiet) for (const n of plan.need) { try { const r = await X.ewCall(c, "POST", "/create/product.public.category", null, { values: { name: n.t, parent_id: CT[n.g].root } }); const v = r?.result ?? r, id = typeof v === "number" ? v : +(Array.isArray(v) ? v[0]?.id ?? v[0] : v?.id) || 0; if (!id) throw new Error("keine Nummer zurück"); made.push(`${TCG.find(g => g.k === n.g).n} / ${n.t}`); } catch (e) { errs.push(`Kategorie „${n.t}“: ` + String(e.message || e).slice(0, 120)); } }
       if (made.length) { cats = await readCats(X, c); CT = tcgCats(cats, cfg.ids); plan = planTcg(rows, CT, cfg.words); }
-      const wr = async (ids, vals) => { for (const p of chunks(ids, 100)) { try { await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: p, args: [vals], kwargs: {} }); done += p.length; } catch (e) { errs.push(String(e.message || e).slice(0, 160)); } } };
+      const wr = async (ids, vals) => { for (const p of chunks(ids, 100)) { try { await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: p, args: [vals], kwargs: {} }); done += p.length; } catch (e) { if (p.length > 1) for (const id of p) await wr([id], vals); else errs.push(`Artikel ${p[0]}: ` + String(e.message || e).slice(0, 160)); } } };
       for (const o of plan.words) await wr(o.ids, { [KW]: o.v });
       for (const o of plan.cats) await wr(o.ids, { public_categ_ids: o.add.map(id => [4, id]) });
     }
     const nm = id => cats.find(k => k.id === id)?.name || "ID " + id, nameOf = id => rows.find(r => r.id === id)?.name || "ID " + id;
-    TS.res = { dry, at: new Date().toLocaleString("de-AT"), total: rows.length, nW: plan.nW, nC: plan.nC, done, errs, made, need: first.need.map(n => n.t),
+    TS.res = { dry, at: new Date().toLocaleString("de-AT"), total: rows.length, nW: plan.nW, nC: plan.nC, done, errs, made, need: first.need.map(n => `${TCG.find(g => g.k === n.g).n} / ${n.t}`), miss: TCG.filter(g => !CT[g.k]).map(g => g.n),
       ex: [...plan.words.map(o => ({ t: "Begriffe " + o.v.split("\n").join(", "), n: o.ids.length, ex: o.ids.slice(0, 3).map(nameOf) })), ...plan.cats.map(o => ({ t: "Kategorie dazu: " + o.add.map(nm).join(" + "), n: o.ids.length, ex: o.ids.slice(0, 3).map(nameOf) }))].slice(0, 40) };
     X.dlog(errs.length ? "WARN" : "INFO", `TCG-System ${dry ? "(Vorschau)" : ""}: ${rows.length} Artikel, Begriffe ${plan.nW}, Kategorien ${plan.nC}, geschrieben ${done}${made.length ? ", neue Kategorien " + made.join(", ") : ""}${errs.length ? ", Fehler: " + errs.slice(0, 5).join(" | ") : ""}`);
-    if (!dry && !errs.length) await X.writeConfig("tcg", { ...tcgCfg(X), last: today(), ids: Object.fromEntries(Object.entries(CT).filter(([, v]) => Object.keys(v.sub).length).map(([k, v]) => [k, v.sub])) });
+    if (!dry) await X.writeConfig("tcg", { ...tcgCfg(X), last: today(), ids: Object.fromEntries(Object.entries(CT).filter(([, v]) => Object.keys(v.sub).length).map(([k, v]) => [k, v.sub])) });
     return TS.res;
   } catch (e) { TS.err = String(e.message || e); X.dlog("WARN", "TCG-System: " + TS.err); return null; }
   finally { TS.busy = false; if (!quiet) X.rerender(); }
@@ -169,7 +177,8 @@ export function tcgDaily(X) { try { if (!X.etronOn()) return; const cfg = tcgCfg
 export function tcgPanel(X) {
   const cfg = tcgCfg(X), esc = X.esc, ed = X.canEdit(), r = TS.res;
   const res = r ? `<div class="note ${r.errs.length ? "bad" : ""}" style="margin-top:8px"><b>${r.dry ? "Vorschau" : "Abgleich"} ${esc(r.at)}</b>: ${r.total} veröffentlichte Artikel geprüft, Suchbegriffe ergänzt bei <b>${r.nW}</b>, Kategorien ergänzt bei <b>${r.nC}</b>${r.dry ? " (noch nichts geändert)" : ""}.
-      ${r.need.length ? `<br>${r.dry ? "Fehlende Unterkategorien würden angelegt" : "Neue Unterkategorien"}: ${esc(r.need.join(", "))}` : ""}
+      ${r.made.length ? `<br>Neue Unterkategorien: ${esc(r.made.join(", "))}` : r.need.length ? `<br><b>Fehlende Unterkategorien</b> (legt „Jetzt abgleichen“ an): ${esc(r.need.join(", "))}` : ""}
+      ${r.miss.length ? `<br><span class="bad">Hauptkategorie fehlt oder ist doppelt, Unterkategorien dort übersprungen: ${esc(r.miss.join(", "))}</span>` : ""}
       ${r.ex.map(o => `<br>• ${esc(o.t)}: <b>${o.n}</b> <span class="muted">(${esc(o.ex.join(" | "))}${o.n > o.ex.length ? " …" : ""})</span>`).join("")}
       ${r.errs.length ? `<br>Fehler: ${r.errs.map(esc).join("<br>")}` : ""}</div>` : "";
   return `<div class="panel"><h2>Webshop: Sammelkartenspiele</h2>
