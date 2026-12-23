@@ -962,11 +962,19 @@ const ETRON_FILE = "etron-zugang.json";
 function extSend(msg){ return new Promise((ok,no)=>{ const rt=globalThis.chrome?.runtime; const miss=()=>no(Object.assign(new Error("Die etron-Erweiterung ist in diesem Browser nicht installiert oder ausgeschaltet (siehe Einstellungen → etron-Schnittstelle)."),{noext:true}));
   if(!rt?.sendMessage) return miss(); try{ rt.sendMessage(ETRON_EXT_ID,msg,r=>{ if(rt.lastError||!r) return miss(); ok(r); }); }catch(e){ miss(); } }); }
 // 1.12: Knöpfe auf heo/Cubegolem-Produktseiten legen Links in die Warteschlange der Erweiterung; die App holt sie hier ab (Tommy, 29.11.)
-async function extQueuePoll(){ if(!S.extOk||S.extOk===true||typeof betaOn!=="function"||!betaOn()||!/^1\.(1[2-9]|[2-9]\d)/.test(String(S.extOk))) return;
+async function extQueuePoll(){ if(!S.extOk||S.extOk===true||typeof betaOn!=="function"||!/^1\.(1[2-9]|[2-9]\d)/.test(String(S.extOk))) return;
+  if(!betaOn()) return extAutoOff();
   if(EXTQ.busy) return; EXTQ.busy=true; try{ await extQueuePoll1(); } finally{ EXTQ.busy=false; } }
-const EXTQ={busy:false,cfg:null}; window.vbExtKick=()=>extQueuePoll();
+const EXTQ={busy:false,cfg:null,cfgT:0,front:false}; window.vbExtKick=()=>extQueuePoll();
+// vb-v377: Niemand mit Recht „Artikel anlegen“ angemeldet (z. B. nach 30 Min.) → der Knopf holt die App nach vorne, statt auf der Lieferantenseite ins Leere zu warten. Erst wenn die Mitarbeiter geladen sind.
+async function extAutoOff(){ if(EXTQ.cfg===false||!Object.keys(S.staff||{}).length||!/^1\.(1[5-9]|[2-9]\d)/.test(String(S.extOk))) return; EXTQ.cfg=false; try{ await extSend({type:"cfg",auto:false}); }catch(e){ EXTQ.cfg=null; }
+  // Chrome ganz beendet (pagehide kam nicht mehr an): der Knopf hat die App nur im Hintergrund geöffnet → einmal nach vorne holen, damit man sich anmelden kann; danach läuft der Artikel weiter.
+  // „open“ der Erweiterung braucht eine gültige Produktadresse, diese hier gibt es nicht (kein echtes Ergebnis wird überschrieben).
+  if(!EXTQ.front){ EXTQ.front=true; if(document.hidden&&location.hash==="#etartikel"&&performance.getEntriesByType("navigation")[0]?.type==="navigate") extSend({type:"result_put",url:"https://heo.com/de/de/product/vb-anmelden",ok:false,done:false,msg:"Bitte in der App anmelden",open:true}).catch(()=>{}); } }
+// Ohne PIN ist man nach dem Schließen der App abgemeldet: Knopf soll sie dann sichtbar öffnen
+window.addEventListener("pagehide",()=>{ if(EXTQ.cfg===true&&!staffRec()?.pin){ EXTQ.cfg=null; extSend({type:"cfg",auto:false}).catch(()=>{}); } });
 async function extQueuePoll1(){ // Schalter „Direkt anlegen“ an die Erweiterung melden (ab 1.15)
-  const auto=artAutoOn(); if(EXTQ.cfg!==auto&&/^1\.(1[5-9]|[2-9]\d)/.test(String(S.extOk))){ try{ await extSend({type:"cfg",auto}); EXTQ.cfg=auto; }catch(e){} }
+  const auto=artAutoOn(); if((EXTQ.cfg!==auto||Date.now()-EXTQ.cfgT>60e3 /* zweites App-Fenster kann es umgestellt haben */)&&/^1\.(1[5-9]|[2-9]\d)/.test(String(S.extOk))){ try{ await extSend({type:"cfg",auto}); EXTQ.cfg=auto; EXTQ.cfgT=Date.now(); }catch(e){} }
   // 1.25: Webshop-Kategorien für die Auswahl am Knopf auf der Lieferantenseite (Tommy, 30.11.)
   if(/^1\.(2[5-9]|[3-9]\d)/.test(String(S.extOk))&&ART.lists?.pub?.length&&EXTQ.pubs!==ART.lists.pub){ try{ await extSend({type:"cfg",auto,pubs:ART.lists.pub.map(x=>({id:+x.id,name:String(x.name).slice(0,120)})),cats:(ART.lists.cat||[]).map(x=>({id:+x.id,name:String(x.name).slice(0,120)}))}); EXTQ.pubs=ART.lists.pub; }catch(e){} }
   let r; try{ r=await extSend({type:"queue_take"}); }catch(e){ return; }
