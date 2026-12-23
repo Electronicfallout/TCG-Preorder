@@ -3,17 +3,20 @@
 // - Webshop-Hauptkategorie des Spiels bei jedem Artikel, der in einer Unterkategorie steht. Kunden sehen dadurch nichts anderes,
 //   aber die Shop-Suche nach dem Spielnamen („yu-gi-oh“) findet sonst nicht alle Artikel.
 // - Unterkategorien nach Artikelart NUR bei Magic und Yu-Gi-Oh! (gleiche Namen), alle anderen Spiele nur Hauptkategorie.
+// - Magic-Zubehör (Hüllen, Deckboxen, Ordner, Spielmatten …) mit „Magic: The Gathering“/„MTG“ im Namen steht im allgemeinen „Zubehör“
+//   UND zusätzlich unter „Magic / Zubehör“ (Tommy, 23.12.2026). Die allgemeine Kategorie bleibt immer.
 // Zwei Wege: gleich bei jeder Neuanlage (tcgForNew) und einmal täglich für alle veröffentlichten Artikel (syncTcg).
 // Es wird nur ergänzt, nie etwas entfernt. Ist die Artikelart nicht eindeutig, kommt nur die Hauptkategorie dazu
 // (Regel Tommy 22.12.: Kategorien nur, wenn 100 % sicher). Es werden keine Kundendaten gelesen.
 
 export const KW = "webshop_search_keywords";
 const TYPES = ["Booster", "Displays", "Decks", "Boxen & Bundles", "Prerelease", "Zubehör"];
-// root: Name der obersten Webshop-Kategorie; name: Spiel im Artikelnamen; words: Suchbegriffe; types: Unterkategorien
+// root: Name der obersten Webshop-Kategorie; name: Spiel im Artikelnamen; words: Suchbegriffe; types: Unterkategorien;
+// acc: so eindeutig muss das Spiel im Namen stehen, damit Artikel aus dem allgemeinen „Zubehör“ dazukommen
 export const TCG = [
   { k: "pokemon", n: "Pokémon", root: /^pok[eé]mon/i, name: /pok[eé]mon|\bPKMN?\b/i, words: ["pokemon", "pokémon", "pkm", "pkmn"] },
   { k: "yugioh", n: "Yu-Gi-Oh!", root: /^yu-?gi-?oh/i, name: /\bYGO\b|yu-?gi-?oh/i, words: ["yugioh", "yu-gi-oh", "ygo"], types: TYPES },
-  { k: "magic", n: "Magic: The Gathering", root: /^magic/i, name: /magic: ?the gathering|\bMTG\b|^magic (?!maze)|^modern horizons|^foundations /i, not: /magic maze/i, words: ["magic the gathering", "mtg"], types: [...TYPES, "Commander Decks", "Secret Lair"] },
+  { k: "magic", n: "Magic: The Gathering", root: /^magic/i, name: /magic: ?the gathering|\bMTG\b|^magic (?!maze)|^modern horizons|^foundations /i, not: /magic maze/i, acc: /magic: ?the gathering|\bMTG\b(?![\s-]*(size|gr[öo](ß|ss)e|format))/i, words: ["magic the gathering", "mtg"], types: [...TYPES, "Commander Decks", "Secret Lair"] },
   { k: "onepiece", n: "One Piece", root: /^one piece/i, name: /one piece/i, words: ["one piece", "onepiece"] },
   { k: "lorcana", n: "Disney Lorcana", root: /lorcana/i, name: /lorcana/i, words: ["disney lorcana"] },
   { k: "riftbound", n: "Riftbound", root: /^riftbound/i, name: /riftbound/i, words: ["riftbound", "league of legends", "lol tcg"] },
@@ -52,12 +55,14 @@ export function tcgType(name) {
 // Webshop-Kategorien [{id,name,parent}] → je Spiel { root, fam:Set, sub:{Artikelart:id} }; gemerkte IDs (Umbenennung in etron) gehen vor
 export function tcgCats(cats, ids = {}) {
   const kids = new Map(), byId = new Map(cats.map(c => [c.id, c])); for (const c of cats) { const p = c.parent || 0; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(c); }
+  const family = root => { const fam = new Set([root]), st = [root]; while (st.length) for (const c of kids.get(st.pop()) || []) if (!fam.has(c.id)) { fam.add(c.id); st.push(c.id); } return fam; };
+  const Z = (kids.get(0) || []).filter(c => /^zubehör$/i.test(String(c.name).trim())), zub = Z.length === 1 ? family(Z[0].id) : new Set(); // allgemeines Zubehör
   const out = {};
   for (const g of TCG) {
     const R = (kids.get(0) || []).filter(c => g.root.test(String(c.name).trim())); if (R.length !== 1) continue; // nicht eindeutig → Spiel auslassen
-    const root = R[0].id, fam = new Set([root]); const st = [root]; while (st.length) for (const c of kids.get(st.pop()) || []) if (!fam.has(c.id)) { fam.add(c.id); st.push(c.id); }
+    const root = R[0].id, fam = family(root);
     const sub = {}; for (const t of g.types || []) { const m = +ids[g.k]?.[t] || 0; const x = byId.get(m)?.parent === root ? byId.get(m) : (kids.get(root) || []).find(c => low(c.name).trim() === low(t)); if (x) sub[t] = x.id; }
-    out[g.k] = { root, fam, sub };
+    out[g.k] = { root, fam, sub, zub: g.acc ? zub : new Set() };
   }
   return out;
 }
@@ -82,9 +87,12 @@ export function tcgPubs(name, pubs, CT) {
   const inFam = TCG.filter(g => CT[g.k] && pubs.some(id => CT[g.k].fam.has(id)));
   // ganz ohne Kategorie: Hauptkategorie nur, wenn genau ein Spiel im Namen steht
   const byName = pubs.length ? [] : tcgGames(name, [], CT).filter(g => CT[g.k]);
-  for (const g of inFam.length ? inFam : byName.length === 1 ? byName : []) {
+  // nur im allgemeinen Zubehör: dazu, wenn genau ein Spiel im Namen steht und das eindeutig. Falsch einsortierte Booster, Displays usw. nicht
+  const type = tcgType(name), inZub = g => !!g.acc && g.acc.test(name) && (!type || type === "Zubehör") && !/pre-?release|\bticket|turnier/i.test(name) && pubs.some(id => CT[g.k].zub.has(id));
+  const named = inFam.length || !pubs.length ? [] : tcgGames(name, [], CT), byZub = named.length === 1 && CT[named[0].k] && inZub(named[0]) ? named : [];
+  for (const g of inFam.length ? inFam : byName.length === 1 ? byName : byZub) {
     const K = CT[g.k]; if (!pubs.includes(K.root)) add.push(K.root);
-    if (g.types && !pubs.some(id => id !== K.root && K.fam.has(id))) { const t = tcgType(name); if (t && g.types.includes(t)) { if (K.sub[t]) add.push(K.sub[t]); else need.push({ g: g.k, t }); } }
+    if (g.types && !pubs.some(id => id !== K.root && K.fam.has(id))) { const t = inZub(g) ? "Zubehör" : type; if (t && g.types.includes(t)) { if (K.sub[t]) add.push(K.sub[t]); else need.push({ g: g.k, t }); } }
   }
   return { add, need };
 }
@@ -182,7 +190,7 @@ export function tcgPanel(X) {
       ${r.ex.map(o => `<br>• ${esc(o.t)}: <b>${o.n}</b> <span class="muted">(${esc(o.ex.join(" | "))}${o.n > o.ex.length ? " …" : ""})</span>`).join("")}
       ${r.errs.length ? `<br>Fehler: ${r.errs.map(esc).join("<br>")}` : ""}</div>` : "";
   return `<div class="panel"><h2>Webshop: Sammelkartenspiele</h2>
-    <p class="muted">Damit Kunden alles finden, bekommt jeder Artikel die Suchbegriffe seines Spiels. Das passiert gleich beim Anlegen und einmal täglich für alle veröffentlichten Artikel. Artikel in einer Unterkategorie kommen zusätzlich in die Hauptkategorie, bei Magic und Yu-Gi-Oh! kommt die passende Unterkategorie dazu, wenn die Artikelart eindeutig im Namen steht.</p>
+    <p class="muted">Damit Kunden alles finden, bekommt jeder Artikel die Suchbegriffe seines Spiels. Das passiert gleich beim Anlegen und einmal täglich für alle veröffentlichten Artikel. Artikel in einer Unterkategorie kommen zusätzlich in die Hauptkategorie, bei Magic und Yu-Gi-Oh! kommt die passende Unterkategorie dazu, wenn die Artikelart eindeutig im Namen steht. Zubehör mit „Magic: The Gathering“ oder „MTG“ im Namen steht im allgemeinen Zubehör und zusätzlich unter Magic / Zubehör.</p>
     <p class="muted">Es wird nur ergänzt, nie etwas entfernt. Was von Hand in etron steht, bleibt. Einen Begriff hier zu löschen nimmt ihn nicht von vorhandenen Artikeln weg.${cfg.last ? ` Zuletzt abgeglichen: ${esc(cfg.last.split("-").reverse().join("."))}.` : ""}</p>
     <div class="tablebox"><table><thead><tr><th>Spiel</th><th>Suchbegriffe (mit Komma getrennt)</th></tr></thead><tbody>${TCG.map(g => `<tr><td class="nowrap">${esc(g.n)}</td><td><input data-tcgw="${g.k}" value="${esc((Array.isArray(cfg.words[g.k]) ? cfg.words[g.k] : g.words).join(", "))}" style="width:100%;min-width:220px" ${ed ? "" : "disabled"}></td></tr>`).join("")}</tbody></table></div>
     <div class="row" style="margin-top:8px"><button id="tcg-dry" ${TS.busy ? "disabled" : ""}>Vorschau</button>${ed ? `<button id="tcg-run" class="pri" ${TS.busy ? "disabled" : ""}>Jetzt abgleichen</button>` : ""}
