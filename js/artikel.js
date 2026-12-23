@@ -740,7 +740,7 @@ export function renderArtikel(pid){ pid=pid||null;
   <div class="panel notgw"><h2>Ein Artikel</h2>
     <div class="row" style="gap:6px"><input id="art-url" data-af="url" value="${v("url")}" placeholder="Link (heo, Cubegolem, Blackfire), heo-Nr., EAN oder Blackfire-/Herstellernummer" style="flex:1"><button type="button" class="sm" id="art-scr">Daten holen</button></div>
     <p class="muted" id="art-scrst">${ART.scrSt}</p>
-    <label class="row" style="gap:8px"><input type="checkbox" id="art-auto" ${artAutoOn()?"checked":""}> <span><b>Direkt anlegen</b> über den Knopf auf der Lieferantenseite (Test). Die App muss dafür offen sein, auch im Hintergrund. Fehlt etwas Wichtiges, öffnet sich wie bisher die App.</span></label>
+    <label class="row" style="gap:8px"><input type="checkbox" id="art-auto" ${artAutoOn()?"checked":""}> <span><b>Direkt anlegen</b> über den Knopf auf der Lieferantenseite (gilt für diesen PC). Die App muss dafür offen und du musst angemeldet sein, auch im Hintergrund. Fehlt etwas Wichtiges, öffnet sich wie bisher die App.</span></label>
     <form class="form" id="art-f" autocomplete="off">
       <label class="wide">Name in etron<input data-af="name" value="${v("name")}" required></label>
       <label>Kategorie${f.categ==="auto"&&f.name?` <span class="muted">→ ${esc((ART.lists?.cat||[]).find(x=>String(x.id)===artAutoCateg(f.name))?.name||"keine passende gefunden")}</span>`:""}${artSel("categ",Ls.cat?[{id:"auto",name:"automatisch nach Marke"},...Ls.cat]:null,"– Standard von etron –")}${f.categ==="auto"&&f.name&&!artAutoCateg(f.name)?'<span class="bad">bitte wählen</span>':""}</label>
@@ -1026,7 +1026,8 @@ async function artRespAuto(name, maker, addr){ const q=await artRespPlan(name,ma
 function artRespRemember(name, maker, id, n, sup){ const k=artRespKey(String(maker||"").trim()?"":name,maker); if(!k||!id) return; if(artRespIsSup(id,maker,sup)) return; /* vb-v354 */ const M=artRespMap(); M[k.key]={id:+id,name:n||""}; store("vb.respmap",JSON.stringify(M)); }
 // Direkt von der Lieferantenseite anlegen (Tommy, 29.11.): Schalter in „Artikel anlegen“, Erweiterung 1.15. Die App (Tab im Hintergrund) liest die Seite,
 // prüft Dubletten und legt an; fehlt etwas Wichtiges oder ist es ein Magic-Display (Set aus Boostern), wird stattdessen die App mit allen Daten geöffnet.
-export const artAutoOn = () => store("vb.autocreate")==="1";
+// vb-v377 (Tommy, 23.12.): von Haus aus an, für alle mit Recht „Artikel anlegen“; aus nur, wer den Haken auf diesem PC wegnimmt ("0")
+export const artAutoOn = () => store("vb.autocreate")!=="0";
 export async function artAutoRun(it){ const url=String(it.url||""), put=o=>extSend({type:"result_put",url,...o}).catch(()=>{});
   const open=async msg=>{ ART.pendUrl=url; ART.pendVk=it.vk||null; await put({ok:false,msg,open:true}); if(location.hash!=="#etartikel") location.hash="#etartikel"; else render(); };
   if(!etronOn()) return put({ok:false,msg:"etron-Verbindung in der App nicht bereit (Erweiterung/Zugang prüfen)."});
