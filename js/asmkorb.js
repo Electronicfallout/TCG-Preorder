@@ -3,7 +3,7 @@ import { verLess } from './cardmarket.js';
 // (volle VE = 3 % mehr Rabatt) und über die Erweiterung in den Warenkorb von retail.asmodee.de legen.
 // Bestellt wird nie automatisch: Die Erweiterung füllt nur den Warenkorb, absenden macht Tommy selbst.
 // VE, Listenpreis und Lieferstatus kommen aus der Asmodee-Sortimentsliste (Excel), gespeichert in der Dropbox.
-export const ASM_FILE = "asmodee-sortiment.json", ASM_EXT = "1.59";
+export const ASM_FILE = "asmodee-sortiment.json", ASM_EXT = "1.60";
 const DEF = { months: 6, cheap: 25 };
 const K = { pos: null, po: 0, lines: [], sup: 0, list: undefined, man: {}, off: {}, busy: "", st: "", res: null, wrote: "", pl: null, sure: "" };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -47,13 +47,20 @@ export function asmSuggest(l, a, cfg = DEF) {
 
 const cfgOf = X => { const c = X.config()?.asmkorb || {}; return { months: +c.months > 0 ? +c.months : DEF.months, cheap: c.cheap != null && +c.cheap >= 0 ? +c.cheap : DEF.cheap, at: c }; };
 const listRow = l => { const L = K.list?.rows; if (!L) return null; return L[skuKey(l.sku)] || null; };
+// Mindestabnahme (Tommy, 23.12.): nennt der Shop erst beim Hineinlegen und nur angemeldet („Die Mindestabnahmemenge … ist 3“) → merken und beim nächsten Mal gleich vorschlagen
+const minOf = m => { const x = /mindest(?:abnahme|bestell)?menge.*\bist\s+(\d{1,4})\D*$/i.exec(m || ""); return x ? +x[1] : 0; };
+// Regel (Tommy, 23.12.): Artikel unter 10 € (Listenpreis) haben bei Asmodee 3 Stück Mindestbestellmenge; nennt der Shop einen anderen Wert, gilt der
+export const minRule = p => p > 0 && p < 10 ? 3 : 0;
+// Tommy, 23.12.: höchstens 1× in 12 Monaten verkauft → nicht von selbst nachbestellen, sondern nachfragen. Nicht bei neuen Artikeln und offenem Kundenauftrag.
+export const isRare = l => l.sold <= 1 && !l.fresh && !(l.out > 0);
 function calc(X) { const cfg = cfgOf(X);
-  return K.lines.map(l => { const a = listRow(l), s = asmSuggest(l, a, cfg), man = K.man[l.pid], qty = man != null ? man : s.qty;
-    const blocked = !l.sku ? "keine Asmodee-Nummer in etron" : "", on = !blocked && (K.off[l.pid] != null ? !K.off[l.pid] : s.unit === 1);
-    return { ...l, a, s, qtyKorb: qty, isMan: man != null, blocked, on: on && qty > 0, full: !!(a && a[0] > 1 && qty > 0 && qty % a[0] === 0) }; }); }
+  return K.lines.map(l => { const a = listRow(l), s = asmSuggest(l, a, cfg), own = +cfg.at["m_" + shopSku(l.sku)] || 0, min = own || minRule(a?.[1] || l.price), man = K.man[l.pid], qty = man != null ? man : s.unit === 1 && s.qty > 0 && min > s.qty ? min : s.qty; if (man == null && qty !== s.qty) s.why = own ? `Asmodee verlangt mindestens ${min}` : `unter 10 €: Asmodee verlangt mindestens ${min}`;
+    const blocked = !l.sku ? "keine Asmodee-Nummer in etron" : "", rare = isRare(l), on = !blocked && qty > 0 && (K.off[l.pid] != null ? !K.off[l.pid] : s.unit === 1 && (!rare || man > 0)); // von Hand eingetippte Menge = gewollt
+    const zero = !on && !blocked && l.qty > 0 && l.lqty === l.qty && (K.off[l.pid] === true || man === 0 || (rare && K.off[l.pid] == null)); // in etron auf 0, sonst gilt die Zeile nach dem Bestätigen als bestellt
+    return { ...l, a, s, min, rare, zero, left: !on && !zero && l.qty > 0, qtyKorb: qty, isMan: man != null, blocked, on, full: !!(a && a[0] > 1 && qty > 0 && qty % a[0] === 0) }; }); }
 // Gleiche Asmodee-Nummer bei mehreren Artikeln zusammenzählen
 const cartItems = C => { const m = new Map(); for (const e of C) if (e.on) m.set(shopSku(e.sku), (m.get(shopSku(e.sku)) || 0) + e.qtyKorb); return [...m].map(([sku, qty]) => ({ sku, qty })); };
-const diffs = C => C.filter(e => e.on && e.s.unit === 1 && e.qtyKorb !== e.qty);
+const diffs = C => C.filter(e => (e.on && e.s.unit === 1 && e.qtyKorb !== e.qty) || e.zero);
 
 async function loadList(X) { if (K.list !== undefined) return; try { const r = await X.readFile(ASM_FILE); K.list = r?.data?.rows ? r.data : null; } catch (e) { K.listErr = String(e.message || e); K.list = null; } }
 
@@ -88,7 +95,7 @@ async function load(X, poWish) {
     const pl = (await all("purchase.order.line", [["order_id", "=", po.id]], ["id", "product_id", "product_qty", "price_unit"])).filter(l => idOf(l.product_id) && +l.product_qty > 0);
     const pids = [...new Set(pl.map(l => idOf(l.product_id)))], P = {}, SI = [], sold = {};
     const d = new Date(); d.setFullYear(d.getFullYear() - 1); const since = d.toISOString().slice(0, 10) + " 00:00:00";
-    for (const ch of chunks(pids, 150)) for (const p of await all("product.product", [["active", "in", [true, false]], ["id", "in", ch]], ["id", "barcode", "qty_available", "categ_id", "product_tmpl_id"])) P[p.id] = p;
+    for (const ch of chunks(pids, 150)) for (const p of await all("product.product", [["active", "in", [true, false]], ["id", "in", ch]], ["id", "barcode", "qty_available", "outgoing_qty", "create_date", "categ_id", "product_tmpl_id"])) P[p.id] = p;
     for (const ch of chunks([...new Set(Object.values(P).map(p => idOf(p.product_tmpl_id)))], 150)) SI.push(...await all("product.supplierinfo", [["partner_id", "in", sids], ["product_tmpl_id", "in", ch]], ["id", "product_tmpl_id", "product_id", "product_code", "price", "sequence"]));
     // Verkäufe der letzten 12 Monate: Kassa + Aufträge, an der Kassa bezahlte Aufträge nicht doppelt. Nur Artikel und Menge, keine Kundendaten.
     for (const ch of chunks(pids, 100)) { const [a, b] = await Promise.all([all("pos.order.line", [["product_id", "in", ch], ["order_id.date_order", ">=", since]], ["id", "product_id", "qty"]),
@@ -98,7 +105,7 @@ async function load(X, poWish) {
     for (const l of pl) { const pid = idOf(l.product_id), o = by.get(pid); if (o) { o.qty += +l.product_qty; continue; }
       const p = P[pid] || {}, si = SI.filter(s => idOf(s.product_tmpl_id) === idOf(p.product_tmpl_id) && (!idOf(s.product_id) || idOf(s.product_id) === pid)).sort((a, b) => (idOf(b.product_id) ? 1 : 0) - (idOf(a.product_id) ? 1 : 0) || (a.sequence || 0) - (b.sequence || 0));
       const s = si.find(x => x.product_code) || si[0] || {};
-      by.set(pid, { pid, lid: l.id, lqty: +l.product_qty, name: nameOf(l.product_id).replace(/^\[[^\]]*\]\s*/, "").trim(), sku: String(s.product_code || "").trim(), ean: String(p.barcode || ""), qty: +l.product_qty, price: +s.price > 0 ? +s.price : +l.price_unit || 0, stock: +p.qty_available || 0, sold: Math.max(0, Math.round(sold[pid] || 0)), acc: /zubeh/i.test(nameOf(p.categ_id)) }); }
+      by.set(pid, { pid, lid: l.id, lqty: +l.product_qty, name: nameOf(l.product_id).replace(/^\[[^\]]*\]\s*/, "").trim(), sku: String(s.product_code || "").trim(), ean: String(p.barcode || ""), qty: +l.product_qty, price: +s.price > 0 ? +s.price : +l.price_unit || 0, stock: +p.qty_available || 0, sold: Math.max(0, Math.round(sold[pid] || 0)), acc: /zubeh/i.test(nameOf(p.categ_id)), out: +p.outgoing_qty || 0, fresh: String(p.create_date || "9") > since }); }
     lines = [...by.values()].sort((a, b) => a.name.localeCompare(b.name, "de"));
   }
   const next = po ? po.id : 0; if (next !== K.po) { K.man = {}; K.off = {}; K.res = null; }
@@ -111,16 +118,16 @@ async function writeBack(X, D) {
   const po = (await get("purchase.order", [["id", "=", K.po]], ["id", "name", "state", "partner_id"], 1))[0];
   if (!po || !K.sup.includes(idOf(po.partner_id)) || !WRITE.includes(po.state)) throw new Error("Die Bestellung ist in etron nicht mehr offen. Mengen bitte dort von Hand ändern.");
   const cur = await get("purchase.order.line", [["order_id", "=", K.po], ["id", "in", D.map(e => e.lid)]], ["id", "product_qty"], D.length + 5); const out = { ok: 0, err: [] };
-  for (const e of D) { const l = cur.find(x => x.id === e.lid), neu = e.lqty + (e.qtyKorb - e.qty);
-    if (!l || Math.abs(+l.product_qty - e.lqty) > 0.001) { out.err.push(`${e.name}: Menge wurde in etron inzwischen geändert`); continue; } if (neu <= 0) { out.err.push(`${e.name}: steht mehrfach in der Bestellung, bitte von Hand ändern`); continue; }
+  for (const e of D) { const l = cur.find(x => x.id === e.lid), neu = e.zero ? 0 : e.lqty + (e.qtyKorb - e.qty);
+    if (!l || Math.abs(+l.product_qty - e.lqty) > 0.001) { out.err.push(`${e.name}: Menge wurde in etron inzwischen geändert`); continue; } if (neu <= 0 && !e.zero) { out.err.push(`${e.name}: steht mehrfach in der Bestellung, bitte von Hand ändern`); continue; }
     try { await X.ewCall(c, "POST", "/call/purchase.order.line/write", null, { ids: [e.lid], args: [{ product_qty: neu }], kwargs: {} }); out.ok++; } catch (x) { out.err.push(`${e.name}: ${String(x.message || x).slice(0, 140)}`); } }
   X.dlog("INFO", `Asmodee-Warenkorb: ${out.ok} Mengen in ${po.name} geändert${out.err.length ? `, ${out.err.length} Fehler` : ""}`); return out;
 }
 
 function resHtml(X) { const R = K.res, esc = X.esc; if (!R) return "";
   const nm = s => K.lines.find(l => shopSku(l.sku) === s)?.name || s, bad = R.rows.filter(r => r.got < r.want);
-  return `<div class="note${bad.length ? " bad" : ""}"><b>${bad.length ? `${R.rows.length - bad.length} von ${R.rows.length} Artikeln liegen im Asmodee-Warenkorb.` : `✓ Alle ${R.rows.length} Artikel liegen im Asmodee-Warenkorb.`}</b> Bitte im Asmodee-Tab prüfen und selbst bestellen.
-    ${bad.length ? `<ul>${bad.map(r => `<li>${esc(nm(r.sku))} <span class="mono">${esc(r.sku)}</span>: ${Math.max(0, r.got)} statt ${r.want}${r.msg ? ` (${esc(r.msg)})` : ""}</li>`).join("")}</ul>` : ""}
+  return `<div class="note${bad.length ? "" : " ok"}"><b>${bad.length < R.rows.length ? "✓ " : ""}${bad.length ? `${R.rows.length - bad.length} von ${R.rows.length} Artikeln liegen im Asmodee-Warenkorb.` : `Alle ${R.rows.length} Artikel liegen im Asmodee-Warenkorb.`}</b> Bitte im Asmodee-Tab prüfen und selbst bestellen.${bad.length ? " Das fehlt noch:" : ""}
+    ${bad.length ? `<ul>${bad.map(r => `<li>${esc(nm(r.sku))} <span class="mono">${esc(r.sku)}</span>: ${Math.max(0, r.got)} statt ${r.want}${r.msg ? ` (${esc(r.msg)})` : ""}${minOf(r.msg) > r.want ? ` <button type="button" class="sm" data-akmin="${esc(r.sku)}" data-n="${minOf(r.msg)}">${minOf(r.msg)} Stück nehmen</button>` : ""}</li>`).join("")}</ul>` : ""}
     ${R.other ? `<p>Im Warenkorb liegen außerdem ${R.other} andere Artikel, die nicht aus dieser Bestellung sind.</p>` : ""}</div>`; }
 
 export function renderAsmkorb(app, X, arg) {
@@ -148,17 +155,18 @@ export function renderAsmkorb(app, X, arg) {
     <label>Asmodee-Sortimentsliste (Excel) <input type="file" id="ak-file" accept=".xlsx,.xls,.csv" ${dis}></label></div>
     <p class="muted">${K.list ? `VE und Lieferstatus aus der Liste vom ${stand ? stand.toLocaleDateString("de-AT") : "?"} (${Object.keys(K.list.rows).length} Artikel).${oldDays > 45 ? ` <span class="bad">Die Liste ist ${oldDays} Tage alt, bitte eine neue hochladen.</span>` : ""}` : K.list === null ? `<span class="bad">${K.listErr ? "Sortimentsliste nicht lesbar: " + esc(K.listErr) : "Noch keine Sortimentsliste geladen. Ohne sie kennt die App die VE nicht und rundet nichts auf."}</span>` : ""}</p>
     <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><span>Auf volle VE aufrunden, wenn sie in höchstens</span><input id="ak-mon" value="${cfg.months}" inputmode="numeric" style="width:3.5em" ${dis}><span>Monaten verkauft ist, oder bei Zubehör, wenn sie höchstens</span><input id="ak-cheap" value="${cfg.cheap}" inputmode="decimal" style="width:4em" ${dis}><span>€ kostet.</span></div></div>
-  ${K.pl?.on ? `<div class="note" id="ak-plan" role="status" style="font-size:17px;padding:16px;border:2px solid #e8a100;background:#fff6dc"><b>⏳ Der etron-Planer läuft (<span id="ak-sec">0:00</span>)</b><br>Er sucht alle Artikel, die nachbestellt werden müssen, auch die von heute. Bitte warten und dieses Fenster offen lassen. Danach erscheint die Bestellung von selbst.</div>` : ""}
+  ${K.pl?.on ? `<div class="note" id="ak-plan" role="status" style="font-size:17px;padding:16px;border:2px solid var(--warn)"><b>⏳ Der etron-Planer läuft (<span id="ak-sec">0:00</span>)</b><br>Er sucht alle Artikel, die nachbestellt werden müssen, auch die von heute. Bitte warten und dieses Fenster offen lassen. Danach erscheint die Bestellung von selbst.</div>` : ""}
   ${K.pl?.err ? `<div class="note bad" style="font-size:16px"><b>Der etron-Planer ist nicht durchgelaufen.</b> Artikel, die heute verkauft wurden, können in der Bestellung fehlen.<br><span class="muted">${esc(K.pl.err)}</span><div class="row" style="gap:8px;margin-top:8px"><button type="button" class="pri" id="ak-plre" ${dis}>Planer noch einmal starten</button><button type="button" id="ak-plskip" ${dis}>Ohne Planer weitermachen</button></div></div>` : ""}
   ${K.pl?.ok && K.pos ? `<p class="ok">✓ Planer fertig um ${new Date(K.pl.t).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}, die Bestellung ist aktuell.</p>` : K.pl?.skip ? '<p class="bad">Ohne Planer gelesen: Artikel von heute können fehlen.</p>' : ""}
-  ${K.busy && !K.pl?.on ? `<div class="note">… ${esc(K.busy)}</div>` : ""}${K.st ? `<div class="note">${K.st}</div>` : ""}${K.wrote ? `<div class="note">${K.wrote}</div>` : ""}${resHtml(X)}
+  ${K.busy && !K.pl?.on ? `<div class="note">… ${esc(K.busy)}</div>` : ""}${K.st ? `<div class="note">${K.st}</div>` : ""}${K.wrote ? `<div class="note${K.wrote.includes('class="ok"') ? " ok" : ""}">${K.wrote}</div>` : ""}${resHtml(X)}
   ${K.pos && !K.pos.length ? '<div class="note">In etron gibt es gerade keine offene Asmodee-Angebotsanfrage.</div>' : ""}
   ${K.lines.length ? `<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><button type="button" class="pri" id="ak-go" ${K.busy || !ready || !items.length || extOld || lock ? "disabled" : ""}>${K.sure === "go" ? "Wirklich noch einmal hineinlegen?" : `${items.length} Artikel in den Asmodee-Warenkorb legen`}</button>
-    ${po && WRITE.includes(po.state) ? `<button type="button" id="ak-write" ${K.busy || !D.length ? "disabled" : ""}>${D.length ? `${D.length} geänderte Mengen in ${esc(po.name)} eintragen` : "Mengen stimmen mit etron überein"}</button>` : ""}
+    ${po && WRITE.includes(po.state) ? `<button type="button" id="ak-write" ${K.busy || !D.length ? "disabled" : ""}>${D.length ? `${D.length} geänderte Mengen in ${esc(po.name)} eintragen${D.some(e => e.zero) ? ` (${D.filter(e => e.zero).length} davon auf 0)` : ""}` : "Mengen stimmen mit etron überein"}</button>` : ""}
     <span class="muted">Einkauf ca. ${eur(cost)} netto (11 % Rabatt, volle VE 14 %)</span></div>
   ${lock ? `<div class="note bad">${esc(lock)}</div>` : ""}${ask ? `<p class="bad">${last ? `Diese Bestellung wurde am ${new Date(last).toLocaleString("de-AT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} schon in den Warenkorb gelegt.` : `${esc(po.name)} ist in etron schon bestätigt.`} Bitte nur weitermachen, wenn sie bei Asmodee noch nicht bestellt ist.</p>` : ""}
+  ${C.some(e => e.zero) ? `<p class="muted">${C.filter(e => e.zero).length} Artikel werden nicht bestellt. Damit sie in etron nicht als bestellt gelten, bitte vor dem Bestätigen „geänderte Mengen eintragen“ klicken, dann stehen sie dort auf 0.</p>` : ""}
   <div class="tablebox scroll" style="max-height:65vh"><table><thead><tr><th></th><th>Artikel</th><th>Asmodee-Nr.</th><th>Lager</th><th>Verkauft 12 Monate</th><th>VE</th><th>Menge etron</th><th>Menge Warenkorb</th><th>Lieferstatus</th></tr></thead><tbody>
-    ${C.map(e => `<tr${e.on ? "" : ' class="dim"'}><td><input type="checkbox" data-akon="${e.pid}" aria-label="${esc(e.name)} mitnehmen" ${e.on ? "checked" : ""} ${e.blocked || K.busy ? "disabled" : ""}></td><td>${esc(e.name)}${e.blocked ? ` <span class="bad">${esc(e.blocked)}</span>` : ""}</td><td class="mono">${esc(e.sku)}</td><td>${e.stock}</td><td>${e.sold}</td><td>${e.s.ve || '<span class="muted">?</span>'}</td><td>${e.qty}</td>
+    ${C.map(e => `<tr${e.on ? "" : ' class="dim"'}><td><input type="checkbox" data-akon="${e.pid}" aria-label="${esc(e.name)} mitnehmen" ${e.on ? "checked" : ""} ${e.blocked || K.busy ? "disabled" : ""}></td><td>${esc(e.name)}${e.blocked ? ` <span class="bad">${esc(e.blocked)}</span>` : ""}${e.rare ? ` <span class="bad">${e.sold ? "nur 1×" : "nie"} verkauft in 12 Monaten: wirklich nachbestellen? Dann Haken setzen.</span>` : ""}${e.left ? ' <span class="muted">Steht weiter in der etron-Bestellung, bei Bedarf dort von Hand ändern.</span>' : ""}</td><td class="mono">${esc(e.sku)}</td><td>${e.stock}</td><td>${e.sold}</td><td>${e.s.ve || '<span class="muted">?</span>'}</td><td>${e.qty}</td>
       <td><input data-akq="${e.pid}" id="ak-q-${e.pid}" value="${e.qtyKorb}" inputmode="numeric" style="width:4em" ${dis}>${e.full ? ' <span class="ok" title="volle VE">14 %</span>' : ""} <span class="muted">${e.isMan ? "von Hand" : esc(e.s.why)}</span>${e.isMan ? ` <button type="button" class="sm" data-akr="${e.pid}" title="Zurück auf den Vorschlag" ${dis}>↺</button>` : ""}</td>
       <td>${e.a ? esc(e.a[2] || "–") : K.list ? '<span class="muted">nicht in der Liste</span>' : "–"}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   const $ = s => app.querySelector(s), each = (s, f) => app.querySelectorAll(s).forEach(f);
@@ -167,6 +175,7 @@ export function renderAsmkorb(app, X, arg) {
   if (K.pl?.on) { clearInterval(K.tick); const tick = () => { const e = document.getElementById("ak-sec"); if (!e || !K.pl?.on) return clearInterval(K.tick); const s = Math.floor((Date.now() - K.pl.t) / 1000); e.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }; tick(); K.tick = setInterval(tick, 1000); }
   each("[data-akon]", c => c.onchange = () => { K.off[c.dataset.akon] = !c.checked; draw(); });
   each("[data-akq]", i => i.onchange = () => { const n = parseInt(i.value, 10); if (i.value.trim() === "") delete K.man[i.dataset.akq]; else K.man[i.dataset.akq] = Number.isFinite(n) ? Math.min(9999, Math.max(0, n)) : 0; setTimeout(draw, 0); });
+  each("[data-akmin]", b => b.onclick = () => { if (K.busy) return; const l = K.lines.filter(x => shopSku(x.sku) === b.dataset.akmin); if (l.length !== 1) return X.toast("Der Artikel steht mehrfach in der Bestellung, bitte die Menge in der Liste ändern."); K.man[l[0].pid] = +b.dataset.n; K.res = null; K.wrote = ""; X.toast("Menge geändert. Jetzt noch einmal in den Warenkorb legen, es kommt nur dazu, was fehlt."); draw(); });
   each("[data-akr]", b => b.onclick = () => { delete K.man[b.dataset.akr]; draw(); });
   const setCfg = async () => { const n = v => parseFloat(String(v).replace(",", ".")), mo = n($("#ak-mon").value), ch = n($("#ak-cheap").value); if (!(mo > 0) || !(ch >= 0)) { X.toast("Bitte Zahlen eingeben."); return draw(); } await X.patchConfig("asmkorb", { months: mo, cheap: ch }); draw(); };
   for (const s of ["#ak-mon", "#ak-cheap"]) { const i = $(s); if (i) i.onchange = setCfg; }
@@ -186,6 +195,7 @@ export function renderAsmkorb(app, X, arg) {
       if (r?.error) throw new Error(/^(unbekannt|Adresse nicht)/i.test(r.error) ? `Bitte die Chrome-Erweiterung ${ASM_EXT} installieren.` : r.error);
       if (r?.login) throw new Error("Du bist in diesem Chrome nicht bei retail.asmodee.de angemeldet. Bitte dort einloggen (der Tab ist offen) und noch einmal klicken.");
       K.res = r; X.dlog("INFO", `Asmodee-Warenkorb: ${r.rows.filter(x => x.got >= x.want).length} von ${r.rows.length} Artikeln im Warenkorb`);
+      { const mn = Object.fromEntries(r.rows.filter(x => minOf(x.msg) > 1).map(x => ["m_" + x.sku, minOf(x.msg)])); if (Object.keys(mn).length) await X.patchConfig("asmkorb", mn); }
       if (r.rows.some(x => x.got > 0) && await mark("l") === false) X.toast("Konnte nicht speichern, dass diese Bestellung schon im Warenkorb liegt.");
     }); }; }
 }
