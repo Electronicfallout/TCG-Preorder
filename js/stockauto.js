@@ -56,7 +56,9 @@ export async function importHistory(X, { dbs, files }) {
   const S = await loadStand(X), blocks = await loadBlocks(X, S), r = await work("merge", { st: S.st, blocks, dbs, files }); if (!r.st.snaps.length) throw new Error("Kein brauchbarer Stand gefunden." + (r.bad[0] ? ` ${r.bad[0].n}: ${r.bad[0].why}` : ""));
   const gen = rnd(), by = new Map(), dOf = new Map(r.st.snaps.map(s => [s.n, s.d.slice(0, 7)])); for (const b of r.blocks) { const m = dOf.get(b.n); if (!by.has(m)) by.set(m, []); by.get(m).push(b); }
   for (const [m, bl] of by) await wr(X, monthFile(gen, m), { blocks: bl }, null, true);
-  try { await wr(X, F.stand, { gen, st: r.st }, S.rev, true); } catch (e) { for (const m of by.keys()) await X.provider().remove(monthFile(gen, m)).catch(() => {}); throw isConflict(e) ? new Error("Gerade wurde auf einem anderen PC ein neuer Stand gespeichert. Bitte nochmal versuchen.") : e; }
+  try { await wr(X, F.stand, { gen, st: r.st }, S.rev, true); } catch (e) { // Antwort verloren gegangen? Nur wegräumen, wenn sicher ist, dass der neue Stand nicht gespeichert wurde
+    const cur = isConflict(e) ? null : await loadStand(X).catch(() => ({ gen: "?" })); if (cur?.gen === "?") throw e;
+    if (!cur || cur.gen !== gen) { for (const m of by.keys()) await X.provider().remove(monthFile(gen, m)).catch(() => {}); throw isConflict(e) ? new Error("Gerade wurde auf einem anderen PC ein neuer Stand gespeichert. Bitte nochmal versuchen.") : e; } }
   for (const n of await X.provider().list(DIR)) if (n.startsWith(`verlauf-${S.gen}-`)) await X.provider().remove(DIR + "/" + n).catch(() => {});
   return { n: r.st.snaps.length, added: r.st.snaps.length - S.st.snaps.length, bad: r.bad, first: r.st.snaps[0].d, last: r.st.snaps[r.st.snaps.length - 1].d };
 }
@@ -91,55 +93,70 @@ const part = (X, k, v) => saveAuto(X, d => ({ ...d, lock: d.lock && d.lock.by ==
 async function runStock(X, s, prog) {
   const say = v => part(X, "stock", v), now = Date.now();
   const list = async () => ((await cmApi(X, "exports/stock")).data?.stockExports || []);
-  const fail = async (err, badId) => { X.dlog("WARN", "Stock-Analyse: " + err); await say({ err, errAt: localIso(), fails: (s.fails || 0) + 1, req: null, bad: [...(s.bad || []), badId].filter(Boolean).slice(-20), next: Math.max(Date.now() + 5 * MIN, (s.reqAt || 0) + 65 * MIN) }); };
+  const fail = async err => { X.dlog("WARN", "Stock-Analyse: " + err); await say({ err, errAt: localIso(), fails: (s.fails || 0) + 1, req: null, next: Math.max(Date.now() + 5 * MIN, (s.reqAt || 0) + 65 * MIN) }); };
   let req = s.req || null;
-  if (req && now - (s.reqAt || 0) > 6 * H) req = null;
+  if (req && now - (s.reqAt || 0) > 6 * H) return fail("Cardmarket hat die Bestandsliste nach 6 Stunden nicht fertiggestellt");
   if (!req) {
     if (now - (s.reqAt || 0) < 65 * MIN) return say({ next: s.reqAt + 65 * MIN }); // Cardmarket: ein Export pro Stunde
-    prog("Bestandsliste wird bei Cardmarket angefordert …"); const before = new Set((await list()).map(e => e.idRequest)); s.reqAt = Date.now(); await say({ reqAt: s.reqAt, req: null });
+    prog("Bestandsliste wird bei Cardmarket angefordert …"); const key = e => e.idRequest + "|" + (e.startedAt || ""), before = new Set((await list()).map(key)); s.reqAt = Date.now(); await say({ reqAt: s.reqAt, req: null });
     const r = await cmApi(X, "exports/stock", { idGame: 1 }, { method: "POST" }); let L = r.data?.stockExports || []; if (!L.length) { await sleep(2000); L = await list(); }
-    const mine = L.filter(e => !before.has(e.idRequest)).pop() || (L.length === 1 ? L[0] : null); if (!mine) return fail("Cardmarket hat die Anforderung nicht bestätigt"); req = mine.idRequest; await say({ req });
+    const mine = L.filter(e => !before.has(key(e))).pop(); if (!mine) return fail("Cardmarket hat die Anforderung nicht bestätigt"); req = mine.idRequest; await say({ req });
   }
   for (let i = 0; i < 12; i++) { // bis etwa 5 Minuten warten, sonst beim nächsten Durchgang weiter
     const e = (await list()).find(x => x.idRequest === req); if (!e) return fail("Der angeforderte Export ist bei Cardmarket nicht mehr da");
-    if (/fail|error/i.test(e.status)) return fail("Cardmarket konnte die Bestandsliste nicht erstellen", req);
+    if (/fail|error/i.test(e.status)) return fail("Cardmarket konnte die Bestandsliste nicht erstellen");
     if (/finish|done|complete/i.test(e.status) && e.file) {
-      prog("Bestandsliste wird heruntergeladen …"); const r = await work("stock", { b64: (await extFile(X, { what: "stock", id: req })).b64 }), mb = r.size < 1e6 ? Math.ceil(r.size / 1e3) + " KB" : (r.size / 1e6).toLocaleString("de-AT", { maximumFractionDigits: 1 }) + " MB";
+      prog("Bestandsliste wird heruntergeladen …"); let r; try { r = await work("stock", { b64: (await extFile(X, { what: "stock", id: req })).b64 }); } catch (x) { return fail("Bestandsliste nicht ladbar: " + (x.message || x)); }
+      const mb = r.size < 1e6 ? Math.ceil(r.size / 1e3) + " KB" : (r.size / 1e6).toLocaleString("de-AT", { maximumFractionDigits: 1 }) + " MB";
       const S = await loadStand(X), ref = median(S.st.snaps.slice(-10).map(x => x.t)), why = r.err || badReason(r.f.total, r.f.singles, ref) || (!ref && r.size < 2e6 ? "viel zu klein" : "");
-      if (why) return fail(`Bestandsliste unbrauchbar (${mb}): ${why}`, req);
+      if (why) return fail(`Bestandsliste unbrauchbar (${mb}): ${why}`);
       prog("Bestandsliste wird gespeichert …"); await appendSnap(X, r.f, localIso(new Date(s.reqAt || Date.now()))); X.dlog("INFO", `Stock-Analyse: Bestandsliste ${mb}, ${r.f.total} Stück gespeichert`);
       return say({ day: day(), at: localIso(), size: r.size, total: r.f.total, err: "", fails: 0, req: null, next: 0 });
     }
-    prog("Cardmarket erstellt die Bestandsliste …"); await sleep(25e3);
+    prog("Cardmarket erstellt die Bestandsliste …"); if (i % 6 === 5) await say({}); await sleep(25e3);
   }
   return say({ next: Date.now() + 3 * MIN });
 }
 
-// Bestellungen eines Status seitenweise. Reihenfolge ist nicht dokumentiert: neueste zuerst → bis „since“; älteste zuerst → von hinten.
-const STATES = [[2, "bezahlt"], [4, "versendet"], [8, "angekommen"], [128, "storniert"], [32, "verloren"]];
+// Bestellungen eines Status seitenweise. Reihenfolge und Gesamtzahl sind bei Cardmarket nicht dokumentiert: beide Enden ansehen, beim neueren
+// beginnen und erst nach drei Seiten mit nur alten Bestellungen aufhören. Die Gesamtzahl (content-range) ist nur ein Hinweis.
+const STATES = [[2, "bezahlt"], [4, "versendet"], [8, "angekommen"], [128, "storniert"], [32, "verloren"]], PAGE = 100;
 async function runSales(X, s, prog) {
-  const say = v => part(X, "sales", v); let since = s.resume?.since; if (!since) { if (s.last) since = minus(s.last, 45); else { const c = (await rd(X, F.csv, true))?.data.files || []; let end = ""; for (const f of c) for (const r of f.rows) if (r.date > end) end = r.date; const y = minus(day(), 365); since = end && minus(end, 45) > y ? minus(end, 45) : y; } }
-  let buf = {}, gone = new Set(), n = 0;
+  const say = v => part(X, "sales", v), fresh = !s.resume; let since = s.resume?.since;
+  if (!since) { if (s.last) since = minus(s.last, 45); else { const c = (await rd(X, F.csv, true))?.data.files || []; let end = ""; for (const f of c) for (const r of f.rows) if (r.date > end) end = r.date; const y = minus(day(), 365); since = end && minus(end, 45) > y ? minus(end, 45) : y; } }
+  let buf = {}, n = s.resume?.n || 0; const gone = new Set(), seen = new Set();
+  const months = async fn => { for (const f of (await X.provider().list(DIR)).filter(x => /^bestellungen-/.test(x) && x.slice(13, 20) >= since.slice(0, 7))) await upd(X, DIR + "/" + f, d => { const o = { ...(d?.o || {}) }, k = Object.keys(o).filter(id => fn(id, o[id])); for (const id of k) delete o[id]; return k.length ? { o } : undefined; }, true); };
   const flush = async (state, pos) => { const by = new Map(); for (const [id, o] of Object.entries(buf)) { const m = o[0].slice(0, 7); if (!by.has(m)) by.set(m, {}); by.get(m)[id] = o; }
-    for (const [m, o] of by) await upd(X, orderFile(m), d => { const cur = d?.o || {}; if (Object.entries(o).every(([k, v]) => JSON.stringify(cur[k]) === JSON.stringify(v))) return undefined; return { o: { ...cur, ...o } }; }, true); buf = {}; await say({ resume: { since, state, pos }, next: 0 }); };
-  const from = STATES.findIndex(x => x[0] === s.resume?.state);
-  for (let i = Math.max(0, from); i < STATES.length; i++) {
-    const [code, name] = STATES[i]; let pos = i === from && s.resume.pos || null, start = pos ? pos.start : 1, step = pos ? pos.step : 100, pages = 0;
-    for (;;) {
-      const r = await cmApi(X, `orders/seller/${code}/${start}`).catch(e => { if (e.status === 404 || e.status === 410 && start > 1) return { data: null, hdr: {} }; throw e; }), L = r.data === null ? [] : r.data?.order; if (!Array.isArray(L)) throw new Error("Bestellungen: unerwartete Antwort"); const ds = L.map(o => String(o.dateBought || o.datePaid || "")).filter(Boolean), tot = +(String(r.hdr["content-range"] || "").match(/\/(\d+)/) || [])[1] || 0;
-      if (L.length && !ds.length) throw new Error("Bestellungen: Datum fehlt in der Antwort");
-      // älteste zuerst und mehr als eine Seite: ans Ende springen und rückwärts lesen
-      if (!pos && start === 1 && step === 100 && !pages && L.length === 100 && ds[0] < ds[ds.length - 1] && tot > 100) { step = -100; start = Math.floor((tot - 1) / 100) * 100 + 1; pages++; continue; }
-      for (const o of L) { const p = packOrder(o); if (!p || p[1][0].slice(0, 10) < since) continue; if (code >= 32) gone.add(p[0]); else { buf[p[0]] = p[1]; n++; } }
-      prog(`Verkäufe (${name}): ${n.toLocaleString("de-AT")} Bestellungen gelesen …`); pages++;
-      const allOld = ds.length > 0 && ds.every(d => d.slice(0, 10) < since), asc = ds.length > 1 && ds[0] < ds[ds.length - 1]; start += step;
-      if (!L.length || start < 1 || (step > 0 && L.length < 100) || (allOld && !(step > 0 && asc)) || pages > 1500) break;
-      if (code < 32 && pages % 20 === 0) await flush(code, { start, step });
+    for (const [m, o] of by) await upd(X, orderFile(m), d => { const cur = d?.o || {}; if (Object.entries(o).every(([k, v]) => JSON.stringify(cur[k]) === JSON.stringify(v))) return undefined; return { o: { ...cur, ...o } }; }, true); buf = {}; await say({ resume: { since, state, pos, n }, next: 0 }); };
+  const from = Math.max(0, STATES.findIndex(x => x[0] === s.resume?.state));
+  for (let i = from; i < STATES.length; i++) {
+    const [code, name] = STATES[i]; let tot = 0, pages = 0;
+    const get = async start => { if (++pages > 2000) throw new Error(`Verkäufe (${name}): zu viele Seiten`); if (pages % 20 === 0) await part(X, "sales", {}); // Sperre verlängern
+      const r = await cmApi(X, `orders/seller/${code}/${start}`).catch(e => { if (e.status === 404 || (e.status === 410 && start > 1)) return { data: null, hdr: {} }; throw e; }), L = r.data === null ? [] : r.data?.order; if (!Array.isArray(L)) throw new Error("Bestellungen: unerwartete Antwort");
+      tot = +(String(r.hdr["content-range"] || "").match(/\/(\d+)/) || [])[1] || tot; const ds = L.map(o => String(o.dateBought || o.datePaid || "").slice(0, 19)).filter(Boolean); if (L.length && !ds.length) throw new Error("Bestellungen: Datum fehlt in der Antwort");
+      return { L, start, max: ds.reduce((a, b) => a > b ? a : b, ""), end: !L.length || (L.length < PAGE && !(tot > start + PAGE - 1)) }; };
+    const take = p => { for (const o of p.L) { const q = packOrder(o); if (!q) continue; if (o.merged) { gone.add(q[0]); continue; } if (q[1][0].slice(0, 10) < since) continue; if (code >= 32) gone.add(q[0]); else { if (!seen.has(q[0])) n++; seen.add(q[0]); buf[q[0]] = q[1]; } } prog(`Verkäufe (${name}): ${n.toLocaleString("de-AT")} Bestellungen gelesen …`); };
+    let pos = i === from && s.resume?.pos || null, old = 0, done = false, sure = true;
+    if (!pos) {
+      const a = await get(1); take(a); done = a.end; pos = { start: 1 + PAGE, step: PAGE }; sure = a.max.slice(0, 10) >= since;
+      if (!done && tot > PAGE) { // anderes Ende suchen: Gesamtzahl kann zu groß oder zu klein sein
+        let z = await get(Math.floor((tot - 1) / PAGE) * PAGE + 1); for (let k = 0; !z.L.length && z.start > 1 + PAGE && k < 20; k++) z = await get(z.start - PAGE);
+        while (z.L.length === PAGE) { const y = await get(z.start + PAGE); if (!y.L.length) break; z = y; }
+        take(z); if (z.max > a.max) pos = { start: z.start - PAGE, step: -PAGE }; sure = sure || z.max.slice(0, 10) >= since;
+      }
+    }
+    // sure = das neuere Ende ist bekannt; sonst (keine Gesamtzahl, erste Seite nur alt) bis zum Schluss lesen
+    while (!done && pos.start >= 1) {
+      const p = await get(pos.start); take(p); pos = { start: pos.start + pos.step, step: pos.step }; if (p.max.slice(0, 10) < since) old++; else { old = 0; sure = true; }
+      done = (pos.step > 0 && p.end) || (sure && old >= 3); if (!done && code < 32 && pages % 20 === 0) await flush(code, pos);
     }
     if (code < 32) await flush(STATES[i + 1][0], null);
   }
-  // Nachträglich storniert oder verloren: aus den gespeicherten Verkäufen nehmen
-  if (gone.size) for (const f of (await X.provider().list(DIR)).filter(x => /^bestellungen-/.test(x) && x.slice(13, 20) >= since.slice(0, 7))) await upd(X, DIR + "/" + f, d => { const o = { ...(d?.o || {}) }; let c = 0; for (const k of gone) if (o[k]) { delete o[k]; c++; } return c ? { o } : undefined; }, true);
+  if (!n) throw new Error(`Cardmarket hat seit ${since} keine einzige Bestellung geliefert`);
+  // Nachträglich storniert, verloren oder mit einer anderen Bestellung zusammengelegt: aus den gespeicherten Verkäufen nehmen
+  if (gone.size) await months(id => gone.has(id));
+  // Zusammengelegte Bestellungen können ganz aus den Listen verschwinden: in den letzten 15 Tagen muss jede gespeicherte noch vorkommen
+  if (fresh && s.last) { const cut = minus(since, -30), miss = Object.entries(await loadOrders(X)).filter(([id, o]) => o[0].slice(0, 10) >= cut && !seen.has(id)).map(x => x[0]); if (miss.length && miss.length <= Math.max(3, seen.size * 0.05)) { const M = new Set(miss); await months(id => M.has(id)); } if (miss.length) X.dlog("INFO", `Stock-Analyse: ${miss.length} Bestellungen stehen nicht mehr in den Listen`); }
   X.dlog("INFO", `Stock-Analyse: ${n} Bestellungen seit ${since} gelesen`); return say({ day: day(), at: localIso(), last: day(), n, since, err: "", fails: 0, resume: null, next: 0 });
 }
 
@@ -159,4 +176,4 @@ export async function autoRun(X, force) {
   } catch (e) { AU.err = String(e && e.message || e); X.dlog("WARN", "Stock-Analyse: " + AU.err); } finally { AU.busy = ""; X.onAuto?.(changed); }
 }
 // Hinweis nötig? (mehrere Fehlversuche oder seit über zwei Tagen kein neuer Stand)
-export const autoWarn = a => { if (!a?.on) return ""; const out = []; for (const [k, n] of [["stock", "Bestandsliste"], ["sales", "Verkäufe"]]) { const s = a[k] || {}; if ((s.fails || 0) >= 3) out.push(`${n}: ${s.fails} Versuche ohne Erfolg. Letzter Fehler: ${s.err}`); } return out.join(" "); };
+export const autoWarn = a => { if (!a?.on) return ""; const out = []; for (const [k, n] of [["stock", "Bestandsliste"], ["sales", "Verkäufe"]]) { const s = a[k] || {}; if ((s.fails || 0) >= 3) out.push(`${n}: ${s.fails} Versuche ohne Erfolg. Letzter Fehler: ${s.err}`); else if (Date.now() - Math.max(Date.parse(s.at || 0) || 0, a.onAt || 0) > 48 * H) out.push(`${n}: seit über zwei Tagen nichts Neues geladen.${s.err ? " Letzter Fehler: " + s.err : ""}`); } return out.join(" "); };

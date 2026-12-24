@@ -5,7 +5,7 @@ const unzip = async b64 => { const u = Uint8Array.from(atob(b64), c => c.charCod
 const PK = ["avg", "low", "trend", "avg30", "avg-foil", "low-foil", "trend-foil", "idCategory"];
 const OPS = {
   // Bestandsliste aus der Schnittstelle: { size, f }
-  async stock({ b64 }) { const t = await unzip(b64); let j; try { j = JSON.parse(t); } catch (e) { return { size: t.length, err: "Datei unvollständig" }; } try { return { size: t.length, f: parseStock(j) }; } catch (e) { return { size: t.length, err: e.message }; } },
+  async stock({ b64 }) { let t = "", j; try { t = await unzip(b64); j = JSON.parse(t); } catch (e) { return { size: t.length, err: "Datei unvollständig" }; } try { return { size: t.length, f: parseStock(j) }; } catch (e) { return { size: t.length, err: e.message }; } },
   // Preisliste → { at, rows: [[pid, Ø, ab, Trend, Ø30, Ø Foil, ab Foil, Trend Foil, Kategorie]] }
   async prices({ b64 }) { const j = JSON.parse(await unzip(b64)); return { at: j.createdAt || "", rows: (j.priceGuides || []).map(p => [p.idProduct, ...PK.map(k => p[k] || 0)]) }; },
   // Katalog → nur die gesuchten Produkte { pid: [Name, Kategorie, idEdition, Meta-ID] }

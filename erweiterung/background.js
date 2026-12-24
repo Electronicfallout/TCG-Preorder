@@ -12,10 +12,10 @@ const cmUrlOf = (msg) => { const g = /^\d{1,2}$/.test(String(msg.game || '')) ? 
 // Von Bestellungen gehen nur Nummer, Datum und Artikel an die App, nie Käuferdaten. Lässt sich die Antwort nicht lesen, geht nichts weiter.
 function cmOrders(text) { let j; try { j = JSON.parse(text); } catch (e) { return '{"order":null}'; }
   const L = Array.isArray(j.order) ? j.order : j.order ? [j.order] : [], d = (x) => (/^\d{4}-\d{2}-\d{2}/.test(String(x || '')) ? String(x).slice(0, 25) : null), n = (x) => Number(x) || 0;
-  return JSON.stringify({ order: L.map((o) => ({ idOrder: n(o.idOrder), dateBought: d(o.state && o.state.dateBought), datePaid: d(o.state && o.state.datePaid),
+  return JSON.stringify({ order: L.map((o) => ({ idOrder: n(o.idOrder), dateBought: d(o.state && o.state.dateBought), datePaid: d(o.state && o.state.datePaid), merged: n(o.wasMergedInto) > 0,
     article: (Array.isArray(o.article) ? o.article : o.article ? [o.article] : []).map((a) => ({ idProduct: n(a.idProduct), count: n(a.count), price: n(a.price), condition: String(a.condition || '').slice(0, 4), idLanguage: n(a.language && a.language.idLanguage), isFoil: !!a.isFoil })) })) }); }
 // Export-Adressen (vorsigniert) bleiben in der Erweiterung; die App lädt nur über die Nummer
-async function cmExports(text) { let j; try { j = JSON.parse(text); } catch (e) { return text.slice(0, 300); }
+async function cmExports(text) { let j; try { j = JSON.parse(text); } catch (e) { return ''; }
   const x = j.stockExports ?? j.stockExport ?? j, L = (Array.isArray(x) ? x : [x]).filter((e) => e && e.idRequest), urls = {};
   for (const e of L) { const u = String(e.url || e.URL || ''); if (/^https:\/\//.test(u)) urls[e.idRequest] = u; }
   if (Object.keys(urls).length) await chrome.storage.session.set({ cmExp: { ...((await chrome.storage.session.get('cmExp')).cmExp || {}), ...urls } });
@@ -189,7 +189,11 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const cmPost = typeof msg.url === 'string' && msg.method === 'POST' && CM_EXPORT.test(msg.url), cmApi = cmPost || (typeof msg.url === 'string' && CM_API.test(msg.url) && (msg.method || 'GET') === 'GET');
   if (!msg || msg.type !== 'fetch' || typeof msg.url !== 'string' || !(ALLOWED_URL.test(msg.url) || heoTok || heoApi || cmApi)) { reply({ error: 'Adresse nicht erlaubt' }); return; }
   const method = ['GET', 'POST', 'PUT'].includes(msg.method) ? msg.method : 'GET';
-  const headers = {};
+  if (cmPost) { // höchstens ein Export pro Stunde, auch wenn die App es öfter versucht
+    chrome.storage.local.get('cmPostAt').then(async (o) => { if (Date.now() - (o.cmPostAt || 0) < 60 * 60e3) return reply({ error: 'Die Bestandsliste wurde vor weniger als einer Stunde angefordert.' }); await chrome.storage.local.set({ cmPostAt: Date.now() }); go(); }).catch((e) => reply({ error: String(e) })); return true;
+  }
+  go(); return true; // Antwort kommt asynchron
+  function go() { const headers = {};
   for (const [k, v] of Object.entries(msg.headers || {})) if (/^(authorization|content-type)$/i.test(k)) headers[k] = String(v);
   fetch(msg.url, { method, headers, body: method === 'GET' || cmPost ? undefined : msg.body, credentials: 'omit', redirect: 'error' })
     // 1.51: bei Cardmarket zusätzlich den Anfragezähler (X-Request-Limit-Count/-Max) und Retry-After zurückgeben
@@ -201,8 +205,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
       if (cmApi && /\/exports\/stock/.test(msg.url) && r.status < 300 && o.text) o.text = await cmExports(o.text);
       if (cmApi) { const h = {}; for (const k of ['x-request-limit-count', 'x-request-limit-max', 'retry-after', 'content-range']) { const v = r.headers.get(k); if (v != null) h[k] = String(v).slice(0, 40); } o.hdr = h; }
       reply(o); })
-    .catch((e) => reply({ error: String(e && e.message || e) }));
-  return true; // Antwort kommt asynchron
+    .catch((e) => reply({ error: String(e && e.message || e) })); }
 });
 
 // 1.10: Die Suchseite enthält auch immer dieselben Empfehlungs-Links -> mit einer Leer-Suche vergleichen und diese abziehen
