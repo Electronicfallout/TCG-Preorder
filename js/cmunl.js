@@ -21,6 +21,7 @@ export function compare(rows, links) {
   return rows.map(r => {
     const names = [...new Set([clean(r.name), clean(r.en)])].filter(Boolean), L = names.flatMap(n => by.get(n) || []), fits = l => !l.idLanguage || l.idLanguage === r.idLanguage;
     if (L.some(l => l.active && fits(l))) return { ...r, st: "ok", why: "", hits: L.filter(l => l.active && fits(l)) };
+    if (L.some(l => l.active) && !r.idLanguage) return { ...r, st: "pruef", why: "Verknüpft, aber die Sprache der Listung ist unbekannt", hits: [], lock: true };
     if (L.some(l => l.active)) return { ...r, st: "pruef", why: "In etron mit einer anderen Sprache verknüpft", hits: [] };
     if (L.length) return { ...r, st: "pruef", why: "Nur ein archivierter etron-Artikel ist verknüpft", hits: [] };
     const N = names.flatMap(n => near.get(loose(n)) || []);
@@ -43,8 +44,9 @@ const time = t => new Date(t).toLocaleString("de-AT", { day: "2-digit", month: "
 // Alle etron-Artikel mit Hersteller-Link (auch archivierte). Sehr wenige Treffer = Lesefehler → nie als „nicht verknüpft“ werten
 async function readLinks(X, E, min) {
   const c = await X.ewCfg(), f = await E.linkField(X, c);
-  const V = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [[f.name, "!=", false], ["active", "in", [true, false]]], fields: ["id", "name", "free_qty", "active", f.name], limit: 8000 }));
-  if (V.length >= 8000) throw new Error("Zu viele verknüpfte Artikel in etron, die Liste wäre unvollständig.");
+  // Nachfragen, bis nichts mehr kommt: falls etron die Antwort still kürzt, fehlt sonst ein Teil der Links
+  const V = [], got = new Set(); for (let i = 0; ; i++) { if (i >= 40) throw new Error("Die Hersteller-Links in etron konnten nicht vollständig gelesen werden.");
+    const P = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [[f.name, "!=", false], ["active", "in", [true, false]], ...(got.size ? [["id", "not in", [...got]]] : [])], fields: ["id", "name", "free_qty", "active", f.name], limit: 8000 })).filter(v => !got.has(v.id)); if (!P.length) break; for (const v of P) { got.add(v.id); V.push(v); } }
   const out = [], url = []; for (const v of V) { const t = String(v[f.name] || "").trim(); if (!t) continue; if (E.linkKind(t) === "link") { if (v.active !== false) url.push({ art: String(v.name || ""), text: t }); continue; }
     const p = E.parseCmName(t); out.push({ name: clean(p.name), text: t, idLanguage: p.idLanguage, free: +v.free_qty || 0, active: v.active !== false, art: String(v.name || "") }); }
   if (out.length < min) throw new Error(`In etron wurden nur ${out.length} Artikel mit Hersteller-Link gefunden (erwartet mindestens ${min}). Zur Sicherheit wird nichts verglichen und nichts gelöscht.`);
@@ -57,16 +59,17 @@ async function load(X, E) {
   const x = await fullExport(X, say); say("Bestandsliste wird gelesen …");
   const raw = await work("fullRaw", { b64: x.b64 }), mb = (raw.size / 1e6).toLocaleString("de-AT", { maximumFractionDigits: 1 }) + " MB";
   const bad = async why => { await x.bad(); throw new Error(`Bestandsliste unbrauchbar (${mb}): ${why}. Ein neuer Versuch geht frühestens eine Stunde nach der letzten Anforderung.`); };
-  if (raw.err) await bad(raw.err); if (x.ref ? raw.total < x.ref * 0.2 : raw.size < 2e6) await bad("viel zu klein");
+  if (raw.err) await bad(raw.err); if (x.ref ? raw.total < x.ref * 0.8 : raw.size < 2e6) await bad("viel zu klein");
   // Kataloge: Zubehör und je Spiel Sealed + Einzelkarten. Fehlt einer der nötigen Kataloge, wird abgebrochen.
-  const need = raw.noGame ? ALL_GAMES : raw.games, jobs = [["zubehoer", 1], ...need.flatMap(g => [["nonsingles", g], ["singles", g]])];
-  for (let i = 0; i < jobs.length; i++) { say(`Produktkataloge laden … ${i + 1}/${jobs.length}`); const [what, game] = jobs[i];
-    await work("fullCat", { what, game, b64: (await extFile(X, { what, game })).b64 }); }
+  const need = raw.noGame ? ALL_GAMES : raw.games, jobs = [["zubehoer", 1], ...need.flatMap(g => [["singles", g], ["nonsingles", g]])], miss = new Set();
+  for (let i = 0; i < jobs.length; i++) { say(`Produktkataloge laden … ${i + 1}/${jobs.length}`); const [what, game] = jobs[i]; if (miss.has(game)) continue;
+    // Spiele, die nicht sicher in der Liste vorkommen, dürfen fehlen (ihre Listungen landen dann unter „Nicht zuordenbar“)
+    try { await work("fullCat", { what, game, b64: (await extFile(X, { what, game })).b64 }); } catch (e) { if (what === "zubehoer" || game === 1 || raw.games.includes(game)) throw e; miss.add(game); X.dlog("WARN", `Cardmarket nicht verknüpft: Katalog ${what} ${game}: ${e.message || e}`); } }
   const r = await work("fullOpen", { links: links.filter(l => l.active).map(l => l.name) });
   if (!r.singles) await bad("keine Einzelkarten enthalten");
   if (!r.rows.length) throw new Error(`In der Bestandsliste (${mb}, ${raw.total.toLocaleString("de-AT")} Stück) stehen nur Einzelkarten, kein Zubehör und kein Sealed. Cardmarket liefert das über diesen Weg nicht. Bitte Claude Bescheid geben.`);
   const cmp = compare(r.rows.filter(a => !U.gone.has(a.id)), links), G = new Set(r.badLinks);
-  U.res = { cmp, links, unknown: r.unknown, badLinks: [...links.filter(l => l.active && G.has(l.name)).map(l => ({ art: l.art, text: l.text })), ...url], singles: r.singles, conds: r.conds, noId: r.rows.some(a => !a.id), games: need, mb, ...amounts(cmp, links) };
+  U.res = { cmp, links, unknown: r.unknown, badLinks: [...links.filter(l => l.active && G.has(l.name)).map(l => ({ art: l.art, text: l.text })), ...url], singles: r.singles, conds: r.conds, noId: r.rows.some(a => !a.id), games: [...new Set([...raw.games, ...r.rows.map(a => a.game)])], mb, ...amounts(cmp, links) };
   U.at = x.at; U.excel = false; U.on = new Set(cmp.filter(a => a.st === "neu" && a.type === "z" && a.id).map(a => a.id));
   X.dlog("INFO", `Cardmarket nicht verknüpft: ${cmp.length} Zubehör-/Sealed-Listungen, ${cmp.filter(a => a.st === "neu").length} ohne Link, ${links.length} Links in etron`);
 }
@@ -95,13 +98,13 @@ async function excel(X) {
 }
 
 // ---------- Löschen: je Listung frisch lesen → sichern → löschen → nachlesen
-const read = async (X, E, r, del) => { try { const x = await E.cmApi(X, "stock/article/" + r.id, null, del ? { ext: { unl: true, game: r.game } } : {}); if (x.data && !("article" in x.data)) throw new Error("Cardmarket: unerwartete Antwort"); return { a: arr(x.data, "article").find(a => String(a.idArticle) === r.id && +a.count > 0) || null, del: x.del }; } catch (e) { if ([400, 404, 410].includes(e.status)) return { a: null }; throw e; } };
+const read = async (X, E, r, del) => { try { const x = await E.cmApi(X, "stock/article/" + r.id, null, del ? { ext: { unl: true, game: r.game } } : {}); if (x.data && !("article" in x.data)) throw new Error("Cardmarket: unerwartete Antwort"); return { a: arr(x.data, "article").find(a => String(a.idArticle) === r.id && +a.count > 0) || null, del: x.del }; } catch (e) { if ([400, 404, 410].includes(e.status)) return { a: null, odd: e.status === 400 }; throw e; } };
 async function remove(X, E, ids, test) {
   U.confirm = null; U.note = ""; U.log = []; U.stop = false; const say = t => { U.busy = t; X.rerender(); };
   if (!X.isBoss()) throw new Error("Nur Tommy (mit PIN angemeldet) kann Listungen löschen.");
   if (!fresh()) throw new Error("Die Liste ist älter als 12 Stunden. Bitte neu erstellen.");
   if (!U.excel) throw new Error("Zuerst die Excel-Datei herunterladen und ansehen.");
-  let L = U.res.cmp.filter(r => ids.includes(r.id) && r.st !== "ok"); if (!L.length) throw new Error("Nichts ausgewählt.");
+  let L = U.res.cmp.filter(r => ids.includes(r.id) && r.st !== "ok" && !r.lock); if (!L.length) throw new Error("Nichts ausgewählt.");
   if (test ? L.length !== 1 : !U.tested) throw new Error("Zuerst eine einzelne Listung zum Test löschen.");
   // Inzwischen verknüpft? Links frisch aus etron; deutlich weniger als vorhin = Lesefehler
   say("Hersteller-Links noch einmal prüfen …"); const { links } = await readLinks(X, E, Math.max(100, Math.floor(U.res.links.length * 0.9)));
@@ -112,7 +115,10 @@ async function remove(X, E, ids, test) {
   for (let i = 0; i < L.length && !fail && !U.stop; i += CHUNK) {
     const part = [], P = L.slice(i, i + CHUNK);
     for (let k = 0; k < P.length; k++) { say(`Listung ${i + k + 1} von ${L.length} prüfen …`); const r = P[k], x = await read(X, E, r, true);
-      if (!x.a) { was++; drop(r); continue; } if (+x.a.idProduct !== r.pid) { skip(r, "übersprungen, andere Produktnummer"); continue; }
+      if (!x.a) { if (x.odd) skip(r, "übersprungen, von Cardmarket nicht lesbar"); else { was++; drop(r); } continue; } if (+x.a.idProduct !== r.pid) { skip(r, "übersprungen, andere Produktnummer"); continue; }
+      // Verknüpfung noch einmal mit der frisch gelesenen Sprache prüfen, nicht nur mit den Angaben aus der Bestandsliste
+      const lg = +x.a.language?.idLanguage || 0, c = compare([{ ...r, idLanguage: lg, en: String(x.a.product?.enName || r.en) }], links)[0];
+      if (!lg) { skip(r, "übersprungen, Sprache nicht lesbar"); continue; } if (c.st !== r.st || c.why !== r.why) { skip(r, c.st === "ok" ? "übersprungen, ist in etron verknüpft" : "übersprungen, Angaben auf Cardmarket haben sich geändert"); continue; }
       if (x.a.inShoppingCart === true) { skip(r, "übersprungen, liegt gerade in einem Warenkorb"); continue; }
       if (x.del !== "ok") { skip(r, "gesperrt: " + (x.del || "die Erweiterung hat nicht zugestimmt")); continue; } part.push({ r, a: x.a }); }
     if (U.stop) break; if (!part.length) continue;
@@ -150,6 +156,7 @@ export function unlHtml(X, E) {
   if (!U.res) return h;
   const R = U.res, z = rowsOf("z"), se = rowsOf("s"), u = rowsOf("u"), V = rowsOf(U.show), P = picked(), cf = U.confirm, cfL = cf ? R.cmp.filter(r => cf.ids.includes(r.id)) : [], act = !dis && !low && !R.noId && U.excel && fresh();
   h += `<p>Stand ${time(U.at)} (${s(R.mb)}): <b>${z.length + se.length} Listungen mit ${n(sum(z) + sum(se))} Stück ohne Link in etron</b>, dazu ${u.length} unsichere. Verknüpft: ${n(R.cmp.filter(r => r.st === "ok").length)}, davon ${R.diff.length} Artikel mit anderer Menge als in etron (Blatt „Menge weicht ab“).</p>
+    <p class="muted">Enthaltene Spiele: ${s(R.games.map(gameName).join(", "))}</p>${R.games.every(g => g === 1) ? `<div class="note bad">Cardmarket hat nur Magic geliefert. Andere Spiele fehlen in dieser Liste, auch im Blatt „Verknüpft, nicht gelistet“.</div>` : ""}
     ${R.noId ? `<div class="note bad">Cardmarket liefert in der Liste keine Listungsnummern, löschen geht damit nicht.</div>` : ""}${R.unknown.length ? `<p class="muted">${R.unknown.length} Listungen stehen in keinem Cardmarket-Katalog (Blatt „Nicht zuordenbar“), sie bleiben unberührt.</p>` : ""}${R.conds ? `<p class="muted">${R.conds} weitere Listungen haben einen Kartenzustand und sind deshalb ausgeschlossen, obwohl sie in keinem Einzelkarten-Katalog stehen.</p>` : ""}
     <div class="row" style="gap:6px;flex-wrap:wrap">${[["z", "Zubehör", z], ["s", "Sealed", se], ["u", "Unsicher", u]].map(([k, t, L]) => `<button class="sm ${U.show === k ? "pri" : ""}" data-cushow="${k}">${t} (${L.length})</button>`).join("")}<span style="flex:1"></span><button class="sm" id="cu-on" ${dis}>Alle hier auswählen</button><button class="sm" id="cu-off" ${dis}>Alle hier abwählen</button></div>
     ${U.show === "s" ? `<p class="muted">Sealed ist nicht vorausgewählt: Hier können Artikel dabei sein, die du absichtlich von Hand mit kleiner Menge gelistet hast.</p>` : ""}
@@ -157,7 +164,7 @@ export function unlHtml(X, E) {
   if (cf) { const c = t => cfL.filter(r => r.type === t).length;
     h += `<div class="note bad"><b>${cfL.length === 1 ? `„${s(cfL[0].name)}“ (${cfL[0].count} Stück)` : `${cfL.length} Listungen mit ${n(sum(cfL))} Stück (${c("z")} Zubehör, ${c("s")} Sealed, davon ${cfL.filter(r => r.st === "pruef").length} unsichere)`} auf Cardmarket endgültig löschen?</b> Preis, Menge und Sprache werden vorher in der Dropbox gesichert.
     <div class="row" style="gap:6px;margin-top:6px"><input id="cu-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN" style="width:90px"><button class="sm danger" id="cu-ok" ${dis}>Ja, löschen</button><button class="sm" id="cu-no">Abbrechen</button></div></div>`; }
-  h += V.length ? `<div class="tablebox"><table><thead><tr><th></th><th>Cardmarket-Listung</th><th>Spiel</th><th>Preis</th><th>Menge</th><th></th></tr></thead><tbody>${V.map(r => `<tr><td><input type="checkbox" data-cusel="${s(r.id)}" ${U.on.has(r.id) ? "checked" : ""} ${dis || (r.id ? "" : "disabled")}></td><td>${s(r.name)} <span class="muted" style="font-size:.85em">${s([r.cat, lang(r), r.comments].filter(Boolean).join(" · "))}</span>${r.why ? `<br><span class="bad" style="font-size:.85em">${s(r.why)}</span>` : ""}</td><td>${s(gameName(r.game))}</td><td>${E.eur(r.price)}</td><td>${r.count}</td><td>${U.tested || !act || !r.id ? "" : `<button class="sm" data-cutest="${s(r.id)}">Test: nur diese löschen</button>`}</td></tr>`).join("")}</tbody></table></div>` : `<p class="ok">Hier ist nichts zu tun.</p>`;
+  h += V.length ? `<div class="tablebox"><table><thead><tr><th></th><th>Cardmarket-Listung</th><th>Spiel</th><th>Preis</th><th>Menge</th><th></th></tr></thead><tbody>${V.map(r => `<tr><td><input type="checkbox" data-cusel="${s(r.id)}" ${U.on.has(r.id) ? "checked" : ""} ${dis || (r.id && !r.lock ? "" : "disabled")}></td><td>${s(r.name)} <span class="muted" style="font-size:.85em">${s([r.cat, lang(r), r.comments].filter(Boolean).join(" · "))}</span>${r.why ? `<br><span class="bad" style="font-size:.85em">${s(r.why)}</span>` : ""}</td><td>${s(gameName(r.game))}</td><td>${E.eur(r.price)}</td><td>${r.count}</td><td>${U.tested || !act || !r.id || r.lock ? "" : `<button class="sm" data-cutest="${s(r.id)}">Test: nur diese löschen</button>`}</td></tr>`).join("")}</tbody></table></div>` : `<p class="ok">Hier ist nichts zu tun.</p>`;
   return h;
 }
 export function bindUnl(app, X, E) {
@@ -166,7 +173,7 @@ export function bindUnl(app, X, E) {
   on("#cu-xls", () => run(X, E, () => excel(X)));
   on("#cu-stop", () => { U.stop = true; X.rerender(); });
   all("[data-cushow]").forEach(b => b.onclick = () => { U.show = b.dataset.cushow; X.rerender(); });
-  const set = v => { for (const r of rowsOf(U.show)) if (r.id) v ? U.on.add(r.id) : U.on.delete(r.id); U.confirm = null; X.rerender(); };
+  const set = v => { for (const r of rowsOf(U.show)) if (r.id && !r.lock) v ? U.on.add(r.id) : U.on.delete(r.id); U.confirm = null; X.rerender(); };
   on("#cu-on", () => set(true)); on("#cu-off", () => set(false));
   all("[data-cusel]").forEach(b => b.onchange = () => { b.checked ? U.on.add(b.dataset.cusel) : U.on.delete(b.dataset.cusel); U.confirm = null; X.rerender(); });
   const ask = (ids, test) => { U.confirm = { ids, test }; X.rerender(); setTimeout(() => document.getElementById("cu-pin")?.focus(), 0); };

@@ -5,6 +5,7 @@
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
 const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+|stock\/\d+|stock\/article\/\d+|stock\/articles\/[^\/?#\s]{3,150}\/\d{1,3}|orders\/seller\/\d+\/\d+|exports\/stock(\/\d+)?)(\?[^#\s]*)?$/;
 // 1.61 (Tommy, 24.12.): Stock-Analyse. Einziger POST an Cardmarket: „Bestandsliste bereitstellen“ (Export anfordern), ändert keine Artikel.
+// 1.64: stock/<Start> = eigene Listungen seitenweise lesen (Ersatzweg, falls die Bestandsliste kein Zubehör enthält)
 const CM_EXPORT = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/exports\/stock(\?idGame=\d{1,3})?$/;
 const CM_ORDERS = /\/orders\/seller\/\d+\/\d+(\?|$)/, CM_CAT = 'https://downloads.s3.cardmarket.com/productCatalog/';
 // Öffentliche Dateien: Preisliste (Magic), Produktnamen je Spiel, Zubehör

@@ -194,7 +194,7 @@ export async function autoRun(X, force) {
     const due = (k, a) => { const s = a[k] || {}; return (force || s.day !== day()) && (force || !(s.next > Date.now())); }; if (!due("stock", a0) && !due("sales", a0)) return;
     const a = await claim(X, 15 * MIN); if (!a) { if (force) AU.err = "Auf einem anderen PC wird gerade geladen."; return; }
     try {
-      for (const [k, fn] of [["stock", runStock], ["sales", runSales]]) { if (!due(k, a)) continue; const s = a[k] || {};
+      for (const [k, fn] of [["stock", runStock], ["sales", runSales]]) { if (!due(k, a)) continue; const s = { ...(a[k] || {}) }; if (k === "stock" && !s.req) s.reqAt = Math.max(s.reqAt || 0, a.full?.reqAt || 0); // die Stunde gilt gemeinsam mit „Nicht verknüpft“
         try { await fn(X, s, prog); changed = true; } catch (e) { const m = String(e && e.message || e); AU.err = m; X.dlog("WARN", `Stock-Analyse (${k}): ${m}`); await part(X, k, { err: m, errAt: localIso(), fails: (s.fails || 0) + 1, next: Date.now() + H }); } }
     } finally { AU.auto = await saveAuto(X, d => d.lock && d.lock.by === ME ? { ...d, lock: null } : undefined); }
     const w = ["stock", "sales"].filter(k => AU.auto?.[k]?.day !== day()).map(k => AU.auto?.[k]?.next || 0).filter(Boolean); if (w.length) AU.next = Math.max(Date.now() + MIN, Math.min(...w));
