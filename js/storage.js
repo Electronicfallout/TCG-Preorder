@@ -88,6 +88,9 @@ function asciiJson(o) {
   return JSON.stringify(o).replace(/[\u007f-￿]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
+export const gunzipText = (blob) => new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+export const gzipJson = (data) => new Response(new Blob([JSON.stringify(data)]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+
 export class DropboxProvider {
   constructor(cred) {
     this.kind = 'dropbox';
@@ -129,7 +132,8 @@ export class DropboxProvider {
     }
   }
 
-  async read(path) {
+  // gz: Datei ist gepacktes JSON (Stock-Analyse, große Dateien)
+  async read(path, gz) {
     const r = await this.call('https://content.dropboxapi.com/2/files/download', {
       method: 'POST',
       headers: { 'Dropbox-API-Arg': asciiJson({ path: '/' + path }) },
@@ -141,11 +145,11 @@ export class DropboxProvider {
     }
     if (!r.ok) throw new Error('Dropbox-Fehler ' + r.status);
     const meta = JSON.parse(r.headers.get('dropbox-api-result') || '{}');
-    const data = JSON.parse(await r.text());
+    const data = JSON.parse(gz ? await gunzipText(await r.blob()) : await r.text());
     return { data, rev: meta.rev };
   }
 
-  async write(path, data, rev) {
+  async write(path, data, rev, gz) {
     const mode = rev ? { '.tag': 'update', update: rev } : { '.tag': 'add' };
     const r = await this.call('https://content.dropboxapi.com/2/files/upload', {
       method: 'POST',
@@ -153,7 +157,7 @@ export class DropboxProvider {
         'Content-Type': 'application/octet-stream',
         'Dropbox-API-Arg': asciiJson({ path: '/' + path, mode, autorename: false, mute: true, strict_conflict: true }),
       },
-      body: new Blob([JSON.stringify(data)]),
+      body: gz ? await gzipJson(data) : new Blob([JSON.stringify(data)]),
     });
     if (r.status === 409) {
       const txt = await r.text();

@@ -7,6 +7,7 @@ import { renderVerkauf } from './verkauf.js';
 import { renderKosten } from './kosten.js';
 import { renderMonat, lockMonat } from './monat.js';
 import { renderCardmarket } from './cardmarket.js';
+import { renderStockana, stockTick } from './stockana.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAsmkorb } from './asmkorb.js';
@@ -390,6 +391,7 @@ function renderNow(){
   else if (h==="kosten") renderKosten(app, KO_CTX);
   else if (h==="monat") renderMonat(app, MO_CTX);
   else if (h==="cardmarket") renderCardmarket(app, CM_CTX);
+  else if (h==="cmstock") renderStockana(app, SA_CTX);
   else if (h==="etkunden") renderEtKunden(app, EK_CTX);
   else if (h==="abholungen") renderAbholungen(app, AB_CTX);
   else if (h==="asmkorb"||h.startsWith("asmkorb-")) renderAsmkorb(app, AK_CTX, h.slice(8));
@@ -944,6 +946,9 @@ const KO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="kosten") render(); } };
 const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); }, isBoss:()=>isAdmin(), isPage:()=>h0()==="monat", checkPin:async v=>{ const m=staffRec(); return !!(isAdmin()&&m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); } };
 // Cardmarket (js/cardmarket.js, Tommy 11.12.): Hersteller-Link prüfen, Preisabgleich AT/DE. Cardmarket-API nur lesend; VK setzen nur mit PIN (Tommy).
 const CM_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cardmarket") render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), isBoss:()=>typeof isAdmin==="function"?!!isAdmin():!!staffRec()?.pin, checkPin:async v=>{ const m=staffRec(); return !!(m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); }, isPage:()=>h0()==="cardmarket", staffName:()=>staffName(), config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set") };
+// Stock-Analyse (js/stockana.js, Tommy 24.12.): Cardmarket-Bestand und Verkäufe auswerten; lädt einmal täglich automatisch, solange die App offen ist
+const SA_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cmstock") render(); }, isPage:()=>true, isBoss:()=>!!isAdmin(), extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), provider:()=>S.provider, saveFile:(n,b)=>saveFile(n,b), onAuto:warn=>{ S.stockWarn=warn; betaNav(); } };
+setTimeout(function saTick(){ try{ if(S.provider&&S.config&&!S.desktop) stockTick(SA_CTX).catch(()=>{}); }catch(e){} setTimeout(saTick,60*1000); },40000);
 // Doppelte etron-Kunden (js/etkunden.js, Tommy 11.12.): Liste + Knopf „Zusammenführen“ (nur Tommy, vb-v342) über den etron-Assistenten.
 const EK_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="etkunden") render(); }, customerUrl:()=>String((S.config?.etron||{}).customerUrl||""), isBoss:()=>!!isAdmin(), staffName:()=>staffName(), relinkApp:async(oldId,newId)=>{ let found=0, done=0; for(const c of Object.values(S.customers||{})) if(c&&String(c.etronId||"").trim()===String(oldId)){ found++; if(await write("customers",c.id,{etronId:String(newId)})) done++; } return {found,done}; }, appByEtron:id=>Object.values(S.customers||{}).filter(c=>c&&String(c.etronId||"").trim()===String(id)).map(c=>({id:c.id,name:c.name||"?"})) };
 
@@ -3104,7 +3109,7 @@ function betaNav(){ try{ const nav=document.querySelector("#nav"); if(!nav) retu
   if(!can("art")&&a){ a.remove(); a=null; if(h0().startsWith("etartikel")) render(); }
   let g=nav.querySelector('a[data-v="gw"]'); if(can("gw")&&!g){ g=document.createElement("a"); g.href="#gw"; g.dataset.v="gw"; g.textContent="Games Workshop"; if(a) a.after(g); else em.insertBefore(g, em.firstChild); }
   if(!can("gw")&&g){ g.remove(); if(h0()==="gw") render(); }
-  /* Monatsabschluss nur für Tommy mit PIN (18.12.) */ const mo=nav.querySelector('a[data-v="monat"]'); if(mo) mo.hidden=!isAdmin(); }catch(e){} }
+  /* Monatsabschluss nur für Tommy mit PIN (18.12.) */ const mo=nav.querySelector('a[data-v="monat"]'); if(mo) mo.hidden=!isAdmin(); const sa=nav.querySelector('a[data-v="cmstock"]'); if(sa){ sa.hidden=!isAdmin(); sa.textContent="Stock-Analyse"+(S.stockWarn?" ⚠":""); sa.title=S.stockWarn||""; } }catch(e){} }
 document.addEventListener("click", e => { const b=e.target.closest?.("[data-hash]"); if(b){ e.preventDefault(); location.hash=b.dataset.hash; } });
 function betaPanel(){ return ""; /* vb-v326: Beta-Schalter entfällt, Freigabe über die Rechte je Mitarbeiter */
   return `<div class="panel"><h2>Beta-Funktionen <span class="pill s-Warteliste">nur TU</span></h2>

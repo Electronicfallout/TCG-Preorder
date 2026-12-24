@@ -62,12 +62,12 @@ export function overstock(qty, sales, now = Date.now(), created) {
 
 // ---------- OAuth 1.0 (HMAC-SHA1) für die Cardmarket-API
 const pct = s => encodeURIComponent(String(s)).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-export async function oauthHeader(K, url, nonce, ts) {
+export async function oauthHeader(K, url, nonce, ts, method = "GET") {
   const u = new URL(url), base = u.origin + u.pathname;
   const oa = { oauth_consumer_key: K.appToken, oauth_token: K.accessToken, oauth_nonce: nonce || [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join(""),
     oauth_timestamp: String(ts || Math.floor(Date.now() / 1000)), oauth_signature_method: "HMAC-SHA1", oauth_version: "1.0" };
   const ps = [...Object.entries(oa), ...[...u.searchParams.entries()]].map(([k, v]) => [pct(k), pct(v)]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
-  const baseStr = "GET&" + pct(base) + "&" + pct(ps.map(([k, v]) => k + "=" + v).join("&"));
+  const baseStr = method + "&" + pct(base) + "&" + pct(ps.map(([k, v]) => k + "=" + v).join("&"));
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pct(K.appSecret) + "&" + pct(K.accessSecret || "")), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
   const sig = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(baseStr)))));
   return { header: 'OAuth realm="' + base + '", ' + Object.entries({ ...oa, oauth_signature: sig }).map(([k, v]) => k + '="' + pct(v) + '"').join(", "), baseStr };
@@ -100,8 +100,11 @@ async function cmKey(X, force) {
 }
 // Alle Anfragen nacheinander (auch Einzelklicks), mit kleiner Pause: Cardmarket erlaubt nur eine Marktplatz-Anfrage gleichzeitig
 let CMQ = Promise.resolve();
-function cmGet(X, path, params) { const p = CMQ.then(() => cmGetRaw(X, path, params)); CMQ = p.then(() => sleep(300), () => sleep(300)); return p; }
-async function cmGetRaw(X, path, params) {
+function cmGet(X, path, params, opt) { const p = CMQ.then(() => cmGetRaw(X, path, params, opt)); CMQ = p.then(() => sleep(300), () => sleep(300)); return p; }
+// Für die Stock-Analyse (js/stockauto.js): gleiche Warteschlange; opt.method = „POST“ nur zum Anfordern der Bestandsliste, opt.raw liefert { data, hdr, status }
+export const cmApi = (X, path, params, opt) => cmGet(X, path, params, { raw: true, ...opt });
+async function cmGetRaw(X, path, params, opt = {}) {
+  const method = opt.method || "GET", ret = (data, r) => opt.raw ? { data, hdr: r.hdr || {}, status: r.status } : data;
   const K = await cmKey(X);
   // Cardmarket: höchstens 100 Einträge pro Anfrage (Tommy, 11.12.)
   if (params && params.maxResults != null) params = { ...params, maxResults: Math.min(100, +params.maxResults || 100) };
@@ -110,19 +113,19 @@ async function cmGetRaw(X, path, params) {
   // Cardmarket erlaubt pro Konto nur EINE Marktplatz-Anfrage gleichzeitig (sonst 429) und 30.000 am Tag; den Zugang nutzt auch die
   // Sync-Software. Deshalb bei 429/503 länger warten (2, 4, 8, 16 s) und erst dann aufgeben.
   let last = 0, lastTxt = "";
-  for (let a = 0; a < 5; a++) {
-    const { header } = await oauthHeader(K, url); C.calls++; countCall();
-    let r; try { r = await X.extSend({ type: "fetch", url, method: "GET", headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
+  for (let a = 0; a < (method === "GET" ? 5 : 1); a++) {
+    const { header } = await oauthHeader(K, url, undefined, undefined, method); C.calls++; countCall();
+    let r; try { r = await X.extSend({ type: "fetch", url, method, headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
     if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? `Die Chrome-Erweiterung ist zu alt (bitte Version ${EXT_NEED} einspielen).` : r.error);
     // ab Erweiterung 1.51: echter Tageszähler von Cardmarket (gilt für das ganze Konto, also auch die Sync-Software)
     if (r.hdr) C.hdrSeen = true;
     if (r.hdr) { const n = parseInt(r.hdr["x-request-limit-count"], 10), m = parseInt(r.hdr["x-request-limit-max"], 10); if (n >= 0 || m > 0) C.limit = { n: n >= 0 ? n : null, m: m > 0 ? m : null, at: new Date().toLocaleTimeString("de-AT") }; C.retry = r.hdr["retry-after"] || ""; }
-    if (r.status === 204) return null;
-    if (r.status === 429 || r.status >= 500) { last = r.status; lastTxt = String(r.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300); X.dlog("WARN", `Cardmarket HTTP ${r.status} (${path}): ${lastTxt}`); if (a < 4) { await sleep(2000 * 2 ** a); if (C.stop || !X.isPage()) break; } continue; }
+    if (r.status === 204) return ret(null, r);
+    if (r.status === 429 || r.status >= 500) { last = r.status; lastTxt = String(r.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300); X.dlog("WARN", `Cardmarket HTTP ${r.status} (${path}): ${lastTxt}`); if (a < 4 && method === "GET") { await sleep(2000 * 2 ** a); if (C.stop || !X.isPage()) break; } continue; }
     if (r.status === 401) C.halt = true;
     if (r.status === 401) throw new Error("Cardmarket lehnt den Zugang ab (HTTP 401). Bitte die vier Werte in " + CM_FILE + " prüfen.");
     if (r.status >= 300) throw Object.assign(new Error(`Cardmarket HTTP ${r.status}: ${String(r.text || "").slice(0, 160)}`), { status: r.status });
-    try { return JSON.parse(r.text); } catch (e) { throw new Error("Cardmarket: unerwartete Antwort"); }
+    try { return ret(JSON.parse(r.text), r); } catch (e) { throw new Error("Cardmarket: unerwartete Antwort"); }
   }
   C.halt = true; throw new Error(`Cardmarket antwortet gerade nicht (HTTP ${last}${last === 429 ? ": zu viele Anfragen, vermutlich fragt die Sync-Software gerade gleichzeitig oder das Tageslimit ist erreicht" : last === 503 ? ": Server ausgelastet" : ""}). ${C.limit ? `Zähler laut Cardmarket: ${C.limit.n ?? "?"} von ${C.limit.m ?? "?"}. ` : ""}${/^\d+$/.test(C.retry || "") ? `Erneut versuchen in ${C.retry} s. ` : ""}Bitte später nochmal.${lastTxt ? ` Cardmarket sagt: „${lastTxt}“` : ""}`);
 }

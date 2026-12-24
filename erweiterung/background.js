@@ -3,7 +3,34 @@
 // Cookies werden nie mitgeschickt; Zugangsdaten bringt die App selbst mit (aus der Dropbox).
 // Ab 1.1: heo-Artikelseiten lesen (Seite kurz im Hintergrund öffnen, angezeigte Artikeldaten auslesen, Tab wieder schließen) und heo-Produktbilder laden.
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
-const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+)(\?[^#\s]*)?$/;
+const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+|orders\/seller\/\d+\/\d+|exports\/stock(\/\d+)?)(\?[^#\s]*)?$/;
+// 1.61 (Tommy, 24.12.): Stock-Analyse. Einziger POST an Cardmarket: „Bestandsliste bereitstellen“ (Export anfordern), ändert keine Artikel.
+const CM_EXPORT = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/exports\/stock(\?idGame=\d{1,3})?$/;
+const CM_ORDERS = /\/orders\/seller\/\d+\/\d+(\?|$)/, CM_CAT = 'https://downloads.s3.cardmarket.com/productCatalog/';
+// Öffentliche Dateien: Preisliste (Magic), Produktnamen je Spiel, Zubehör
+const cmUrlOf = (msg) => { const g = /^\d{1,2}$/.test(String(msg.game || '')) ? +msg.game : 1; return { preise: CM_CAT + 'priceGuide/price_guide_1.json', singles: CM_CAT + 'productList/products_singles_' + g + '.json', nonsingles: CM_CAT + 'productList/products_nonsingles_' + g + '.json', zubehoer: CM_CAT + 'productList/products_accessories.json' }[msg.what]; };
+// Von Bestellungen gehen nur Nummer, Datum und Artikel an die App, nie Käuferdaten. Lässt sich die Antwort nicht lesen, geht nichts weiter.
+function cmOrders(text) { let j; try { j = JSON.parse(text); } catch (e) { return '{"order":null}'; }
+  const L = Array.isArray(j.order) ? j.order : j.order ? [j.order] : [], d = (x) => (/^\d{4}-\d{2}-\d{2}/.test(String(x || '')) ? String(x).slice(0, 25) : null), n = (x) => Number(x) || 0;
+  return JSON.stringify({ order: L.map((o) => ({ idOrder: n(o.idOrder), dateBought: d(o.state && o.state.dateBought), datePaid: d(o.state && o.state.datePaid),
+    article: (Array.isArray(o.article) ? o.article : o.article ? [o.article] : []).map((a) => ({ idProduct: n(a.idProduct), count: n(a.count), price: n(a.price), condition: String(a.condition || '').slice(0, 4), idLanguage: n(a.language && a.language.idLanguage), isFoil: !!a.isFoil })) })) }); }
+// Export-Adressen (vorsigniert) bleiben in der Erweiterung; die App lädt nur über die Nummer
+async function cmExports(text) { let j; try { j = JSON.parse(text); } catch (e) { return text.slice(0, 300); }
+  const x = j.stockExports ?? j.stockExport ?? j, L = (Array.isArray(x) ? x : [x]).filter((e) => e && e.idRequest), urls = {};
+  for (const e of L) { const u = String(e.url || e.URL || ''); if (/^https:\/\//.test(u)) urls[e.idRequest] = u; }
+  if (Object.keys(urls).length) await chrome.storage.session.set({ cmExp: { ...((await chrome.storage.session.get('cmExp')).cmExp || {}), ...urls } });
+  return JSON.stringify({ stockExports: L.map((e) => ({ idRequest: String(e.idRequest), status: String(e.status || ''), startedAt: e.startedAt || null, finishedAt: e.finishedAt || null, file: !!urls[e.idRequest] })) }); }
+// Große Dateien (Bestandsliste ca. 45 MB, Preisliste, Katalog): gepackt an die App geben, Chrome erlaubt höchstens 64 MB je Nachricht
+async function cmFile(msg) {
+  let url = cmUrlOf(msg); if (msg.what === 'stock') url = ((await chrome.storage.session.get('cmExp')).cmExp || {})[String(msg.id)];
+  if (!url) return { error: msg.what === 'stock' ? 'Adresse der Bestandsliste fehlt' : 'Datei unbekannt' };
+  let r; try { r = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(240e3) }); } catch (e) { return { error: 'Download nicht möglich (' + new URL(url).host + '): ' + String(e && e.message || e) }; }
+  if (!r.ok) return { error: 'Download: HTTP ' + r.status + ' (' + new URL(url).host + ')', status: r.status };
+  const raw = await r.blob(), head = new Uint8Array(await raw.slice(0, 2).arrayBuffer()), isGz = head[0] === 0x1f && head[1] === 0x8b;
+  const gz = isGz ? raw : await new Response(raw.stream().pipeThrough(new CompressionStream('gzip'))).blob(); if (gz.size > 40e6) return { error: 'Datei zu groß (' + Math.round(gz.size / 1e6) + ' MB gepackt)' };
+  const buf = new Uint8Array(await gz.arrayBuffer()), out = []; for (let i = 0; i < buf.length; i += 24576) out.push(btoa(String.fromCharCode.apply(null, buf.subarray(i, i + 24576)))); // 24576 ist durch 3 teilbar
+  return { b64: out.join(''), size: isGz ? null : raw.size };
+}
 const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
 const HEO_TOKEN = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/(auth\/)?realms\/[a-z0-9-]+\/protocol\/openid-connect\/token$/i;
 const HEO_API = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/([a-z0-9-]+\/)?retailer-api\/v\d+\/(catalog|collections)(\/|\?|$)/i;
@@ -158,17 +185,21 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   // 1.35: heo Retailer-API, nur lesen: Token holen (POST) und Katalog/Verfügbarkeit/Collections (nur GET). Bestellen geht damit nicht.
   const heoTok = typeof msg.url === 'string' && HEO_TOKEN.test(msg.url) && msg.method === 'POST', heoApi = typeof msg.url === 'string' && HEO_API.test(msg.url) && (msg.method || 'GET') === 'GET';
   // 1.49: Cardmarket-API (Dedicated App), nur lesen (1.52: auch Status einer eigenen Bestellung): Spiele, Produktsuche, Angebote zu einem Produkt, eigenes Konto. Keine Artikel anlegen/ändern (Tommy, 11.12.).
-  const cmApi = typeof msg.url === 'string' && CM_API.test(msg.url) && (msg.method || 'GET') === 'GET';
+  if (msg && msg.type === 'cm_file') { cmFile(msg).then(reply, (e) => reply({ error: String(e && e.message || e) })); return true; } // 1.61
+  const cmPost = typeof msg.url === 'string' && msg.method === 'POST' && CM_EXPORT.test(msg.url), cmApi = cmPost || (typeof msg.url === 'string' && CM_API.test(msg.url) && (msg.method || 'GET') === 'GET');
   if (!msg || msg.type !== 'fetch' || typeof msg.url !== 'string' || !(ALLOWED_URL.test(msg.url) || heoTok || heoApi || cmApi)) { reply({ error: 'Adresse nicht erlaubt' }); return; }
   const method = ['GET', 'POST', 'PUT'].includes(msg.method) ? msg.method : 'GET';
   const headers = {};
   for (const [k, v] of Object.entries(msg.headers || {})) if (/^(authorization|content-type)$/i.test(k)) headers[k] = String(v);
-  fetch(msg.url, { method, headers, body: method === 'GET' ? undefined : msg.body, credentials: 'omit', redirect: 'error' })
+  fetch(msg.url, { method, headers, body: method === 'GET' || cmPost ? undefined : msg.body, credentials: 'omit', redirect: 'error' })
     // 1.51: bei Cardmarket zusätzlich den Anfragezähler (X-Request-Limit-Count/-Max) und Retry-After zurückgeben
     .then(async (r) => { const o = { status: r.status, text: await r.text() };
       // 1.52: einzelne Cardmarket-Bestellung (nur lesen) – die Antwort enthält Käuferdaten; an die App geht NUR Bestellnummer + Status
       if (cmApi && /\/order\/\d+(\?|$)/.test(msg.url) && r.status < 300) { try { const j = JSON.parse(o.text); const od = j && j.order; const st = od && od.state; o.text = JSON.stringify({ order: { idOrder: od ? od.idOrder : null, state: st ? { state: String(st.state || ''), dateSent: st.dateSent || null, dateReceived: st.dateReceived || null, dateCanceled: st.dateCanceled || st.dateCancelled || null } : null, merged: od && /^\d{1,12}$/.test(String(od.wasMergedInto || '')) ? String(od.wasMergedInto) : null } }); } catch (e) { o.text = '{}'; } }
-      if (cmApi) { const h = {}; for (const k of ['x-request-limit-count', 'x-request-limit-max', 'retry-after']) { const v = r.headers.get(k); if (v != null) h[k] = String(v).slice(0, 40); } o.hdr = h; }
+      // 1.61: Bestellliste ohne Käuferdaten, Exporte ohne Download-Adresse
+      if (cmApi && CM_ORDERS.test(msg.url)) o.text = r.status < 300 && o.text ? cmOrders(o.text) : '';
+      if (cmApi && /\/exports\/stock/.test(msg.url) && r.status < 300 && o.text) o.text = await cmExports(o.text);
+      if (cmApi) { const h = {}; for (const k of ['x-request-limit-count', 'x-request-limit-max', 'retry-after', 'content-range']) { const v = r.headers.get(k); if (v != null) h[k] = String(v).slice(0, 40); } o.hdr = h; }
       reply(o); })
     .catch((e) => reply({ error: String(e && e.message || e) }));
   return true; // Antwort kommt asynchron
