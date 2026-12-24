@@ -6,7 +6,7 @@
 import { cmApi, verLess } from './cardmarket.js';
 import { emptyState, addSnap, badReason, median, packOrder } from './stockcore.js';
 
-export const DIR = "stock-analyse", EXT_STOCK = "1.61";
+export const DIR = "stock-analyse", EXT_STOCK = "1.63";
 const F = { stand: DIR + "/stand.json.gz", csv: DIR + "/sales-dateien.json.gz", names: DIR + "/namen.json.gz", auto: DIR + "/auto.json", set: DIR + "/einstellungen.json" };
 const MIN = 60e3, H = 60 * MIN, sleep = ms => new Promise(r => setTimeout(r, ms));
 const day = (d = new Date()) => d.toLocaleDateString("sv-SE"), localIso = (d = new Date()) => day(d) + "T" + d.toLocaleTimeString("sv-SE");
