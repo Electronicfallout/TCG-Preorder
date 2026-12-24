@@ -3,7 +3,31 @@
 // Cookies werden nie mitgeschickt; Zugangsdaten bringt die App selbst mit (aus der Dropbox).
 // Ab 1.1: heo-Artikelseiten lesen (Seite kurz im Hintergrund öffnen, angezeigte Artikeldaten auslesen, Tab wieder schließen) und heo-Produktbilder laden.
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
-const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+)(\?[^#\s]*)?$/;
+const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+|stock\/article\/\d+|stock\/articles\/[^\/?#\s]{3,150}\/\d{1,3})(\?[^#\s]*)?$/;
+// 1.62 (Tommy, 24.12.): falsche Listungen löschen – NUR diese Cardmarket-Produkte (gleiche Liste wie js/cmdel.js). Gelöscht werden nur Listungen,
+// die die Erweiterung in den letzten 15 Minuten selbst mit einer dieser Produktnummern gelesen hat, höchstens in der gelesenen Menge.
+const CM_DEL_URL = 'https://apiv2.cardmarket.com/ws/v2.0/output.json/stock';
+const CM_DEL = new Set([866428, 866425, 866466, 866469, 866472, 866435, 850116, 850111, 850109, 850112, 894004, 913285, 913286, 913287, 913288, 913289, 913290, 913381, 913325, 913324, 913345, 913347, 913358, 913322, 913323, 913328, 913331, 913332, 913333, 913334, 913335, 913299, 913304, 913291, 883776, 883822, 883820, 883774, 901502, 901503, 901566, 901551, 901553, 901554, 901555, 901558, 901491, 901500, 901497, 901496, 901495, 901494, 901493, 901506, 866429, 866436, 913306, 913353, 913355, 913357, 913344, 913303, 913302, 913301, 913300, 913305, 913298, 883754, 885217, 901504, 901562, 901564, 901570, 901557, 901559, 901560, 901501, 297435, 297436, 297438, 297437, 357093, 357094, 357091, 314475, 314474, 357089, 357088, 357090, 357087, 357085, 368788, 669217, 721842, 577959, 577974, 775945, 775944, 919352, 919354, 919351, 919350, 919349, 919358, 919359, 919357, 919356, 919355]);
+const CM_STOCK = /\/output\.json\/stock\/articles?\//;
+let cmSeenQ = Promise.resolve(); // Lesen/Schreiben der Merkliste nacheinander
+const cmSeen = (fn) => { const p = cmSeenQ.then(async () => { const o = (await chrome.storage.session.get('cmSeen')).cmSeen || {}; for (const k of Object.keys(o)) if (Date.now() - o[k].t > 15 * 60e3) delete o[k]; const r = await fn(o); await chrome.storage.session.set({ cmSeen: o }); return r; }); cmSeenQ = p.catch(() => {}); return p; };
+async function cmStockRead(text) {
+  const j = JSON.parse(text), L = [].concat(j.article || []).filter(Boolean);
+  await cmSeen((o) => { for (const a of L) if (CM_DEL.has(+a.idProduct) && /^\d{1,15}$/.test(String(a.idArticle)) && +a.count > 0) o[a.idArticle] = { c: +a.count, t: Date.now() }; });
+}
+async function cmDelete(msg) {
+  const L = Array.isArray(msg.items) ? msg.items : [];
+  if (!L.length || L.length > 100 || typeof msg.auth !== 'string' || !/^OAuth /.test(msg.auth)) return { error: 'Löschen: ungültige Anfrage' };
+  const ids = L.map((x) => String(x && x.id)); if (new Set(ids).size !== ids.length) return { error: 'Löschen: Listung doppelt' };
+  // Prüfen und Austragen in einem Schritt: dieselbe Listung kann nicht zweimal gleichzeitig gelöscht werden
+  const taken = {}; const bad = await cmSeen((o) => { const b = L.find((x) => !/^\d{1,15}$/.test(String(x && x.id)) || !Object.hasOwn(o, String(x.id)) || !Number.isInteger(x.count) || x.count < 1 || x.count > o[String(x.id)].c); if (!b) for (const i of ids) { taken[i] = o[i]; delete o[i]; } return b; });
+  if (bad) return { error: 'Löschen abgelehnt: Die Listung steht nicht auf der festen Liste oder wurde nicht gerade gelesen. Bitte neu laden.' };
+  const body = '<?xml version="1.0" encoding="UTF-8" ?><request>' + L.map((x) => `<article><idArticle>${x.id}</idArticle><count>${x.count}</count></article>`).join('') + '</request>';
+  const r = await fetch(CM_DEL_URL, { method: 'DELETE', headers: { Authorization: msg.auth, 'Content-Type': 'application/xml' }, body, credentials: 'omit', redirect: 'error' });
+  // 429 = abgelehnt, nochmal erlaubt; sonst muss die App erst neu lesen
+  if (r.status === 429) await cmSeen((o) => { Object.assign(o, taken); });
+  return { status: r.status, text: (await r.text()).slice(0, 20000) };
+}
 const ALLOWED_ORIGINS = ['https://electronicfallout.github.io'];
 const HEO_TOKEN = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/(auth\/)?realms\/[a-z0-9-]+\/protocol\/openid-connect\/token$/i;
 const HEO_API = /^https:\/\/([a-z0-9-]+\.)*heo\.com\/([a-z0-9-]+\/)?retailer-api\/v\d+\/(catalog|collections)(\/|\?|$)/i;
@@ -155,6 +179,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   (async () => { const o = (await chrome.storage.local.get('ma')).ma || {}; for (const k of Object.keys(o)) if (Date.now() - (o[k].t || 0) > 3600e3) delete o[k];
     o[msg.url] = { heo: P(msg.heo), burst: P(msg.burst), heoNote: String(msg.heoNote || '').slice(0, 60), bsNote: String(msg.bsNote || '').slice(0, 60), t: Date.now() }; await chrome.storage.local.set({ ma: o }); reply({ ok: true }); })().catch((e) => reply({ error: String(e) })); return true;
   }
+  if (msg && msg.type === 'cmdel') { cmDelete(msg).then(reply, (e) => reply({ error: 'Löschen: ' + String(e && e.message || e) })); return true; }
   // 1.35: heo Retailer-API, nur lesen: Token holen (POST) und Katalog/Verfügbarkeit/Collections (nur GET). Bestellen geht damit nicht.
   const heoTok = typeof msg.url === 'string' && HEO_TOKEN.test(msg.url) && msg.method === 'POST', heoApi = typeof msg.url === 'string' && HEO_API.test(msg.url) && (msg.method || 'GET') === 'GET';
   // 1.49: Cardmarket-API (Dedicated App), nur lesen (1.52: auch Status einer eigenen Bestellung): Spiele, Produktsuche, Angebote zu einem Produkt, eigenes Konto. Keine Artikel anlegen/ändern (Tommy, 11.12.).
@@ -168,6 +193,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     .then(async (r) => { const o = { status: r.status, text: await r.text() };
       // 1.52: einzelne Cardmarket-Bestellung (nur lesen) – die Antwort enthält Käuferdaten; an die App geht NUR Bestellnummer + Status
       if (cmApi && /\/order\/\d+(\?|$)/.test(msg.url) && r.status < 300) { try { const j = JSON.parse(o.text); const od = j && j.order; const st = od && od.state; o.text = JSON.stringify({ order: { idOrder: od ? od.idOrder : null, state: st ? { state: String(st.state || ''), dateSent: st.dateSent || null, dateReceived: st.dateReceived || null, dateCanceled: st.dateCanceled || st.dateCancelled || null } : null, merged: od && /^\d{1,12}$/.test(String(od.wasMergedInto || '')) ? String(od.wasMergedInto) : null } }); } catch (e) { o.text = '{}'; } }
+      if (cmApi && CM_STOCK.test(msg.url) && r.status < 300 && o.text) await cmStockRead(o.text).catch(() => {});
       if (cmApi) { const h = {}; for (const k of ['x-request-limit-count', 'x-request-limit-max', 'retry-after']) { const v = r.headers.get(k); if (v != null) h[k] = String(v).slice(0, 40); } o.hdr = h; }
       reply(o); })
     .catch((e) => reply({ error: String(e && e.message || e) }));
