@@ -6,7 +6,7 @@
 import { cmApi, verLess } from './cardmarket.js';
 import { emptyState, addSnap, badReason, median, packOrder } from './stockcore.js';
 
-export const DIR = "stock-analyse", EXT_STOCK = "1.63";
+export const DIR = "stock-analyse", EXT_STOCK = "1.64";
 const F = { stand: DIR + "/stand.json.gz", csv: DIR + "/sales-dateien.json.gz", names: DIR + "/namen.json.gz", auto: DIR + "/auto.json", set: DIR + "/einstellungen.json" };
 const MIN = 60e3, H = 60 * MIN, sleep = ms => new Promise(r => setTimeout(r, ms));
 const day = (d = new Date()) => d.toLocaleDateString("sv-SE"), localIso = (d = new Date()) => day(d) + "T" + d.toLocaleTimeString("sv-SE");
@@ -64,7 +64,7 @@ export async function importHistory(X, { dbs, files }) {
 }
 
 // ---------- Dateien über die Erweiterung
-async function extFile(X, msg) { const r = await X.extSend({ type: "cm_file", ...msg }); if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? `Die Chrome-Erweiterung ist zu alt (bitte Version ${EXT_STOCK} einspielen).` : r.error); return r; }
+export async function extFile(X, msg) { const r = await X.extSend({ type: "cm_file", ...msg }); if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? `Die Chrome-Erweiterung ist zu alt (bitte Version ${EXT_STOCK} einspielen).` : r.error); return r; }
 export const extReady = X => { const v = X.extVer(); return !!v && v !== "true" && !verLess(v, EXT_STOCK); };
 // Preisliste: je PC einmal am Tag, zwischengespeichert im Browser
 const idb = (mode, fn) => new Promise((ok, no) => { const o = indexedDB.open("vb-stock", 1); o.onupgradeneeded = () => o.result.createObjectStore("f"); o.onerror = () => no(o.error);
@@ -116,6 +116,31 @@ async function runStock(X, s, prog) {
     prog("Cardmarket erstellt die Bestandsliste …"); if (i % 6 === 5) await say({}); await sleep(25e3);
   }
   return say({ next: Date.now() + 3 * MIN });
+}
+
+// Bestandsliste ALLER Spiele für „Nicht verknüpft“ (js/cmunl.js). Cardmarket erlaubt eine Anforderung pro Stunde, gemeinsam mit der Stock-Analyse:
+// gleiche Sperre und gleicher Zeitstempel in auto.json. Innerhalb der Stunde wird die schon angeforderte Liste weiterverwendet.
+export async function fullExport(X, prog) {
+  if (AU.busy) throw new Error("Die Stock-Analyse lädt gerade. Bitte in ein paar Minuten nochmal versuchen.");
+  AU.busy = "Bestandsliste aller Spiele …"; let mine = false;
+  try {
+    const a = await claim(X, 15 * MIN); if (!a) throw new Error("Auf einem anderen PC lädt gerade die Stock-Analyse. Bitte in ein paar Minuten nochmal versuchen."); mine = true;
+    const list = async () => ((await cmApi(X, "exports/stock")).data?.stockExports || []), key = e => e.idRequest + "|" + (e.startedAt || ""), s = a.stock || {}, f = a.full || {}, now = Date.now();
+    let req = f.req && now - f.reqAt < 65 * MIN ? f.req : null, at = f.reqAt;
+    if (!req) {
+      const last = Math.max(s.reqAt || 0, f.reqAt || 0); if (now - last < 65 * MIN) throw new Error(`Cardmarket erstellt nur eine Bestandsliste pro Stunde. Wieder möglich ab ${new Date(last + 65 * MIN).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })} Uhr.`);
+      prog("Bestandsliste wird bei Cardmarket angefordert …"); const before = new Set((await list()).map(key)); at = Date.now(); await part(X, "full", { reqAt: at, req: null }); if (!s.req) await part(X, "stock", { reqAt: at });
+      const r = await cmApi(X, "exports/stock", null, { method: "POST" }); let L = r.data?.stockExports || []; if (!L.length) { await sleep(2000); L = await list(); }
+      const e = L.filter(x => !before.has(key(x))).pop(); if (!e) throw new Error("Cardmarket hat die Anforderung nicht bestätigt."); req = e.idRequest; await part(X, "full", { req });
+    }
+    for (let i = 0; i < 24; i++) { // bis etwa 10 Minuten
+      const e = (await list()).find(x => x.idRequest === req); if (!e) throw new Error("Der angeforderte Export ist bei Cardmarket nicht mehr da.");
+      if (/fail|error/i.test(e.status)) { await part(X, "full", { req: null }); throw new Error("Cardmarket konnte die Bestandsliste nicht erstellen."); }
+      if (/finish|done|complete/i.test(e.status) && e.file) { prog("Bestandsliste wird heruntergeladen …"); return { b64: (await extFile(X, { what: "stock", id: req })).b64, at, ref: s.total || 0, bad: () => part(X, "full", { req: null }) }; }
+      prog(`Cardmarket erstellt die Bestandsliste … (seit ${Math.max(1, Math.round((Date.now() - at) / MIN))} Min.)`); if (i % 6 === 5) await part(X, "full", {}); await sleep(25e3);
+    }
+    throw new Error("Cardmarket ist mit der Bestandsliste noch nicht fertig. Bitte in ein paar Minuten nochmal auf „Liste erstellen“ drücken, es geht dann mit derselben Anforderung weiter.");
+  } finally { AU.busy = ""; if (mine) await saveAuto(X, d => d.lock && d.lock.by === ME ? { ...d, lock: null } : undefined).catch(() => {}); }
 }
 
 // Bestellungen eines Status seitenweise. Reihenfolge und Gesamtzahl sind bei Cardmarket nicht dokumentiert: beide Enden ansehen, beim neueren

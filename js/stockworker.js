@@ -17,5 +17,29 @@ const OPS = {
       try { own.push({ snap: { n: f.name, d }, f: parseStock(JSON.parse(await f.blob.text())) }); } catch (e) { skipped.push({ n: f.name, why: e instanceof SyntaxError ? "Datei unvollständig" : e.message }); } }
     if (own.length) lists.push(own); const r = mergeSnaps(lists); r.bad.push(...skipped); return r; },
 };
+// Vollständige Bestandsliste aller Spiele (js/cmunl.js): roh lesen, Kataloge dazu, dann nur Zubehör und Sealed herausgeben. Einzelkarten verlassen den Worker nicht.
+let FULL = null;
+Object.assign(OPS, {
+  async fullRaw({ b64 }) {
+    FULL = null; let t = "", j; try { t = await unzip(b64); j = JSON.parse(t); } catch (e) { return { size: t.length, err: "Datei unvollständig" }; }
+    const L = Array.isArray(j) ? j : j && Array.isArray(j.article) ? j.article : j && j.article ? [j.article] : null; if (!L) return { size: t.length, err: "das ist keine Bestandsliste" };
+    const rows = [], games = new Set(); let total = 0, noGame = false;
+    for (const a of L) { const p = a.product || {}, l = a.language || {}, pid = +a.idProduct, n = parseInt(a.count, 10) || 0; if (!pid || n < 1) continue; const g = +p.idGame || 0; if (g) games.add(g); else noGame = true; total += n;
+      rows.push({ id: /^\d{1,15}$/.test(String(a.idArticle)) ? String(a.idArticle) : "", pid, game: g, en: String(p.enName || p.locName || ""), count: n, price: parseFloat(a.price) || 0, idLanguage: +l.idLanguage || 0, lang: String(l.languageName || ""), comments: String(a.comments || ""), cond: !!a.condition }); }
+    FULL = { rows, z: new Map(), s: new Map(), single: new Set() }; return { size: t.length, total, games: [...games], noGame };
+  },
+  async fullCat({ what, game, b64 }) {
+    const P = JSON.parse(await unzip(b64)).products; if (!Array.isArray(P) || !P.length) throw new Error(`Produktkatalog ${what} ${game} ist leer`);
+    if (what === "singles") for (const p of P) FULL.single.add(+p.idProduct); else { const m = what === "zubehoer" ? FULL.z : FULL.s; for (const p of P) m.set(+p.idProduct, [String(p.name || "").replace(/""/g, '"'), String(p.categoryName || ""), what === "zubehoer" ? 0 : game]); }
+  },
+  // links = Namen aus etron: welche gibt es in den geladenen Katalogen nicht?
+  async fullOpen({ links }) {
+    const F = FULL, rows = [], unknown = []; let singles = 0, conds = 0; FULL = null;
+    for (const r of F.rows) { const z = F.z.get(r.pid), c = z || F.s.get(r.pid); if (F.single.has(r.pid)) { singles++; continue; }
+      if (r.cond) { conds++; continue; } // hat einen Kartenzustand, steht aber in keinem Einzelkarten-Katalog: nie anfassen
+      if (c) rows.push({ ...r, name: c[0], cat: c[1], game: r.game || c[2] || 1, type: z ? "z" : "s" }); else unknown.push({ ...r, name: r.en, cat: "", type: "" }); }
+    const N = new Set(); for (const m of [F.z, F.s]) for (const c of m.values()) N.add(c[0].replace(/\s+/g, " ").trim()); return { rows, unknown, singles, conds, badLinks: links.filter(n => !N.has(n)) };
+  },
+});
 self.onmessage = async e => { const { id, op, arg } = e.data; try { self.postMessage({ id, ok: await OPS[op](arg) }); } catch (x) { self.postMessage({ id, err: String(x && x.message || x) }); } };
 export { OPS };

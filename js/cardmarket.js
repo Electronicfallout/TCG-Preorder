@@ -2,11 +2,12 @@
 // - Die Sync-Software (anderer Programmierer, Haupt-Kassen-PC) sucht das Cardmarket-Produkt über den exakten Namen im
 //   etron-Feld „Hersteller-Link“ (Sealed mit „;DE“/„;EN“). Die Cardmarket-API sucht ohne Spielangabe nur in Magic.
 // - Cardmarket-API (Dedicated App „Horn of Greed“, geteilt mit der Sync-Software): NUR LESEN (Spiele, Produktsuche, Angebote).
-//   Einzige Ausnahme (Tommy, 24.12.): falsche Listungen aus der festen Liste in js/cmdel.js löschen. Sonst wird auf Cardmarket nie etwas angelegt oder geändert. Preise ändert nur etron (die Sync-Software überträgt sie).
+//   Einzige Ausnahme (Tommy, 24.12.): falsche Listungen aus der festen Liste in js/cmdel.js und nicht verknüpftes Zubehör/Sealed (js/cmunl.js) löschen, nur auf Klick mit PIN, nie Einzelkarten. Sonst wird auf Cardmarket nie etwas angelegt oder geändert. Preise ändert nur etron (die Sync-Software überträgt sie).
 // - Zugang liegt in der Dropbox (cardmarket-zugang.json), nie im Code. Anfragen laufen über die Chrome-Erweiterung (ab 1.49).
 // - Es werden keine Kundendaten gelesen: nur Artikel, Bestände, Preise und ausgelieferte Mengen.
 
 import { delHtml, bindDel } from "./cmdel.js";
+import { unlHtml, bindUnl } from "./cmunl.js";
 
 export const CM_FILE = "cardmarket-zugang.json";
 // 11.12. abends: Cardmarket antwortet auf api.cardmarket.com mit HTTP 410 „Please switch to https://apiv2.cardmarket.com“
@@ -106,7 +107,7 @@ function cmGet(X, path, params, opt) { const p = CMQ.then(() => cmGetRaw(X, path
 // Für die Stock-Analyse (js/stockauto.js): gleiche Warteschlange; opt.method = „POST“ nur zum Anfordern der Bestandsliste, opt.raw liefert { data, hdr, status }
 export const cmApi = (X, path, params, opt) => cmGet(X, path, params, { raw: true, ...opt });
 async function cmGetRaw(X, path, params, opt = {}) {
-  const method = opt.method || "GET", ret = (data, r) => opt.raw ? { data, hdr: r.hdr || {}, status: r.status } : data;
+  const method = opt.method || "GET", ret = (data, r) => opt.raw ? { data, hdr: r.hdr || {}, status: r.status, del: r.del } : data;
   const K = await cmKey(X);
   // Cardmarket: höchstens 100 Einträge pro Anfrage (Tommy, 11.12.)
   if (params && params.maxResults != null) params = { ...params, maxResults: Math.min(100, +params.maxResults || 100) };
@@ -117,7 +118,7 @@ async function cmGetRaw(X, path, params, opt = {}) {
   let last = 0, lastTxt = "";
   for (let a = 0; a < (method === "GET" ? 5 : 1); a++) {
     const { header } = await oauthHeader(K, url, undefined, undefined, method); C.calls++; countCall();
-    let r; try { r = await X.extSend({ type: "fetch", url, method, headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
+    let r; try { r = await X.extSend({ ...opt.ext, type: "fetch", url, method, headers: { Authorization: header } }); } catch (e) { throw new Error("Chrome-Erweiterung nicht gefunden."); }
     if (r.error) throw new Error(/nicht erlaubt/i.test(r.error) ? `Die Chrome-Erweiterung ist zu alt (bitte Version ${EXT_NEED} einspielen).` : r.error);
     // ab Erweiterung 1.51: echter Tageszähler von Cardmarket (gilt für das ganze Konto, also auch die Sync-Software)
     if (r.hdr) C.hdrSeen = true;
@@ -146,7 +147,7 @@ async function cmDeleteRaw(X, items) {
     throw new Error(r.status === 429 ? "Cardmarket nimmt gerade keine Anfragen an (Too Many Requests)." : `Cardmarket HTTP ${r.status}: ${String(r.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}`);
   }
 }
-const DEL_ENV = { reset: () => { C.stop = false; C.halt = false; }, cmGet, cmDelete, linkField, pct, eur, verLess };
+const DEL_ENV = { reset: () => { C.stop = false; C.halt = false; }, cmGet, cmApi, cmDelete, linkField, linkKind, parseCmName, pct, eur, verLess };
 // Tageszähler der App-Anfragen (Cardmarket-Limit 30.000 Marktplatz-Anfragen/Tag, geteilt mit der Sync-Software)
 const CNT_KEY = "vb.cm.cnt"; const dayKey = () => new Date().toLocaleDateString("sv-SE");
 function callsToday() { try { const o = JSON.parse(localStorage.getItem(CNT_KEY) || "{}"); return o.d === dayKey() ? +o.n || 0 : 0; } catch (e) { return 0; } }
@@ -388,7 +389,7 @@ export function renderCardmarket(app, X) {
   "accessSecret": "…"
 }</pre><p class="muted">Die Werte nie in einen Chat oder ins Repository kopieren.</p><button class="sm" id="cm-key">Erneut prüfen</button></details></div>` : ""}
     ${catsHtml(X)}
-    <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0"><button class="sm ${C.tab === "link" ? "pri" : ""}" data-cmtab="link">Hersteller-Link${C.rows ? ` (${nTodo})` : ""}</button><button class="sm ${C.tab === "price" ? "pri" : ""}" data-cmtab="price">Preisabgleich</button><button class="sm ${C.tab === "neg" ? "pri" : ""}" data-cmtab="neg">Negativer Bestand${C.rows ? ` (${C.neg.length})` : ""}</button><button class="sm ${C.tab === "ord" ? "pri" : ""}" data-cmtab="ord">Offene Aufträge${C.ord ? ` (${ordShown().length})` : ""}</button>${boss ? `<button class="sm ${C.tab === "del" ? "pri" : ""}" data-cmtab="del">Falsche Listungen löschen</button>` : ""}
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0"><button class="sm ${C.tab === "link" ? "pri" : ""}" data-cmtab="link">Hersteller-Link${C.rows ? ` (${nTodo})` : ""}</button><button class="sm ${C.tab === "price" ? "pri" : ""}" data-cmtab="price">Preisabgleich</button><button class="sm ${C.tab === "neg" ? "pri" : ""}" data-cmtab="neg">Negativer Bestand${C.rows ? ` (${C.neg.length})` : ""}</button><button class="sm ${C.tab === "ord" ? "pri" : ""}" data-cmtab="ord">Offene Aufträge${C.ord ? ` (${ordShown().length})` : ""}</button>${boss ? `<button class="sm ${C.tab === "del" ? "pri" : ""}" data-cmtab="del">Falsche Listungen löschen</button><button class="sm ${C.tab === "unl" ? "pri" : ""}" data-cmtab="unl">Nicht verknüpft</button>` : ""}
       <button class="sm" id="cm-load" ${C.busy ? "disabled" : ""}>${C.rows ? "↻ Neu aus etron laden" : "Artikel aus etron laden"}</button>
       <input id="cm-q" placeholder="Suchen (Name, Hersteller-Link, Art.-Nr.)" value="${esc(C.q)}" style="min-width:260px">
       ${C.busy ? `<span class="muted">${esc(C.busy)}</span> <button class="sm" id="cm-stop">Stopp</button>` : ""}</div>
@@ -397,6 +398,7 @@ export function renderCardmarket(app, X) {
   let body = "";
   if (C.tab === "ord") body = ordHtml(X);
   else if (C.tab === "del") body = delHtml(X, DEL_ENV);
+  else if (C.tab === "unl") body = unlHtml(X, DEL_ENV);
   else if (!C.rows) body = `<p class="muted">Lädt alle lagernden Artikel (Bestand &gt; 0) mit Hersteller-Link, VK und EK aus etron.</p>`;
   else if (C.tab === "link") body = `<div class="note">Die Sync-Software findet ein Produkt nur, wenn der Name exakt dem Cardmarket-Namen entspricht. Die Cardmarket-Suche ohne Spielangabe sucht nur im Magic-Katalog: Produkte, die es nur bei Yu-Gi-Oh, Pokémon, FaB usw. gibt (z. B. „60 Small Dragon Shield …“), findet sie vermutlich nicht. Mit „Prüfen“ siehst du, ob Cardmarket den Namen in Magic (bzw. im Spiel aus dem Artikelnamen) kennt; „in allen Spielen prüfen“ sucht überall.<br>Auf jeder Cardmarket-Produktseite gibt es außerdem unten rechts den Knopf „📋 Name kopieren“ (Erweiterung 1.49).</div>
     <div class="row" style="gap:8px;margin:6px 0"><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="todo" ${C.only === "todo" ? "checked" : ""}> nur zu erledigen (leer, Link, nicht gefunden)</label><label class="row" style="gap:4px"><input type="radio" name="cm-only" value="all" ${C.only === "all" ? "checked" : ""}> alle lagernden</label>
@@ -525,6 +527,7 @@ async function runAll(X, list, fn, label) {
 function bind(app, X) {
   const q = s => app.querySelector(s), all = s => app.querySelectorAll(s), row = id => (C.rows || []).find(r => r.id === +id);
   if (C.tab === "del") bindDel(app, X, DEL_ENV);
+  if (C.tab === "unl") bindUnl(app, X, DEL_ENV);
   app.querySelectorAll("[data-cmtab]").forEach(b => b.onclick = () => { C.tab = b.dataset.cmtab; X.rerender(); });
   const qi = q("#cm-q"); if (qi) qi.oninput = () => { C.q = qi.value; clearTimeout(C.qt); C.qt = setTimeout(() => { X.rerender(); const el = document.getElementById("cm-q"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); };
   const ld = q("#cm-load"); if (ld) ld.onclick = async () => { C.busy = "Artikel aus etron laden …"; C.loadErr = ""; X.rerender();

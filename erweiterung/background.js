@@ -3,7 +3,7 @@
 // Cookies werden nie mitgeschickt; Zugangsdaten bringt die App selbst mit (aus der Dropbox).
 // Ab 1.1: heo-Artikelseiten lesen (Seite kurz im Hintergrund öffnen, angezeigte Artikeldaten auslesen, Tab wieder schließen) und heo-Produktbilder laden.
 const ALLOWED_URL = /^https:\/\/[a-z0-9-]+\.wawi\.onretail\.eu\/api\//i;
-const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+|stock\/article\/\d+|stock\/articles\/[^\/?#\s]{3,150}\/\d{1,3}|orders\/seller\/\d+\/\d+|exports\/stock(\/\d+)?)(\?[^#\s]*)?$/;
+const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(games|account|products\/find|articles\/\d+|order\/\d+|stock\/\d+|stock\/article\/\d+|stock\/articles\/[^\/?#\s]{3,150}\/\d{1,3}|orders\/seller\/\d+\/\d+|exports\/stock(\/\d+)?)(\?[^#\s]*)?$/;
 // 1.61 (Tommy, 24.12.): Stock-Analyse. Einziger POST an Cardmarket: „Bestandsliste bereitstellen“ (Export anfordern), ändert keine Artikel.
 const CM_EXPORT = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/exports\/stock(\?idGame=\d{1,3})?$/;
 const CM_ORDERS = /\/orders\/seller\/\d+\/\d+(\?|$)/, CM_CAT = 'https://downloads.s3.cardmarket.com/productCatalog/';
@@ -38,6 +38,24 @@ const CM_DEL = new Set([866428, 866425, 866466, 866469, 866472, 866435, 850116, 
 const CM_STOCK = /\/output\.json\/stock\/articles?\//;
 let cmSeenQ = Promise.resolve(); // Lesen/Schreiben der Merkliste nacheinander
 const cmSeen = (fn) => { const p = cmSeenQ.then(async () => { const o = (await chrome.storage.session.get('cmSeen')).cmSeen || {}; for (const k of Object.keys(o)) if (Date.now() - o[k].t > 15 * 60e3) delete o[k]; const r = await fn(o); await chrome.storage.session.set({ cmSeen: o }); return r; }); cmSeenQ = p.catch(() => {}); return p; };
+// 1.64 (Tommy, 24.12.): Zubehör und Sealed ohne Verknüpfung in etron. NIE Einzelkarten: Die Erweiterung lädt die öffentlichen Kataloge selbst und lässt nur
+// Produkte zu, die unter Zubehör oder Sealed stehen, in keinem Einzelkarten-Katalog des Spiels vorkommen und keinen Kartenzustand haben.
+const CM_OK = {};
+const cmCat = async (what, game) => { const r = await fetch(cmUrlOf({ what, game }), { credentials: 'omit', signal: AbortSignal.timeout(120e3) }); if (!r.ok) throw new Error('Katalog HTTP ' + r.status); const p = (await r.json()).products; if (!Array.isArray(p)) throw new Error('Katalog unlesbar'); return p.map((x) => +x.idProduct); };
+function cmOkSet(game) {
+  const c = CM_OK[game]; if (c && Date.now() - c.t < 6 * 3600e3) return c.p;
+  const p = (async () => { const [z, n, s] = await Promise.all([cmCat('zubehoer', 1), cmCat('nonsingles', game), cmCat('singles', game)]); if (z.length < 1000 || s.length < 100) throw new Error('Katalog unvollständig'); const S = new Set(s); return new Set(z.concat(n).filter((i) => i > 0 && !S.has(i))); })();
+  CM_OK[game] = { t: Date.now(), p }; p.catch(() => { delete CM_OK[game]; }); return p;
+}
+// Eine frisch gelesene Listung freigeben? 'ok' oder der Grund, warum nicht
+async function cmUnl(text, game) {
+  const L = [].concat(JSON.parse(text).article || []).filter(Boolean), a = L[0]; if (L.length !== 1 || !/^\d{1,15}$/.test(String(a.idArticle)) || !(+a.count > 0)) return 'Listung nicht eindeutig gelesen';
+  if (a.condition || a.isFoil || a.isSigned || a.isAltered) return 'Einzelkarte (hat einen Kartenzustand)';
+  const g = +(a.product && a.product.idGame) || +game; if (!Number.isInteger(g) || g < 1 || g > 99) return 'Spiel unbekannt';
+  let ok; try { ok = await cmOkSet(g); } catch (e) { return 'Produktkatalog nicht ladbar: ' + String(e && e.message || e); }
+  if (!ok.has(+a.idProduct)) return 'steht nicht im Katalog für Zubehör oder Sealed';
+  await cmSeen((o) => { o[a.idArticle] = { c: +a.count, t: Date.now() }; }); return 'ok';
+}
 async function cmStockRead(text) {
   const j = JSON.parse(text), L = [].concat(j.article || []).filter(Boolean);
   await cmSeen((o) => { for (const a of L) if (CM_DEL.has(+a.idProduct) && /^\d{1,15}$/.test(String(a.idArticle)) && +a.count > 0) o[a.idArticle] = { c: +a.count, t: Date.now() }; });
@@ -48,7 +66,7 @@ async function cmDelete(msg) {
   const ids = L.map((x) => String(x && x.id)); if (new Set(ids).size !== ids.length) return { error: 'Löschen: Listung doppelt' };
   // Prüfen und Austragen in einem Schritt: dieselbe Listung kann nicht zweimal gleichzeitig gelöscht werden
   const taken = {}; const bad = await cmSeen((o) => { const b = L.find((x) => !/^\d{1,15}$/.test(String(x && x.id)) || !Object.hasOwn(o, String(x.id)) || !Number.isInteger(x.count) || x.count < 1 || x.count > o[String(x.id)].c); if (!b) for (const i of ids) { taken[i] = o[i]; delete o[i]; } return b; });
-  if (bad) return { error: 'Löschen abgelehnt: Die Listung steht nicht auf der festen Liste oder wurde nicht gerade gelesen. Bitte neu laden.' };
+  if (bad) return { error: 'Löschen abgelehnt: Die Listung ist nicht freigegeben oder wurde nicht gerade gelesen. Bitte neu laden.' };
   const body = '<?xml version="1.0" encoding="UTF-8" ?><request>' + L.map((x) => `<article><idArticle>${x.id}</idArticle><count>${x.count}</count></article>`).join('') + '</request>';
   const r = await fetch(CM_DEL_URL, { method: 'DELETE', headers: { Authorization: msg.auth, 'Content-Type': 'application/xml' }, body, credentials: 'omit', redirect: 'error' });
   // 429 = abgelehnt, nochmal erlaubt; sonst muss die App erst neu lesen
@@ -225,7 +243,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     .then(async (r) => { const o = { status: r.status, text: await r.text() };
       // 1.52: einzelne Cardmarket-Bestellung (nur lesen) – die Antwort enthält Käuferdaten; an die App geht NUR Bestellnummer + Status
       if (cmApi && /\/order\/\d+(\?|$)/.test(msg.url) && r.status < 300) { try { const j = JSON.parse(o.text); const od = j && j.order; const st = od && od.state; o.text = JSON.stringify({ order: { idOrder: od ? od.idOrder : null, state: st ? { state: String(st.state || ''), dateSent: st.dateSent || null, dateReceived: st.dateReceived || null, dateCanceled: st.dateCanceled || st.dateCancelled || null } : null, merged: od && /^\d{1,12}$/.test(String(od.wasMergedInto || '')) ? String(od.wasMergedInto) : null } }); } catch (e) { o.text = '{}'; } }
-      if (cmApi && CM_STOCK.test(msg.url) && r.status < 300 && o.text) await cmStockRead(o.text).catch(() => {});
+      if (cmApi && CM_STOCK.test(msg.url) && r.status < 300 && o.text) { await cmStockRead(o.text).catch(() => {}); if (msg.unl === true && /\/stock\/article\/\d+$/.test(msg.url)) o.del = await cmUnl(o.text, msg.game).catch(() => 'Antwort unlesbar'); }
       // 1.61: Bestellliste ohne Käuferdaten, Exporte ohne Download-Adresse
       if (cmApi && CM_ORDERS.test(msg.url)) o.text = r.status < 300 && o.text ? cmOrders(o.text) : '';
       if (cmApi && /\/exports\/stock/.test(msg.url) && r.status < 300 && o.text) o.text = await cmExports(o.text);

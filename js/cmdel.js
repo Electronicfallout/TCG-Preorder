@@ -114,7 +114,7 @@ export const DEL_LIST = [
 ];
 // Sammelsuche in den eigenen Listungen (Spiel, Suchwort): wenige Anfragen, der Zugang ist mit der Sync-Software geteilt
 export const DEL_TERMS = [[1, "Reality Fracture"], [1, "The Hobbit"], [1, "Lorwyn Eclipsed"], [1, "Secrets of Strixhaven"], [1, "Marvel Super Heroes"], [1, "Gamegenic"], [1, "Mox Collection"], [3, "Small Dragon Shield"], [19, "Shimmering Skies"]];
-export const DEL_EXT = "1.62", DEL_ZIP = "1.63"; // ab 1.62 möglich, zum Herunterladen gibt es die neuere Version (enthält auch die Stock-Analyse)
+export const DEL_EXT = "1.62", DEL_ZIP = "1.64"; // ab 1.62 möglich, zum Herunterladen gibt es die neuere Version (enthält auch die Stock-Analyse)
 const MAX_AGE = 10 * 60e3, CHUNK = 50;
 const byPid = new Map(DEL_LIST.map(([pid, tmpl, gid, name]) => [pid, { pid, tmpl, gid, name }]));
 const arr = (j, k) => { const v = j && j[k]; return Array.isArray(v) ? v : v ? [v] : []; };
