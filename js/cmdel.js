@@ -114,7 +114,7 @@ export const DEL_LIST = [
 ];
 // Sammelsuche in den eigenen Listungen (Spiel, Suchwort): wenige Anfragen, der Zugang ist mit der Sync-Software geteilt
 export const DEL_TERMS = [[1, "Reality Fracture"], [1, "The Hobbit"], [1, "Lorwyn Eclipsed"], [1, "Secrets of Strixhaven"], [1, "Marvel Super Heroes"], [1, "Gamegenic"], [1, "Mox Collection"], [3, "Small Dragon Shield"], [19, "Shimmering Skies"]];
-export const DEL_EXT = "1.62";
+export const DEL_EXT = "1.62", DEL_ZIP = "1.64"; // ab 1.62 möglich, zum Herunterladen gibt es die neuere Version (enthält auch die Stock-Analyse)
 const MAX_AGE = 10 * 60e3, CHUNK = 50;
 const byPid = new Map(DEL_LIST.map(([pid, tmpl, gid, name]) => [pid, { pid, tmpl, gid, name }]));
 const arr = (j, k) => { const v = j && j[k]; return Array.isArray(v) ? v : v ? [v] : []; };
@@ -191,7 +191,7 @@ export function delHtml(X, E) {
   const ext = X.extVer(), low = !ext || ext === "true" || E.verLess(ext, DEL_EXT);
   const sum = L => L.reduce((n, r) => n + r.count, 0);
   let h = `<div class="note">Diese ${DEL_LIST.length} Artikel (Magic-Zubehör, Mox Collection, kleine Dragon-Shield-Hüllen, Lorcana-Deckboxen) stellt die Sync-Software mehrfach ein. Hier löschst du ihre Listungen auf Cardmarket. Andere Artikel kann die App nicht löschen, etron bleibt unverändert.</div>
-    ${low ? `<div class="note bad">Dafür braucht es die Chrome-Erweiterung ${DEL_EXT} (jetzt: ${s(ext && ext !== "true" ? ext : "unbekannt")}). <a href="download/erweiterung-${DEL_EXT}.zip">ZIP herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
+    ${low ? `<div class="note bad">Dafür braucht es die Chrome-Erweiterung ab Version ${DEL_EXT} (jetzt: ${s(ext && ext !== "true" ? ext : "unbekannt")}). <a href="download/erweiterung-${DEL_ZIP}.zip">ZIP ${DEL_ZIP} herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}
     <div class="row" style="gap:8px;margin:6px 0;flex-wrap:wrap"><button class="sm ${D.rows ? "" : "pri"}" id="cd-load" ${dis || (low ? "disabled" : "")}>${D.rows ? "↻ Neu laden" : "Listungen laden"}</button>${D.busy ? `<span class="muted">${s(D.busy)}</span>` : ""}</div>
     ${D.err ? `<div class="note bad">${s(D.err)}</div>` : ""}${D.note ? `<div class="note"><b>${s(D.note)}</b></div>` : ""}`;
   if (!D.rows) return h;
