@@ -1,16 +1,28 @@
-// Event-Planer (Tommy, 28.12.2026): Oberfläche. Eigene Seite (planer.html), eigener Dropbox-Ordner, keine Verbindung zu Kundendaten.
+// Event-Planer (Tommy, 28.12.2026): Oberfläche. Eigene Seite (planer.html), Dropbox-Zugang und Anmeldung der App, eigene Datei event-planer.json. Liest keine Vorbestellungen oder Kundendaten.
 // Rechnen: planer-kern.js. Anleitung und FAQ: planer-hilfe.js. Speichern/Zusammenführen: store.js wie in der App.
-import { LS, LocalProvider, DropboxProvider, startDropboxLogin, finishDropboxLogin, makeInvite, parseInvite, redirectUri } from './storage.js';
+import { LS, LocalProvider, DropboxProvider, redirectUri } from './storage.js';
 import { SyncDoc } from './store.js';
 import * as K from './planer-kern.js';
 import { ANLEITUNG, FAQ } from './planer-hilfe.js';
 import { APP_VERSION } from './version.js';
 
-const DATEI = 'event-planer.json', CRED = 'ep.cred', TEST = 'ep.test', ICH = 'ep.ich';
+const DATEI = 'event-planer.json', BILDER = 'event-bilder', TEST = 'ep.test', ICH = 'ep.ich';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { doc: null, prov: null, cred: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie' };
-const o = () => S.doc.obj, ich = () => { const i = S.ich || LS.get(ICH); return i && o()?.personen?.[i] && !o().personen[i].deleted ? i : ''; };
+const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie' };
+const o = () => S.doc.obj;
+// Wer sitzt hier? Zuerst gilt, wer in den Vorbestellungen angemeldet ist (vb.staff im Fenster, vb.keep mit PIN). Hier gewählt wird nur für dieses Fenster,
+// und nur solange sich in der App niemand anderer anmeldet. An der Anmeldung der App ändert der Planer nichts, sonst ginge die PIN zu umgehen.
+const PAUSE = 30 * 60e3, sess = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch { return null; } };
+const appKuerzel = () => sess('vb.staff') || LS.get('vb.keep') || '';
+const lebtPerson = i => i && o()?.personen?.[i] && !o().personen[i].deleted ? i : '';
+function ich() {
+  if (S.prov?.kind !== 'dropbox') return lebtPerson(S.ich || LS.get(ICH));
+  const k = appKuerzel(), w = sess(ICH) || '', i = w.indexOf('|'); if (i >= 0 && w.slice(0, i) === k && lebtPerson(w.slice(i + 1))) return w.slice(i + 1);
+  return k ? K.liste(o()?.personen).find(p => p.kuerzel === k)?.id || '' : '';
+}
+// Wie in der App: nach 30 Minuten ohne Eingabe wird neu gefragt, außer bei Mitarbeitern mit PIN
+function pause() { if (Date.now() - (+sess('vb.act') || 0) > PAUSE) { sess('vb.staff', null); sess(ICH, null); return true; } return false; }
 const zeit = t => new Date(t).toLocaleString('de-AT', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 const pill = (t, a = 'neutral') => `<span class="pill p-${a}">${esc(t)}</span>`;
 const opt = (l, v) => l.map(x => { const [w, n] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(w)}"${String(w) === String(v ?? '') ? ' selected' : ''}>${esc(n)}</option>`; }).join('');
@@ -23,12 +35,12 @@ const zu = () => $('.modal')?._zu();
 
 // ---------- Schreiben: jede Änderung läuft hier durch, damit immer jemand dabeisteht und alle Zuständigen Bescheid bekommen
 // Offene Eingaben bleiben stehen, wenn erst beim Speichern nach dem Namen gefragt wird
-function merkeIch(id) { S.ich = id; LS.set(ICH, id); zu(); if (S.dirty) { kopfzeile(); toast('Danke. Jetzt bitte noch einmal speichern.'); } else zeig(); }
+function merkeIch(id) { if (S.prov.kind === 'dropbox') sess(ICH, appKuerzel() + '|' + id); else { S.ich = id; LS.set(ICH, id); } zu(); if (S.dirty) { kopfzeile(); toast('Danke. Jetzt bitte noch einmal speichern.'); } else zeig(); }
 function braucheIch() { if (ich()) return true; werBistDu(); return false; }
 function schreibe(fn, m) { let id = ''; S.doc.update(d => { fn(d); if (m) id = K.melde(d, { wer: ich(), ...m }); }); return id; }
 function werBistDu() {
   const p = K.liste(o().personen).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  dialog(`<h2>Wer bist du?</h2><p class="muted" style="margin:0">Das merkt sich dieses Gerät. So sehen alle, wer etwas geändert hat.</p>
+  dialog(`<h2>Wer bist du?</h2><p class="muted" style="margin:0">So sehen alle, wer etwas geändert hat.</p>
     ${p.length ? `<div class="pickgrid">${p.map(x => `<button type="button" class="pick${x.id === ich() ? ' on' : ''}" data-a="ich" data-id="${esc(x.id)}"><b>${esc(x.name)}</b></button>`).join('')}</div>` : ''}
     <form data-f="ichneu" class="row"><label class="pl-lab" style="flex:1">${p.length ? 'Nicht dabei? Neuer Name' : 'Dein Vorname'}<input name="name" required maxlength="40" autocomplete="off"></label><button class="${p.length ? '' : 'pri'}" style="align-self:end">Anlegen</button></form>`);
 }
@@ -66,12 +78,13 @@ const lab = (k, inner, c = '') => `<label class="${c}">${K.FELDER[k] || k}${inne
 const inp = (k, v, typ = 'text', x = '') => `<input name="${k}" type="${typ}" value="${esc(v)}" ${x}>`;
 const terminFelder = (w, mitInfo = true) => lab('beginn', inp('beginn', w.beginn, 'time')) + lab('einlass', inp('einlass', w.einlass, 'time')) + `<label>Startgeld in € (0 = gratis)${inp('geld', w.geld, 'number', 'min="0" step="0.01" inputmode="decimal"')}</label>` + lab('format', inp('format', w.format)) + lab('anm', `<select name="anm">${opt(K.ANM, w.anm || 'Nein')}</select>`) + lab('max', inp('max', w.max, 'number', 'min="0"')) + lab('preise', inp('preise', w.preise), 'w') + (mitInfo ? lab('info', inp('info', w.info), 'w') : '');
 const bisFeld = v => `<label>Zeitraum bis (nur ohne fixes Datum)${inp('bis', v, 'date')}</label>`;
+const zusageFeld = v => `<label data-nur="zusage">Wer muss zusagen? (Hersteller)${inp('zusage', v, 'text', 'maxlength="60" placeholder="Zum Beispiel: Bandai"')}</label>`;
 const orteFeld = l => `<div class="w"><div class="muted" style="font-weight:600;font-size:13px">Wo muss das Event stehen?</div><div class="pl-ck">${Object.entries(K.ORTE).map(([k, n]) => `<label><input type="checkbox" name="orte" value="${k}"${(l || []).includes(k) ? ' checked' : ''}>${n}</label>`).join('')}</div></div>`;
 function lies(f) { const w = {}; for (const el of f.elements) { if (!el.name || el.type === 'checkbox') continue; w[el.name] = String(el.value).trim(); } if (f.querySelector('[name=orte]')) w.orte = [...f.querySelectorAll('[name=orte]:checked')].map(x => x.value); if (w.geld) w.geld = String(+w.geld); return w; }
 // Nur Felder schreiben, die in diesem Formular wirklich geändert wurden: Was ein Kollege inzwischen geändert hat, bleibt
 const geaendert = (w, b) => Object.fromEntries(Object.entries(w).filter(([k, v]) => k === 'orte' ? [...v].sort().join() !== [...(b.orte || [])].sort().join() : String(b[k] ?? '') !== v));
 
-const hinweisBox = t => { const h = K.hinweise(o(), t); return h.length ? `<div class="note">${h.map(x => `<div class="row spread"><span>${esc(x.text)}</span>${x.art === 'serie' ? `<button type="button" class="sm" data-a="absagen" data-id="${esc(x.sid)}" data-d="${esc(t.datum)}" data-g="${esc(t.name)}">Serie an diesem Tag absagen</button>` : ''}</div>`).join('')}</div>` : ''; };
+const hinweisBox = t => { const h = K.hinweise(o(), t); return h.length ? `<div class="note">${h.map(x => `<div class="row spread"><span>${esc(x.text)}</span>${x.art === 'serie' ? `<button type="button" class="sm" data-a="absagen" data-id="${esc(x.sid)}" data-d="${esc(t.datum)}" data-g="${esc(t.name)}">Serie an diesem Tag absagen</button>` : x.art === 'zusage' ? `<button type="button" class="sm" data-a="gefragt" data-id="${esc(t.eid)}">Heute nachgefragt</button>` : ''}</div>`).join('')}</div>` : ''; };
 // angaben: Werte für den Kopiertext (bei Serien der heutige Stand); die Haken vergleichen immer mit den Grunddaten
 function orteBox(t, angaben = t) {
   const l = K.orteVon(o(), t), soft = K.liste(o().spiele).find(s => s.name === t.spiel)?.soft;
@@ -94,7 +107,7 @@ function vEvent(id) {
   const e = o().events[id]; if (!e || e.deleted) return '<div class="empty">Dieses Event gibt es nicht mehr. <a href="#termine">Zu den Terminen</a></div>';
   const t = K.eventTermin({ id, ...e }); S.form = { art: 'event', id, basis: { ...t } };
   return `<div class="pl-top"><div style="margin-right:auto"><a class="back" href="#termine">Alle Termine</a><h1>${esc(t.name)}</h1><p class="sub">${esc(K.wann(t))}, ${esc(t.spiel)}</p></div>${standPill(t)}</div>${hinweisBox(t)}
-  <div class="pl-2"><div><form class="panel" data-f="event"><h2>Angaben</h2><div class="pl-form">${lab('name', inp('name', t.name, 'text', 'required maxlength="120"'), 'w')}${lab('datum', inp('datum', t.datum, 'date', 'required'))}${bisFeld(t.bis)}${lab('spiel', `<select name="spiel">${opt([...new Set([...spiele(), t.spiel])], t.spiel)}</select>`)}${lab('stand', `<select name="stand">${opt(K.STAND, t.stand)}</select>`)}${terminFelder(t)}${orteFeld(t.orte)}<label class="w">Kalender-Nummer auf der Homepage (für den Abgleich, meist automatisch)${inp('hp', t.hp, 'text', 'inputmode="numeric"')}</label></div>
+  <div class="pl-2"><div><form class="panel" data-f="event"><h2>Angaben</h2><div class="pl-form">${lab('name', inp('name', t.name, 'text', 'required maxlength="120"'), 'w')}${lab('datum', inp('datum', t.datum, 'date', 'required'))}${bisFeld(t.bis)}${lab('spiel', `<select name="spiel">${opt([...new Set([...spiele(), t.spiel])], t.spiel)}</select>`)}${lab('stand', `<select name="stand">${opt(K.STAND, t.stand)}</select>`)}${zusageFeld(t.zusage)}${terminFelder(t)}${orteFeld(t.orte)}<label class="w">Kalender-Nummer auf der Homepage (für den Abgleich, meist automatisch)${inp('hp', t.hp, 'text', 'inputmode="numeric"')}</label></div>
     <div class="row"><button class="pri">Speichern</button><button type="button" data-a="kopieevent" data-id="${esc(id)}">Kopieren</button><button type="button" data-a="alsvorlage" data-id="${esc(id)}">Als Vorlage speichern</button><button type="button" class="danger" data-a="loeschevent" data-id="${esc(id)}">Löschen</button></div></form>${bilderBox(t)}</div>
   <div>${orteBox(t)}${verlauf(t.key)}</div></div>`;
 }
@@ -103,7 +116,7 @@ function vNeu(arg) {
   if (!arg) return `<div class="pl-top"><div><a class="back" href="#termine">Alle Termine</a><h1>Neues Event</h1></div></div><p style="margin:0">Mit einer Vorlage sind Uhrzeit, Startgeld und Format schon ausgefüllt.</p>
     <div class="pl-s">${K.liste(o().vorlagen).sort((a, b) => a.spiel.localeCompare(b.spiel, 'de') || a.name.localeCompare(b.name, 'de')).map(v => `<button type="button" class="pl-k" data-a="geh" data-h="#neu-v:${esc(v.id)}"><b>${esc(v.name)}</b><span class="muted">${esc([v.spiel, v.beginn && v.beginn + ' Uhr', K.euro(v.geld)].filter(Boolean).join(', '))}</span></button>`).join('')}<button type="button" class="pl-k" data-a="geh" data-h="#neu-leer"><b>Ohne Vorlage</b><span class="muted">Alles selbst eintragen</span></button><button type="button" class="pl-k" data-a="geh" data-h="#serieneu"><b>Wiederkehrendes Turnier</b><span class="muted">Zum Beispiel jeden Freitag</span></button></div>`;
   const w = q ? K.kopie(q) : { name: '', spiel: spiele()[0], stand: 'Platzhalter', orte: K.orteFuer('Nein') }; S.form = { art: 'neu', basis: {} };
-  return `<div class="pl-top"><div><a class="back" href="#neu">Andere Vorlage</a><h1>Neues Event</h1></div></div><form class="panel" data-f="neu" style="max-width:820px"><div class="pl-form">${lab('name', inp('name', w.name, 'text', 'required maxlength="120"'), 'w')}<div class="w pl-lab" id="tage"><label class="pl-lab">Datum<input type="date" name="tag" required></label></div><div class="w"><button type="button" class="sm" data-a="tagdazu">Weiteres Datum mit denselben Angaben</button></div>${bisFeld('')}${lab('spiel', `<select name="spiel">${opt(spiele(), w.spiel)}</select>`)}${lab('stand', `<select name="stand">${opt(K.STAND.slice(0, 3), w.stand)}</select>`)}${terminFelder(w)}${orteFeld(w.orte)}</div><p class="muted" style="margin:0">Das Datum ist absichtlich leer, damit nie eines aus einer Kopie stehen bleibt.</p><div class="row"><button class="pri">Event anlegen</button></div></form>`;
+  return `<div class="pl-top"><div><a class="back" href="#neu">Andere Vorlage</a><h1>Neues Event</h1></div></div><form class="panel" data-f="neu" style="max-width:820px"><div class="pl-form">${lab('name', inp('name', w.name, 'text', 'required maxlength="120"'), 'w')}<div class="w pl-lab" id="tage"><label class="pl-lab">Datum<input type="date" name="tag" required></label></div><div class="w"><button type="button" class="sm" data-a="tagdazu">Weiteres Datum mit denselben Angaben</button></div>${bisFeld('')}${lab('spiel', `<select name="spiel">${opt(spiele(), w.spiel)}</select>`)}${lab('stand', `<select name="stand">${opt(K.STAND.filter(x => x !== 'Abgesagt'), w.stand)}</select>`)}${zusageFeld(w.zusage)}${terminFelder(w)}${orteFeld(w.orte)}</div><p class="muted" style="margin:0">Das Datum ist absichtlich leer, damit nie eines aus einer Kopie stehen bleibt.</p><div class="row"><button class="pri">Event anlegen</button></div></form>`;
 }
 
 // ---------- Vorlagen und Serien
@@ -147,7 +160,7 @@ function vSerie(arg) {
 function vAufgaben() {
   const l = K.aufgaben(o()).filter(a => (!S.f.spiel || a.t.spiel === S.f.spiel)), tag = K.heute();
   return `<div class="pl-top"><h1>Zu erledigen</h1><select data-fi="spiel" aria-label="Spiel">${opt([['', 'Alle Spiele'], ...spiele()], S.f.spiel)}</select></div><p style="margin:0">Hier steht, was noch einzutragen oder nach einer Änderung nachzuziehen ist. Erledigtes hakst du beim Event ab.</p>
-  ${l.length ? `<div class="pl-liste">${l.map(a => `<button type="button" class="pl-z" data-a="geh" data-h="${a.t.art === 'reihe' ? '#serie-' + esc(a.t.id) : '#event-' + esc(a.t.eid)}"><span class="n">${esc(K.dKurz(a.datum).replace(/\.\d{4}$/, '.'))}</span><b>${esc(a.t.name)}</b><span class="muted">${esc(a.t.art === 'reihe' ? 'Serie, ' + K.rhythmus(a.t) : a.t.spiel)}${a.frist ? `<br>${a.frist < tag ? 'Anmeldefrist war am ' : 'Turnierprogramm bis '}${esc(K.dKurz(a.frist))}` : ''}</span><span class="pl-r">${a.fix ? pill('Datum festlegen', 'warn') : ''}${a.orte.map(x => pill(K.ORTE[x.ort] + (x.neu ? '' : ' nachziehen'), x.neu ? (x.ort === 'turnier' && a.frist && a.frist < tag ? 'bad' : 'warn') : 'bad')).join('')}</span></button>`).join('')}</div>` : '<div class="empty">Alles erledigt. Neue Aufgaben erscheinen, sobald ein Event auf „Fixiert“ steht oder sich etwas ändert.</div>'}`;
+  ${l.length ? `<div class="pl-liste">${l.map(a => `<button type="button" class="pl-z" data-a="geh" data-h="${a.t.art === 'reihe' ? '#serie-' + esc(a.t.id) : '#event-' + esc(a.t.eid)}"><span class="n">${esc(K.dKurz(a.datum).replace(/\.\d{4}$/, '.'))}</span><b>${esc(a.t.name)}</b><span class="muted">${esc(a.t.art === 'reihe' ? 'Serie, ' + K.rhythmus(a.t) : a.t.spiel)}${a.frist ? `<br>${a.frist < tag ? 'Anmeldefrist war am ' : 'Turnierprogramm bis '}${esc(K.dKurz(a.frist))}` : ''}</span><span class="pl-r">${a.fix ? pill('Datum festlegen', 'warn') : ''}${a.frag ? pill('Zusage erfragen', 'warn') : ''}${a.orte.map(x => pill(K.ORTE[x.ort] + (x.neu ? '' : ' nachziehen'), x.neu ? (x.ort === 'turnier' && a.frist && a.frist < tag ? 'bad' : 'warn') : 'bad')).join('')}</span></button>`).join('')}</div>` : '<div class="empty">Alles erledigt. Neue Aufgaben erscheinen, sobald ein Event auf „Fixiert“ steht oder sich etwas ändert.</div>'}`;
 }
 
 // ---------- Änderungen
@@ -183,16 +196,16 @@ function vEinst() {
   <section class="panel"><h2>Personen</h2><p class="muted" style="margin:0">„Immer informieren“ gilt für alle Spiele, zum Beispiel für die Person, die Homepage und Social Media macht. Die E-Mail-Adresse wird nur für „E-Mail vorbereiten“ gebraucht.</p>${p.length ? `<div class="tablebox"><table><thead><tr><th>Name</th><th>E-Mail</th><th>Immer informieren</th><th></th></tr></thead><tbody>${p.map(x => `<tr><td><input class="c" data-p="${esc(x.id)}" data-pf="name" value="${esc(x.name)}" aria-label="Name"></td><td><input class="c" type="email" data-p="${esc(x.id)}" data-pf="mail" value="${esc(x.mail || '')}" aria-label="E-Mail von ${esc(x.name)}"></td><td><input type="checkbox" data-p="${esc(x.id)}" data-pf="immer"${x.immer ? ' checked' : ''} aria-label="${esc(x.name)} immer informieren"></td><td><button type="button" class="sm danger" data-a="loeschperson" data-id="${esc(x.id)}">Entfernen</button></td></tr>`).join('')}</tbody></table></div>` : ''}<form data-f="person" class="row"><label class="pl-lab">Name<input name="name" required maxlength="40"></label><label class="pl-lab">E-Mail (freiwillig)<input name="mail" type="email"></label><button style="align-self:end">Person anlegen</button></form></section>
   <section class="panel"><h2>Spiele und Zuständige</h2><p class="muted" style="margin:0">Die Zuständigen sehen jede Änderung an ihrem Spiel, egal wer sie macht. Die Vorlaufzeit sagt, wie viele Tage vor einem einzelnen Event es im Turnierprogramm stehen soll.</p><div class="tablebox"><table><thead><tr><th>Spiel</th><th>Zuständig</th><th>Turnierprogramm</th><th>Vorlauf in Tagen</th></tr></thead><tbody>${K.liste(o().spiele).sort((a, b) => a.name.localeCompare(b.name, 'de')).map(s => `<tr><td><b>${esc(s.name)}</b></td><td><div class="pl-ck">${p.map(x => `<label><input type="checkbox" data-zust="${esc(s.id)}" value="${esc(x.id)}"${(s.zust || []).includes(x.id) ? ' checked' : ''}>${esc(x.name)}</label>`).join('') || '<span class="muted">Zuerst oben Personen anlegen</span>'}</div></td><td><input class="c" data-sp0="${esc(s.id)}" data-sf="soft" value="${esc(s.soft || '')}" aria-label="Turnierprogramm für ${esc(s.name)}"></td><td><input type="number" min="0" data-sp0="${esc(s.id)}" data-sf="vorlauf" value="${esc(s.vorlauf || 0)}" aria-label="Vorlauf für ${esc(s.name)}"></td></tr>`).join('')}</tbody></table></div><form data-f="spiel" class="row"><label class="pl-lab">Weiteres Spiel<input name="name" required maxlength="40"></label><button style="align-self:end">Spiel anlegen</button></form></section>
   <section class="panel"><h2>Schließtage</h2><p class="muted" style="margin:0">An diesen Tagen entfallen alle Serien von selbst.</p><div class="pl-ck">${K.liste(o().zu).filter(z => z.id >= tag).sort((a, b) => a.id.localeCompare(b.id)).map(z => `<span class="row" style="gap:6px">${pill(K.dKurz(z.id) + ' ' + (z.grund || ''))}<button type="button" class="sm" data-a="zuloesch" data-d="${esc(z.id)}">Entfernen</button></span>`).join('') || '<span class="muted">Noch keine eingetragen.</span>'}</div><form data-f="zu" class="row"><label class="pl-lab">Datum<input type="date" name="datum" min="${tag}" required></label><label class="pl-lab">Grund<input name="grund" placeholder="Feiertag"></label><button style="align-self:end">Schließtag eintragen</button></form></section>
-  <section class="panel"><h2>Weitere Geräte und Kollegen</h2>${S.prov.kind === 'dropbox' ? '<p style="margin:0">Mit dem Einladungscode verbindet sich ein anderes Gerät mit dem Planer, auch ein Handy. Er öffnet nur den Planer, keine Vorbestellungen und keine Kundendaten. Gib ihn nur an Mitarbeiter weiter.</p><div><button type="button" data-a="einladung">Einladungscode anzeigen</button></div>' : '<p style="margin:0">Im Testmodus bleiben die Daten nur in diesem Browser. Zum gemeinsamen Arbeiten den Planer mit der Dropbox verbinden.</p>'}<div class="row"><button type="button" data-a="sichern">Sicherung herunterladen</button><button type="button" class="danger" data-a="trennen">${S.prov.kind === 'dropbox' ? 'Dieses Gerät trennen' : 'Testmodus beenden'}</button></div></section><p class="muted">Version ${esc(APP_VERSION)}</p>`;
+  <section class="panel"><h2>Weitere Geräte und Sicherung</h2><p style="margin:0">${S.prov.kind === 'dropbox' ? 'Der Planer läuft auf jedem Gerät, auf dem die Vorbestellungen verbunden sind. Ein neues Gerät verbindest du in den Vorbestellungen unter „Einstellungen“ mit dem Einladungscode. Wer diesen Code hat, sieht auch die Vorbestellungen und Kundendaten.' : 'Im Testmodus bleiben die Daten nur in diesem Browser.'}</p><div class="row"><button type="button" data-a="sichern">Sicherung herunterladen</button>${S.prov.kind === 'dropbox' ? '' : '<button type="button" class="danger" data-a="trennen">Testmodus beenden</button>'}</div></section><p class="muted">Version ${esc(APP_VERSION)}</p>`;
 }
 const vHilfe = () => `<div class="pl-hilfe"><h1>Anleitung und FAQ</h1>${ANLEITUNG.map(([t, x], i) => `<details${i ? '' : ' open'}><summary>${esc(t)}</summary><div>${x}</div></details>`).join('')}<h2>Häufige Fragen</h2>${FAQ.map(([t, x]) => `<details><summary>${esc(t)}</summary><div>${x}</div></details>`).join('')}</div>`;
 
 // ---------- Start ohne Verbindung
 function vStart(fehler = '') {
   $('#nav').innerHTML = ''; $('#wer').hidden = $('#sync').hidden = true;
-  app.innerHTML = `<div class="pl-start"><h1>Event-Planer verbinden</h1>${fehler ? `<div class="note bad">${esc(fehler)}</div>` : ''}<form class="panel" data-f="code"><h2>Mit Einladungscode</h2><label class="pl-lab">Einladungscode für den Event-Planer<input name="code" required autocomplete="off" placeholder="EP1."></label><div><button class="pri">Verbinden</button></div></form>
-  <div class="panel"><h2>Nur ausprobieren</h2><p style="margin:0">Mit Beispielen, gespeichert nur in diesem Browser.</p><div><button type="button" data-a="test">Ausprobieren</button></div></div>
-  <details class="panel"><summary>Erste Einrichtung (einmalig, macht die Leitung)</summary><p>Der Planer bekommt einen eigenen Dropbox-Ordner. Damit sind seine Daten von den Vorbestellungen und Kundendaten getrennt.</p><ol><li><a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener">Dropbox-Entwicklerseite</a> öffnen, „Create app“ wählen.</li><li>„Scoped access“ und „App folder“ wählen, als Namen zum Beispiel „Hive-Event-Planer“.</li><li>Unter „Permissions“ diese drei anhaken und mit „Submit“ speichern: files.metadata.read, files.content.read, files.content.write.</li><li>Unter „Settings“ bei „Redirect URIs“ diese Adresse eintragen: <b>${esc(redirectUri())}</b></li><li>Dort den „App key“ kopieren und hier einfügen.</li></ol><form data-f="key" style="display:grid;gap:10px;margin-top:12px"><label class="pl-lab">App key<input name="key" required autocomplete="off"></label><div><button>Mit Dropbox verbinden</button></div></form></details></div>`;
+  const app0 = appZugang()?.appKey;
+  app.innerHTML = `<div class="pl-start"><h1>Event-Planer</h1>${fehler ? `<div class="note bad">${esc(fehler)}</div>` : ''}<div class="panel">${app0 ? '<h2>Noch einmal versuchen</h2><p style="margin:0">Der Planer verwendet den Zugang der Vorbestellungen auf diesem Gerät.</p><div class="row"><button type="button" class="pri" data-a="neuladen">Noch einmal versuchen</button><a href="./">Zu den Vorbestellungen</a></div>' : '<h2>Zuerst die Vorbestellungen verbinden</h2><p style="margin:0">Der Planer verwendet denselben Zugang wie die Vorbestellungen. Auf diesem Gerät ist die App noch nicht verbunden. Öffne sie, gib dort den Einladungscode ein und klick danach im Menü „Mehr“ auf „Event-Planer“.</p><div><a href="./">Vorbestellungen öffnen</a></div>'}</div>
+  ${app0 ? '' : '<div class="panel"><h2>Nur ausprobieren</h2><p style="margin:0">Mit Beispielen, gespeichert nur in diesem Browser.</p><div><button type="button" data-a="test">Ausprobieren</button></div></div>'}</div>`;
 }
 
 // ---------- Anzeigen
@@ -212,18 +225,21 @@ function zeig(oben) {
   const V = { termine: vTermine, aufgaben: vAufgaben, vorlagen: vVorlagen, aenderungen: vLog, abgleich: vAbgleich, einstellungen: vEinst, hilfe: vHilfe, event: vEvent, neu: vNeu, serie: vSerie, serieneu: vSerieNeu, vorlage: vVorlage };
   app.innerHTML = (V[a] || vTermine)(r); kopfzeile(); if (oben) scrollTo(0, 0); ladeBilder(); monatFeld();
 }
-const monatFeld = () => document.querySelectorAll('[data-nur=monat]').forEach(x => { x.hidden = x.closest('form').elements.art?.value !== 'monat'; });
+function monatFeld() {
+  document.querySelectorAll('[data-nur=monat]').forEach(x => { x.hidden = x.closest('form').elements.art?.value !== 'monat'; });
+  document.querySelectorAll('[data-nur=zusage]').forEach(x => { x.hidden = x.closest('form').elements.stand?.value !== K.RESERVIERT; });
+}
 // Neuer Stand von einem anderen Gerät: nicht neu zeichnen, solange jemand tippt, sonst wäre die Eingabe weg
 function stand() { kopfzeile(); if (S.chg === S.doc.chg + '|' + S.doc.ver) return; S.chg = S.doc.chg + '|' + S.doc.ver; if (S.dirty || $('.modal') || (app.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName))) { S.wartet = true; return; } const y = scrollY; zeig(); scrollTo(0, y); }
 
-// ---------- Bilder (eigene Dateien im Planer-Ordner)
+// ---------- Bilder (eigene Dateien im Ordner event-bilder)
 async function ladeBilder() { for (const im of app.querySelectorAll('[data-bild]')) { const p = im.dataset.bild; try { if (!S.urls[p]) S.urls[p] = URL.createObjectURL(await S.prov.readBin(p)); im.src = S.urls[p]; } catch { im.replaceWith(Object.assign(document.createElement('span'), { className: 'muted', textContent: 'Bild ist nicht abrufbar.' })); } } }
 // Hat ein Kollege den Eintrag inzwischen gelöscht, darf Speichern ihn nicht halb leer zurückholen
 function weg(c, id) { if (o()[c][id] && !o()[c][id].deleted) return false; toast('Dieser Eintrag wurde inzwischen gelöscht, deine Änderung wurde nicht gespeichert.', 6000); return true; }
 async function bildNeu(k, file) {
   if (!file || !braucheIch()) return; if (S.dirty) return toast('Bitte zuerst deine Eingaben speichern, dann das Bild wählen.'); const id = S.form?.id; if (!id) return;
   if (!/^image\/(jpeg|png)$/.test(file.type)) return toast('Bitte ein JPG oder PNG wählen.'); if (file.size > 20e6) return toast('Das Bild ist größer als 20 MB.');
-  try { const b = await createImageBitmap(file), pfad = await S.prov.writeBin(`bilder/${id}-${k}-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`, file), e = o().events[id], alt = e?.[k]?.pfad; if (weg('events', id)) return S.prov.remove?.(pfad.replace(/^\//, ''))?.catch(() => { });
+  try { const b = await createImageBitmap(file), pfad = await S.prov.writeBin(`${BILDER}/${id}-${k}-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`, file), e = o().events[id], alt = e?.[k]?.pfad; if (weg('events', id)) return S.prov.remove?.(pfad.replace(/^\//, ''))?.catch(() => { });
     const m = schreibe(d => K.setze(d, 'events', id, { [k]: { pfad: pfad.replace(/^\//, ''), w: b.width, h: b.height, zu: { name: e.name, datum: e.datum, beginn: e.beginn || '', geld: e.geld ?? '' } } }), { key: 'E:' + id, titel: e.name, text: `Bild für ${BILD[k][0]} abgelegt.`, spiele: [e.spiel], datum: e.datum }); if (alt) S.prov.remove?.(alt)?.catch(() => { }); if (!S.dirty && S.form?.id === id) zeig(); if (m) toast('Bild gespeichert'); }
   catch (x) { toast('Das Bild konnte nicht gespeichert werden: ' + (x.message || x), 5000); }
 }
@@ -247,6 +263,7 @@ const FORM = {
   neu(w, f) {
     const tage = [...new Set([...f.querySelectorAll('[name=tag]')].map(x => x.value).filter(Boolean))].sort(); if (!tage.length || !tage.every(K.istDatum)) return toast('Bitte ein gültiges Datum wählen.');
     if (w.bis && tage.length > 1) return toast('Ein Zeitraum geht nur mit einem einzigen Datum.'); if (falscherZeitraum({ ...w, datum: tage[0] })) return;
+    const res = !w.bis && !f._ok ? K.reservierungen(o(), tage) : []; if (res.length) return frage('An diesem Tag ist schon reserviert', res.map(e => `${K.dKurz(e.datum)}: ${e.name}${e.zusage ? ', wartet auf Zusage von ' + e.zusage : ''}`).join('. ') + '.', 'Trotzdem anlegen', () => { f._ok = true; f.requestSubmit(); });
     delete w.tag; if (w.anm === 'Webshop' && !w.orte.includes('webshop')) w.orte.push('webshop'); const ids = tage.map(() => K.neueId('e'));
     const m = schreibe(d => tage.forEach((t, i) => K.setze(d, 'events', ids[i], { ...w, datum: t, hp: '' })), { key: 'E:' + ids[0], titel: w.name, text: 'Neu angelegt für ' + (w.bis ? K.wann({ datum: tage[0], bis: w.bis }) : tage.map(K.dKurz).join(', ')) + `, Stand ${w.stand}.`, spiele: [w.spiel], datum: tage[0] }); S.dirty = false; location.hash = '#event-' + ids[0]; gespeichert(m);
   },
@@ -276,8 +293,6 @@ const FORM = {
   person(w) { S.doc.update(d => K.setze(d, 'personen', K.neueId('p'), { name: w.name, mail: w.mail, immer: false })); zeig(); },
   spiel(w) { if (spiele().some(s => s.toLowerCase() === w.name.toLowerCase())) return toast('Dieses Spiel gibt es schon.'); S.doc.update(d => K.setze(d, 'spiele', K.neueId('sp'), { name: w.name, soft: '', vorlauf: 0, zust: [] })); zeig(); },
   zu(w) { schreibe(d => K.setze(d, 'zu', w.datum, { grund: w.grund || 'Schließtag' }), { titel: 'Schließtag ' + K.wann(w), text: w.grund, spiele: spiele(), datum: w.datum }); zeig(); toast('Schließtag eingetragen'); },
-  async code(w) { const c = /EP1\./.test(w.code) ? parseInvite(w.code.replace(/EP1\./, 'VB1.')) : null; if (!c) return vStart(/VB1\./.test(w.code) ? 'Das ist der Code der Vorbestellungen. Der Event-Planer braucht seinen eigenen Code, er beginnt mit EP1.' : 'Dieser Code ist nicht vollständig. Bitte noch einmal ganz kopieren.'); await verbinde(c); },
-  async key(w) { if (fremd({ appKey: w.key })) return vStart('Das ist der App key der Vorbestellungen. Der Planer braucht eine eigene Dropbox-App, damit die Kundendaten getrennt bleiben.'); await startDropboxLogin(w.key); },
 };
 
 // ---------- Knöpfe
@@ -292,6 +307,7 @@ const AKT = {
   absagen(b) { const { id, d, g } = b.dataset; dialog(`<h2>${esc(o().serien[id].name)} am ${esc(K.dKurz(d))} absagen</h2><form data-f="weg" data-id="${esc(id)}" data-d="${esc(d)}" style="display:grid;gap:12px"><label class="pl-lab">Grund<input name="grund" value="${esc(g || '')}" placeholder="Zum Beispiel: anderes Event" maxlength="80"></label><div class="row"><button class="pri">Termin absagen</button><button type="button" data-a="zu">Abbrechen</button></div></form>`); },
   wiederda(b) { const { id, d } = b.dataset, s = o().serien[id], m = schreibe(x => K.setze(x, 'ausnahmen', id + '|' + d, { weg: '' }), { key: 'R:' + id, titel: s.name, text: `Findet am ${K.dKurz(d)} doch statt.`, spiele: [s.spiel], datum: d }); zeig(); gespeichert(m); },
   kopieevent(b) { location.hash = '#neu-k:' + b.dataset.id; },
+  gefragt(b) { const id = b.dataset.id, e = o().events[id]; if (weg('events', id)) return; schreibe(d => K.setze(d, 'events', id, { gefragt: K.heute() }), { key: 'E:' + id, titel: e.name, text: `Bei ${e.zusage || 'dem Hersteller'} wegen der Zusage nachgefragt.`, spiele: [e.spiel], datum: e.datum }); zeig(); toast(`Notiert. In ${K.FRAGTAGE} Tagen erinnert der Planer wieder.`, 4000); },
   alsvorlage(b) { const w = K.kopie(o().events[b.dataset.id]), id = K.neueId('v'); delete w.datum; delete w.stand; delete w.hp; S.doc.update(d => K.setze(d, 'vorlagen', id, w)); toast('Als Vorlage gespeichert'); location.hash = '#vorlage-' + id; },
   loeschevent(b) { const id = b.dataset.id, e = o().events[id]; frage(`${e.name} löschen?`, 'Das Event verschwindet aus dem Planer. Steht es schon irgendwo, setze lieber den Stand auf „Abgesagt“, dann erinnert der Planer an die Absage.', 'Löschen', () => { schreibe(d => { K.loesche(d, 'events', id); for (const h of K.liste(d.haken)) if (h.id.startsWith(`E:${id}~`)) K.loesche(d, 'haken', h.id); }, { titel: e.name + ', ' + K.wann(e), text: 'Aus dem Planer gelöscht.', spiele: [e.spiel], datum: e.datum }); S.dirty = false; location.hash = '#termine'; }); },
   loeschvorlage(b) { frage('Vorlage löschen?', 'Bereits angelegte Events bleiben.', 'Löschen', () => { S.doc.update(d => K.loesche(d, 'vorlagen', b.dataset.id)); S.dirty = false; location.hash = '#vorlagen'; }); },
@@ -303,15 +319,15 @@ const AKT = {
   gelesen() { S.doc.update(d => K.lies(d, K.ungelesen(d, ich()).map(l => l.id), ich())); zeig(); },
   bildweg(b) { const { id } = S.form, k = b.dataset.k, e = o().events[id], p = e?.[k]?.pfad; if (weg('events', id)) return; schreibe(d => K.setze(d, 'events', id, { [k]: null }), { key: 'E:' + id, titel: e.name, text: `Bild für ${BILD[k][0]} entfernt.`, spiele: [e.spiel], datum: e.datum }); zeig(); if (p) S.prov.remove?.(p)?.catch(() => { }); },
   bildlad(b) { const x = o().events[S.form.id], p = x[b.dataset.k].pfad; if (!S.urls[p]) return toast('Das Bild wird noch geladen.'); Object.assign(document.createElement('a'), { href: S.urls[p], download: `${x.datum} ${x.name} ${BILD[b.dataset.k][0]}.${p.split('.').pop()}`.replace(/[\\/:*?"<>|]/g, '') }).click(); },
-  einladung() { const c = makeInvite(S.cred).replace(/^VB1\./, 'EP1.'); dialog(`<h2>Einladungscode für den Event-Planer</h2><p style="margin:0">Am anderen Gerät diese Seite öffnen und den Code einfügen: ${esc(redirectUri())}</p><textarea rows="4" readonly>${esc(c)}</textarea><div class="row"><button type="button" class="pri" data-a="kopier" data-t="${esc(c)}">Kopieren</button><button type="button" data-a="zu">Schließen</button></div>`); },
   sichern() { const u = URL.createObjectURL(new Blob([JSON.stringify(o(), null, 1)], { type: 'application/json' })); Object.assign(document.createElement('a'), { href: u, download: `event-planer-${K.heute()}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
-  trennen() { const t = S.prov.kind !== 'dropbox', offen = !t && S.doc.dirty; frage(t ? 'Testmodus beenden?' : 'Dieses Gerät trennen?', t ? 'Die Beispieldaten in diesem Browser werden gelöscht.' : offen ? 'Achtung: Es gibt noch Änderungen, die nicht in der Dropbox gespeichert sind. Sie gehen dabei verloren.' : 'Die Daten bleiben in der Dropbox. Zum Verbinden brauchst du wieder den Einladungscode.', t ? 'Beenden' : 'Trennen', () => { for (const k of [CRED, TEST, ICH, 'ep.cache', 'vb.file:' + DATEI]) LS.del(k); S.doc = null; clearInterval(S.takt); location.hash = ''; location.reload(); }); },
+  trennen() { frage('Testmodus beenden?', 'Die Beispieldaten in diesem Browser werden gelöscht.', 'Beenden', () => { for (const k of [TEST, ICH, 'vb.file:' + DATEI]) LS.del(k); S.doc = null; clearInterval(S.takt); location.hash = ''; location.reload(); }); },
+  neuladen() { location.reload(); },
   async test() { LS.set(TEST, '1'); await oeffne(new LocalProvider(), true); },
 };
 FORM.weg = (w, f) => { const { id, d } = f.dataset, s = o().serien[id]; const m = schreibe(x => K.setze(x, 'ausnahmen', id + '|' + d, { weg: w.grund || 'abgesagt' }), { key: 'R:' + id, titel: s.name, text: `Am ${K.dKurz(d)} abgesagt${w.grund ? ': ' + w.grund : ''}.`, spiele: [s.spiel], datum: d }); zeig(); gespeichert(m); };
 function frage(t, x, k, fn) { dialog(`<h2>${esc(t)}</h2><p style="margin:0">${esc(x)}</p><div class="row"><button type="button" data-a="zu">Abbrechen</button><button type="button" class="danger" data-a="jafrage">${esc(k)}</button></div>`); AKT.jafrage = () => { zu(); fn(); }; }
 
-const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'einladung', 'sichern', 'trennen', 'test', 'jafrage']), FREI = new Set(['ichneu', 'code', 'key', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle']);
+const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
 document.addEventListener('click', e => { if (e.target.closest('#wer')) return werBistDu(); const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a; if (!OHNE.has(a) && !braucheIch()) return; if (S.dirty && ZEICHNET.has(a)) return toast('Bitte zuerst deine Eingaben speichern.'); AKT[a]?.(b); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') zu(); });
 document.addEventListener('submit', e => { const f = e.target; if (!f.dataset.f) return; e.preventDefault(); if (!FREI.has(f.dataset.f) && !braucheIch()) return; FORM[f.dataset.f]?.(lies(f), f); });
@@ -324,7 +340,7 @@ document.addEventListener('change', e => {
     const w = geaendert(lies(t.form), S.form.basis); if ('um' in d) S.umfang = t.value; else S.ab = t.value;
     neuMit(w);
   }
-  else if (t.name === 'art') monatFeld();
+  else if (t.name === 'art' || t.name === 'stand') monatFeld();
   else if (d.bildneu) bildNeu(d.bildneu, t.files[0]);
   else if (d.p || d.zust || d.sp0) {
     if (!braucheIch()) return zeig();
@@ -351,28 +367,24 @@ addEventListener('hashchange', () => {
 });
 addEventListener('beforeunload', e => { if (S.dirty && S.form) e.preventDefault(); });
 document.addEventListener('visibilitychange', () => { if (!S.doc) return; if (document.hidden) S.doc.saveCache(); else S.doc.sync(); });
+for (const n of ['pointerdown', 'keydown']) document.addEventListener(n, () => { if (S.doc && S.prov.kind === 'dropbox') { const w = pause(); sess('vb.act', String(Date.now())); if (w) kopfzeile(); } }, { passive: true, capture: true });
 addEventListener('online', () => S.doc?.sync());
 
 // ---------- Verbinden
-const fremd = c => { try { return JSON.parse(LS.get('vb.cred') || 'null')?.appKey === c.appKey; } catch { return false; } };
-// Der Planer darf nie in den Ordner mit den Kundendaten schreiben: Liegt dort die Datei der Vorbestellungen, wird abgebrochen
-async function pruefeOrdner(p) { const r = await p.call('https://api.dropboxapi.com/2/files/get_metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: '/vorbestellungen.json' }) }); if (r.ok) return false; const t = await r.text(); if (r.status === 409 && t.includes('not_found')) return true; throw new Error('Dropbox-Fehler ' + r.status + ': ' + t.slice(0, 200)); }
-async function verbinde(c) {
-  if (fremd(c)) return vStart('Das ist der Zugang der Vorbestellungen. Der Event-Planer braucht seinen eigenen.');
-  const p = new DropboxProvider(c);
-  try { if (!await pruefeOrdner(p)) return vStart('In diesem Dropbox-Ordner liegen die Vorbestellungen. Der Event-Planer braucht einen eigenen Ordner.'); } catch (e) { return vStart(e.offline ? 'Dropbox ist gerade nicht erreichbar. Bitte in ein paar Minuten noch einmal versuchen.' : e.message === 'auth' ? 'Dropbox erlaubt den Zugriff nicht. Bitte in der Dropbox-App unter „Permissions“ die drei Haken prüfen, „Submit“ drücken und danach hier noch einmal verbinden.' : 'Verbinden hat nicht geklappt: ' + (e.message || e)); }
-  LS.set(CRED, JSON.stringify(c)); LS.del(TEST); await oeffne(p);
-}
 async function oeffne(p, test) {
+  if (!test) pause();
   if (test) { const m = new Map(); p.writeBin = async (n, b) => { m.set(n, b); return n; }; p.readBin = async n => { if (!m.has(n)) throw new Error('weg'); return m.get(n); }; p.remove = async n => { m.delete(n); }; }
-  S.prov = p; S.cred = p.appKey ? { appKey: p.appKey, refreshToken: p.refreshToken } : null; const d = new SyncDoc(p, DATEI, null, test ? null : 'ep.cache'); await d.loadCache(); await d.sync();
-  if (!d.obj) { // Datei gibt es noch nicht (erste Einrichtung). Bei einem Fehler nichts anlegen, sonst entstünde ein leerer zweiter Stand
+  S.prov = p; const d = new SyncDoc(p, DATEI, null, test ? null : 'ep.cache'); await d.loadCache(); await d.sync();
+  if (!d.obj) { // Datei gibt es noch nicht (erster Aufruf). Bei einem Fehler nichts anlegen, sonst entstünde ein leerer zweiter Stand
     if (d.status !== 'ok') return vStart(d.status === 'offline' ? 'Dropbox ist gerade nicht erreichbar. Bitte noch einmal versuchen.' : 'Die Daten konnten nicht geladen werden: ' + (d.error || ''));
     d.obj = K.leer(); K.startwerte(d.obj); if (test) beispiele(d.obj); d.dirty = true; await d.sync();
   }
-  S.doc = d; if (K.liste(d.obj.log).some(l => l.t < Date.now() - 400 * 864e5)) d.update(x => K.aufraeumen(x));
+  S.doc = d; if (!test) { if (K.leute(structuredClone(d.obj), appLeute())) d.update(x => K.leute(x, appLeute())); }
+  if (K.liste(d.obj.log).some(l => l.t < Date.now() - 400 * 864e5)) d.update(x => K.aufraeumen(x));
   S.chg = d.chg + '|' + d.ver; d.on(stand); clearInterval(S.takt); S.takt = setInterval(() => { if (!document.hidden || S.doc.dirty) S.doc.sync(); }, 30000); zeig(true); if (!ich()) werBistDu();
 }
+// Mitarbeiterliste der Vorbestellungen: die App legt Kürzel und Namen dafür in diesem Browser ab (js/app.js, leuteMerken)
+const appLeute = () => { try { return JSON.parse(LS.get('vb.leute') || '[]'); } catch { return []; } };
 // Erfundene Beispiele für den Testmodus
 function beispiele(d) {
   const t = K.heute(), sa = n => { let x = K.plus(t, n); while (K.wtag(x) !== 6) x = K.plus(x, 1); return x; };
@@ -382,14 +394,16 @@ function beispiele(d) {
   K.setze(d, 'events', 'e-1', { ...b, name: 'Beispiel: Liga-Cup', spiel: 'Pokémon', datum: sa(20), beginn: '11:00', geld: '15', format: 'Standard', anm: 'Webshop', stand: 'Fixiert', orte: K.orteFuer('Webshop') });
   K.setze(d, 'events', 'e-2', { ...b, name: 'Beispiel: Prerelease', spiel: 'Magic: The Gathering', datum: sa(27), beginn: '18:30', geld: '35', format: 'Sealed', anm: 'Webshop', stand: 'Noch nicht genehmigt', orte: K.orteFuer('Webshop') });
   K.setze(d, 'events', 'e-3', { ...b, name: 'Beispiel: Sonderturnier', spiel: 'One Piece', datum: K.plus(t, 40), bis: K.plus(t, 110), beginn: '', geld: '7', format: 'Constructed', anm: 'Nein', stand: 'Platzhalter', orte: K.orteFuer('Nein') });
+  K.setze(d, 'events', 'e-4', { ...b, name: 'Beispiel: Herstellerturnier', spiel: 'One Piece', datum: sa(48), beginn: '', geld: '', format: 'Constructed', anm: 'Nein', stand: K.RESERVIERT, zusage: 'Hersteller X', orte: K.orteFuer('Nein') });
   for (const x of ['homepage', 'webshop']) K.hake(d, K.eventTermin({ id: 'e-1', ...d.events['e-1'] }), x, 'p-a');
   K.setze(d, 'events', 'e-1', { beginn: '12:00' }); K.melde(d, { key: 'E:e-1', wer: 'p-b', titel: 'Beispiel: Liga-Cup, ' + K.dKurz(sa(20)), was: [{ k: 'beginn', alt: '11:00', neu: '12:00' }], spiele: ['Pokémon'], datum: sa(20) });
 }
+// Zugang der Vorbestellungen auf diesem Gerät (wird hier nur gelesen, verbinden und trennen geht nur in der App)
+const appZugang = () => { try { return JSON.parse(LS.get('vb.cred') || 'null'); } catch { return null; } };
 async function los() {
-  $('#zurueck').hidden = !LS.get('vb.cred');
-  try { const c = await finishDropboxLogin(); if (c) return await verbinde(c); } catch (e) { return vStart(e.message); }
-  let c = null; try { c = JSON.parse(LS.get(CRED) || 'null'); } catch { }
-  if (c?.appKey) return oeffne(new DropboxProvider(c)); if (LS.get(TEST)) return oeffne(new LocalProvider(), true); vStart();
+  const c = appZugang(); $('#zurueck').hidden = !c;
+  if (LS.get('ep.cred')) { LS.del('ep.cred'); LS.del('ep.cache'); } // vb-v390 hatte noch eine eigene Verbindung
+  if (c?.appKey) return oeffne(new DropboxProvider(c)); if (c?.kind === 'local' || LS.get(TEST)) return oeffne(new LocalProvider(), true); vStart();
 }
 if ('serviceWorker' in navigator && location.protocol === 'https:' && location.hostname.endsWith('github.io')) navigator.serviceWorker.register('sw.js').catch(() => { });
 los();
