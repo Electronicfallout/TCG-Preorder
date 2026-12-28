@@ -131,27 +131,39 @@ async function loadCats(X, c) {
   return WS.cats;
 }
 
-// Leere Kategorien aus-, gefüllte wieder einblenden (js/webkat.js). Das Protokoll wird vor dem Schreiben gespeichert:
+// Leere Kategorien aus-, gefüllte wieder einblenden (js/webkat.js). Mehrere PCs laufen nebeneinander, darum zuerst das Protokoll
+// frisch aus der Dropbox, dann die Artikel, zuletzt die Kategorien. Das Protokoll wird vor dem Schreiben gespeichert:
 // Bricht etwas ab, weiß die App trotzdem, welche Kategorien sie selbst ausgeblendet hat. Wirft nie.
 async function syncCatHide(X, c, dry) {
-  const out = { hide: [], show: [], err: "" };
+  const out = { hide: [], show: [], err: "" }, stale = "Dropbox ist gerade nicht abgeglichen, nichts geändert";
   try {
-    const rows = await call(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id", "is_hidden"], limit: 2000 });
+    if (!await X.freshConfig()) throw new Error(stale);
+    const read = () => { const o = X.config()?.webshopCats || {}; return { hid: o.hid || [], keep: o.keep || [] }; }, old = read(), dom = [["is_published", "=", true]];
+    const pr = await call(X, c, "product.template", { domain: dom, fields: ["id", "public_categ_ids"], limit: 20000 });
+    const total = Number(await X.ewCall(c, "GET", "/search_count/product.template", { domain: dom }).catch(() => NaN)); // Zählung nur als Gegenprobe
+    if (pr.length < 200 || pr.length >= 20000 || total > pr.length + 5) throw new Error(`Artikel nicht vollständig lesbar (${pr.length})`); // sonst würden zu viele ausgeblendet
+    const cat = domain => call(X, c, "product.public.category", { domain, fields: ["id", "name", "parent_id", "is_hidden"], limit: 2000 });
+    const rows = await cat([]);
     if (!rows.length || rows.length >= 2000 || !("is_hidden" in rows[0])) throw new Error("Kategorien nicht vollständig lesbar");
-    const pr = await call(X, c, "product.template", { domain: [["is_published", "=", true]], fields: ["id", "public_categ_ids"], limit: 20000 });
-    if (pr.length < 200 || pr.length >= 20000) throw new Error(`Artikel nicht vollständig lesbar (${pr.length})`); // sonst würden zu viele ausgeblendet
-    const old = X.config()?.webshopCats || {}, cats = rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id), hidden: !!r.is_hidden }));
+    const cats = rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id), hidden: !!r.is_hidden }));
     const plan = planCatHide(cats, pr.map(p => (Array.isArray(p.public_categ_ids) ? p.public_categ_ids : []).map(idOf)), old);
     const nm = id => cats.find(k => k.id === id)?.name || "ID " + id; out.hide = plan.hide.map(nm); out.show = plan.show.map(nm);
     if (dry) return out;
     // Eingeblendete bleiben im Protokoll, bis etron es bestätigt hat (sonst blieben sie bei einem Fehler für immer weg)
-    const before = { hid: [...new Set([...plan.log.hid, ...plan.show])], keep: plan.log.keep };
-    if (JSON.stringify(before) !== JSON.stringify({ hid: old.hid || [], keep: old.keep || [] }) && !(await X.writeConfig("webshopCats", before))) throw new Error("Protokoll nicht gespeichert, nichts geändert");
+    const before = { hid: [...new Set([...plan.log.hid, ...plan.show])], keep: plan.log.keep }, save = v => X.writeConfig("webshopCats", v);
+    if (JSON.stringify(before) === JSON.stringify(old) && !plan.show.length) return out;
+    if (!await X.freshConfig()) throw new Error(stale);
+    if (JSON.stringify(read()) !== JSON.stringify(old)) { out.hide = []; out.show = []; return out; } // ein anderer PC war schneller
+    if (!(await save(before))) throw new Error("Protokoll nicht gespeichert, nichts geändert");
     const wr = (ids, v) => X.ewCall(c, "POST", "/call/product.public.category/write", null, { ids, args: [{ is_hidden: v }], kwargs: {} });
-    let done = false;
-    try { if (plan.hide.length) await wr(plan.hide, true); done = true; if (plan.show.length) await wr(plan.show, false); }
-    catch (e) { if (!done) await X.writeConfig("webshopCats", { hid: before.hid.filter(id => !plan.hide.includes(id)), keep: before.keep }); throw e; } // nicht ausgeblendet: gälte sonst als „von Hand eingeblendet“
-    if (plan.show.length) await X.writeConfig("webshopCats", plan.log);
+    if (plan.hide.length) {
+      try { await wr(plan.hide, true); }
+      catch (e) { // nur im Protokoll lassen, was wirklich ausgeblendet ist (der Rest gälte sonst als „von Hand eingeblendet“)
+        const real = new Set((await cat([["id", "in", plan.hide]])).filter(r => r.is_hidden).map(r => +r.id));
+        await save({ hid: before.hid.filter(id => !plan.hide.includes(id) || real.has(id)), keep: before.keep }); throw e;
+      }
+    }
+    if (plan.show.length) { await wr(plan.show, false); await save(plan.log); }
     if (plan.hide.length || plan.show.length) X.dlog("INFO", `Webshop-Kategorien ausgeblendet: ${out.hide.join(", ") || "-"}; eingeblendet: ${out.show.join(", ") || "-"}`);
   } catch (e) { out.err = String(e.message || e).slice(0, 160); X.dlog("WARN", "Webshop-Kategorien ausblenden: " + out.err); }
   return out;

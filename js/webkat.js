@@ -18,7 +18,7 @@ export function webRoots(cats) { const g = new Set(cats.filter(c => !c.parent &&
 
 // Was aus- und eingeblendet wird. cats [{id,name,parent,hidden}], prods = Kategorie-IDs je veröffentlichtem Artikel,
 // log = { hid: [von der App ausgeblendet], keep: [von Hand wieder eingeblendet] }
-// Von Hand ausgeblendete Kategorien (nicht in hid) fasst die App nie an.
+// Von Hand ausgeblendete Kategorien (nicht in hid) fasst die App nie an, von Hand eingeblendete (keep) bleiben immer sichtbar, Hauptgruppen auch.
 export function planCatHide(cats, prods, log = {}) {
   const by = new Map(cats.map(c => [c.id, c])), n = new Map(), hid = new Set((log.hid || []).filter(id => by.has(id))), keep = new Set((log.keep || []).filter(id => by.has(id)));
   for (const ids of prods) { const up = new Set(); for (let id of ids) while (id && by.has(id) && !up.has(id)) { up.add(id); id = by.get(id).parent; } for (const id of up) n.set(id, (n.get(id) || 0) + 1); }
@@ -26,8 +26,7 @@ export function planCatHide(cats, prods, log = {}) {
   for (const c of cats) {
     if (hid.has(c.id) && !c.hidden) { hid.delete(c.id); keep.add(c.id); } // jemand hat sie von Hand eingeblendet
     const p = by.get(c.parent), min = p && !p.parent && /^brettspiele$/i.test(String(p.name).trim()) && !/abverkauf/i.test(c.name) ? MIN_BRETT : 1, ok = (n.get(c.id) || 0) >= min;
-    if (ok) keep.delete(c.id);
-    if (!ok && !c.hidden && !keep.has(c.id)) { hide.push(c.id); hid.add(c.id); }
+    if (!ok && !c.hidden && !keep.has(c.id) && !(!p && isWebGroup(c.name))) { hide.push(c.id); hid.add(c.id); }
     else if (ok && c.hidden && hid.has(c.id)) { show.push(c.id); hid.delete(c.id); }
   }
   return { hide, show, log: { hid: [...hid], keep: [...keep] } };
