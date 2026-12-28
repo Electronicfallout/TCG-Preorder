@@ -14,6 +14,7 @@ import { renderAsmkorb } from './asmkorb.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
 import { ausPanel, bindAus, ausDaily, ausHtml, bindAusAsk } from './webshopaus.js';
 import { tcgPanel, bindTcg, tcgDaily, tcgForNew, tcgWordsWrite } from './tcg.js';
+import { webCatPath } from './webkat.js';
 import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew, stuckHtml, checkStuck } from './webshop.js';
 import { ART, HEO_URL, CG_ERR, cgParse, cgVkRows, cgLoad, bsParse, bsRowsAll, bsLoad, artBoosterName, artLoadLists, renderArtikel, artLink, artCountryCode, artMfrObj, artAutoOn, artAutoRun, artPubGuess, mktApp, artListSet } from './artikel.js';
 
@@ -1220,7 +1221,7 @@ const EW_ACTIONS = {
     else { auto.herst=await has("product.template","manufacturer_pref")?"manufacturer_pref":""; auto.pub=await has("product.template","public_categ_ids")?"public_categ_ids":""; }
     auto.disc=SI?("discount" in SI):await has("product.supplierinfo","discount");
     dlog("INFO",`etron-Felder: Herstellercode=${auto.herst||"?"}, verantwortlich=${auto.resp||"?"}, Onlineshop-Kategorie=${auto.pub||"?"}, Langtext=${auto.desc||"?"}, Rabatt=${auto.disc}`);
-    return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80),amount:Number(x.amount),price_include:x.price_include})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:ewStr(x.display_name,120)}))||null)?.sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
+    return { auto, sup:m(sup,x=>({id:x.id,name:ewStr(x.name,80)})), cat:m(cat,x=>({id:x.id,name:ewStr(x.complete_name||x.name,120)})), tax:m(tax,x=>({id:x.id,name:ewStr(x.name,80),amount:Number(x.amount),price_include:x.price_include})), pos:m(pos,x=>({id:x.id,name:ewStr(x.name,80)})), pub:(m(pub,x=>({id:x.id,name:webCatPath(ewStr(x.display_name,120))}))||null)?.filter(x=>x.name).sort((a,b)=>a.name.localeCompare(b.name,"de"))||null,
       err:[sup,cat,tax,pub].filter(r=>r&&r.err).map(r=>r.err).join(" · ") }; },
   // Lieferant korrigieren (Tommy, 29.11.): Einkaufszeilen des falschen Lieferanten seit Datum auf den richtigen umstellen; nichts löschen
   // Diagnose Artikelnummern (Tommy, 29.11.: per API angelegte Artikel bekommen keine Artikelnummer): Nummernkreise + Beispiele lesen
