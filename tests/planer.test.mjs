@@ -56,3 +56,7 @@ test('Abgleich erkennt ein im Planer angelegtes Event ohne Kalender-Nummer', () 
   const F = K.liesHomepage(JSON.stringify([{ id: 5, title: 'MTG Prerelease: Nauctis', start: '2027-01-29T18:30:00', visible: true }, { id: 6, title: 'MTG Booster Draft', start: '2027-01-29T18:30:00', visible: true }, { id: 7, title: 'x', start: 'kaputt' }]));
   const r = K.vergleiche(o, F, null, H); assert.deepEqual(r.erkannt, [{ eid: 'e', hp: '5' }]); assert.equal(r.funde.length, 0); assert.deepEqual(r.neu.map(f => f.hp), ['6']);
 });
+test('Webshop-Text enthält nie eine Uhrzeit, auch nicht aus dem Hinweis', () => {
+  const t = i => K.kopiertext(K.eventTermin({ id: 'x', name: 'A', spiel: 'Pokémon', datum: '2027-02-06', beginn: '11:00', einlass: '10:30', geld: '15', info: i }), true);
+  for (const i of ['Einlass ab 10:30', 'Deckbau um 19 Uhr', 'ab 10.30 Uhr']) assert.ok(!/Hinweis|Uhr|:30/.test(t(i)), i); assert.ok(/Hinweis: Decklistenpflicht/.test(t('Decklistenpflicht')));
+});

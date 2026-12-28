@@ -168,10 +168,12 @@ export function meldeText(o, l) {
 }
 
 // Angaben zum Einfügen in Homepage, Asana oder Turnierprogramm
+// ohneZeit = Webshop-Ticket: nie eine Uhrzeit, auch nicht aus einem Freitext (Tommy und Connie, 28.12.2026)
+const UHR = /\b\d{1,2}([:.]\d{2})?\s*(Uhr|h)\b|\b\d{1,2}:\d{2}\b/i;
 export function kopiertext(t, ohneZeit) {
   const z = [t.name, `Spiel: ${t.spiel}`];
   if (t.art === 'reihe') z.push('Termin: ' + rhythmus(t)); else z.push('Datum: ' + dKurz(t.datum));
-  for (const k of ['einlass', 'beginn', 'geld', 'format', 'preise', 'max', 'anm', 'info']) if (t[k] !== '' && t[k] != null && !(ohneZeit && (k === 'einlass' || k === 'beginn')) && !(k === 'anm' && t[k] === 'Nein')) z.push(`${FELDER[k]}: ${zeigWert(k, t[k])}`);
+  for (const k of ['einlass', 'beginn', 'geld', 'format', 'preise', 'max', 'anm', 'info']) if (t[k] !== '' && t[k] != null && !(ohneZeit && (k === 'einlass' || k === 'beginn' || UHR.test(String(t[k])))) && !(k === 'anm' && t[k] === 'Nein')) z.push(`${FELDER[k]}: ${zeigWert(k, t[k])}`);
   return z.join('\n');
 }
 // Kopie eines Events: Datum bleibt leer, Jahreszahlen im Namen fallen weg, Stand beginnt bei Platzhalter
