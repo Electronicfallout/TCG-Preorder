@@ -17,6 +17,8 @@
 //    Band auch aus „lagernd“ ein oranges „vorbestellbar“. Ist echte Ware da, wechselt der Artikel zurück auf „Vorbestellbar“.
 // Fremde Bänder (z. B. „Sale“) werden nie überschrieben. Es werden keine Kundendaten gelesen.
 
+import { webRoots, withGw, gwLost, planCatHide, MIN_BRETT } from "./webkat.js";
+
 export const RIB_CLASS = "vb-vorbestellbar";
 export const RIBBONS = {
   hand: { html: "Vorbestellbar", html_class: `${RIB_CLASS} vb-hand o_ribbon_left`, bg_color: "#fd7e14", text_color: "#ffffff" },
@@ -118,15 +120,50 @@ async function ribbons(X, c, create) {
 
 // Kategorien: gespeicherte IDs, sonst die Vorauswahl nach Namen (oberste Ebene)
 async function catIds(X, c, cfg) {
-  if (Array.isArray(cfg.cats)) return cfg.cats.map(x => +x.id).filter(Boolean);
+  WS.cats = null; // immer frisch: nach einem Umbau im Shop fehlten sonst Kategorien, und „vorbestellbar“ fiele weg
   const all = await loadCats(X, c);
-  return all.filter(k => !k.parent && DEFAULT_CATS.some(n => n.toLowerCase() === k.name.toLowerCase())).map(k => k.id);
+  return withGw(all, Array.isArray(cfg.cats) ? cfg.cats.map(x => +x.id).filter(Boolean) : webRoots(all).filter(k => DEFAULT_CATS.some(n => n.toLowerCase() === k.name.toLowerCase())).map(k => k.id));
 }
 async function loadCats(X, c) {
   if (WS.cats) return WS.cats;
   const rows = await call(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id", "display_name"], limit: 1000 });
   WS.cats = rows.map(r => ({ id: +r.id, name: String(r.name || ""), full: String(r.display_name || r.name || ""), parent: idOf(r.parent_id) })).sort((a, b) => a.full.localeCompare(b.full, "de"));
   return WS.cats;
+}
+
+// Leere Kategorien aus-, gefüllte wieder einblenden (js/webkat.js). Mehrere PCs laufen nebeneinander, darum zuerst das Protokoll
+// frisch aus der Dropbox, dann die Artikel, zuletzt die Kategorien. Das Protokoll wird vor dem Schreiben gespeichert:
+// Bricht etwas ab, weiß die App trotzdem, welche Kategorien sie selbst ausgeblendet hat. Wirft nie.
+async function syncCatHide(X, c, dry) {
+  const out = { hide: [], show: [], err: "" }, stale = "Dropbox ist gerade nicht abgeglichen, nichts geändert";
+  try {
+    if (!await X.freshConfig()) throw new Error(stale);
+    const read = () => { const o = X.config()?.webshopCats || {}; return { hid: o.hid || [], keep: o.keep || [], pend: o.pend || [] }; }, old = read(), dom = [["is_published", "=", true]];
+    const pr = await call(X, c, "product.template", { domain: dom, fields: ["id", "public_categ_ids"], limit: 20000 });
+    const total = Number(await X.ewCall(c, "GET", "/search_count/product.template", { domain: dom }).catch(() => NaN)); // Zählung nur als Gegenprobe
+    if (pr.length < 200 || pr.length >= 20000 || total > pr.length + 5) throw new Error(`Artikel nicht vollständig lesbar (${pr.length})`); // sonst würden zu viele ausgeblendet
+    const cat = domain => call(X, c, "product.public.category", { domain, fields: ["id", "name", "parent_id", "is_hidden"], limit: 2000 });
+    const rows = await cat([]);
+    if (!rows.length || rows.length >= 2000 || !("is_hidden" in rows[0])) throw new Error("Kategorien nicht vollständig lesbar");
+    const cats = rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id), hidden: !!r.is_hidden }));
+    const plan = planCatHide(cats, pr.map(p => (Array.isArray(p.public_categ_ids) ? p.public_categ_ids : []).map(idOf)), old);
+    const nm = id => cats.find(k => k.id === id)?.name || "ID " + id; out.hide = plan.hide.map(nm); out.show = plan.show.map(nm);
+    if (dry) return out;
+    if (!plan.hide.length && !plan.show.length && JSON.stringify(plan.log) === JSON.stringify(old)) return out;
+    if (!await X.freshConfig()) throw new Error(stale);
+    if (JSON.stringify(read()) !== JSON.stringify(old)) { out.hide = []; out.show = []; return out; } // ein anderer PC war schneller
+    const save = async v => { if (!(await X.writeConfig("webshopCats", v))) throw new Error("Protokoll nicht gespeichert"); };
+    const wr = (ids, v) => X.ewCall(c, "POST", "/call/product.public.category/write", null, { ids, args: [{ is_hidden: v }], kwargs: {} });
+    if (plan.hide.length || plan.show.length) {
+      // pend = gerade in Arbeit: Bricht es ab, entscheidet beim nächsten Lauf der echte Stand in etron
+      await save({ hid: [...new Set([...plan.log.hid, ...plan.show])], keep: plan.log.keep, pend: [...plan.hide, ...plan.show] });
+      if (plan.hide.length) await wr(plan.hide, true);
+      if (plan.show.length) await wr(plan.show, false);
+    }
+    await save(plan.log);
+    if (plan.hide.length || plan.show.length) X.dlog("INFO", `Webshop-Kategorien ausgeblendet: ${out.hide.join(", ") || "-"}; eingeblendet: ${out.show.join(", ") || "-"}`);
+  } catch (e) { out.err = String(e.message || e).slice(0, 160); X.dlog("WARN", "Webshop-Kategorien ausblenden: " + out.err); }
+  return out;
 }
 
 // Abgleich: dry = nur zählen und anzeigen
@@ -143,7 +180,7 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
     const ourIds = [rib.hand, rib.auto, rib.pre].filter(Boolean);
     const marked = ourIds.length ? await call(X, c, "product.template", { domain: ["&", ["active", "in", [true, false]], ["website_ribbon_id", "in", ourIds]], fields: F, limit: 5000 }) : [];
     // Sicherheitsnetz: Liste abgeschnitten oder keine Kategorie gefunden → nichts zurücknehmen (sonst würden alle „bestellt“-Artikel zurückgesetzt)
-    const noUndo = elig.length >= 5000 || (!cats.length && !Array.isArray(cfg.cats));
+    const noUndo = elig.length >= 5000 || gwLost(WS.cats || []) || (!cats.length && !Array.isArray(cfg.cats));
     if (noUndo) X.dlog("WARN", `Webshop: Zurücknehmen übersprungen (bestellt ${elig.length}, Kategorien ${cats.length})`);
     const plan = planRibbons(rib, hand, elig, marked, { noUndo });
     let done = 0, errs = [];
@@ -163,8 +200,9 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
         catch (e) { catErr = String(e.message || e).slice(0, 160); }
       }
     } catch (e) { catErr = "nicht lesbar: " + String(e.message || e).slice(0, 160); }
+    const hide = await syncCatHide(X, c, dry);
     X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}, Kategorien umsortiert ${catMoved}${catErr ? " (Fehler: " + catErr + ")" : ""}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
-    WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length, catMoved, catErr };
+    WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length, catMoved, catErr, hide };
     if (!dry && !errs.length) { lastRun(Date.now()); if (cfg.last !== today()) await X.writeConfig("webshop", { ...cfg, last: today() }); }
     return WS.res;
   } catch (e) { WS.err = String(e.message || e); X.dlog("WARN", "Webshop vorbestellbar: " + WS.err); return null; }
@@ -241,6 +279,7 @@ export function webshopPanel(X) {
   const res = r ? `<div class="note ${r.errs.length ? "bad" : ""}" style="margin-top:8px"><b>${r.dry ? "Vorschau" : "Abgleich"} ${esc(r.at)}</b>: ${r.n.hand} Artikel mit „Verkauf fortsetzen“/Vorbestellung, ${r.n.elig} ausverkauft + beim Händler bestellt in ${r.cats} Kategorien.<br>
       ${r.ops.length ? r.ops.map(o => `${r.dry ? "würde" : "✓"} ${esc(o.why)}: <b>${o.count}</b>`).join("<br>") : "Alles aktuell, nichts zu ändern."}
       <br>Webshop-Kategorien alphabetisch: ${r.catErr ? `<span class="bad">Fehler: ${esc(r.catErr)}</span>` : r.catMoved ? `${r.dry ? "würde" : "✓"} <b>${r.catMoved}</b> umsortieren` : "schon richtig sortiert"}
+      <br>Leere Kategorien: ${r.hide?.err ? `<span class="bad">Fehler: ${esc(r.hide.err)}</span>` : [r.hide?.hide.length && `${r.dry ? "würde" : "✓"} <b>${r.hide.hide.length}</b> ausblenden (${esc(r.hide.hide.join(", "))})`, r.hide?.show.length && `${r.dry ? "würde" : "✓"} <b>${r.hide.show.length}</b> wieder einblenden (${esc(r.hide.show.join(", "))})`].filter(Boolean).join(", ") || "nichts zu ändern"}
       ${r.n.foreign ? `<br>${r.n.foreign} Artikel haben ein anderes Band (z. B. „Sale“) und bleiben unverändert.` : ""}
       ${r.errs.length ? `<br>Fehler: ${r.errs.map(esc).join("<br>")}` : ""}</div>` : "";
   return `<div class="panel"><h2>Webshop: „vorbestellbar“</h2>
@@ -248,7 +287,7 @@ export function webshopPanel(X) {
     <ul class="muted"><li>Artikel mit „Nicht vorrätig: Verkauf fortsetzen“ (von Hand gesetzt) oder etron-Vorbestellartikel, in jeder Kategorie.
       Vorbestellartikel zeigen „vorbestellbar“, solange keine Ware zugebucht ist, auch wenn etron die bestellte Menge schon als verfügbar zählt.</li>
       <li>Artikel aus den Kategorien unten, die ausverkauft und beim Händler bestellt sind: Die App setzt „Verkauf fortsetzen“ selbst und nimmt es nach dem Wareneingang wieder weg.</li></ul>
-    <p class="muted">Außerdem sortiert der Abgleich die Webshop-Kategorien alphabetisch, jede Ebene für sich. Neue Kategorien sind spätestens am nächsten Tag richtig einsortiert.</p>
+    <p class="muted">Außerdem sortiert der Abgleich die Webshop-Kategorien alphabetisch, jede Ebene für sich. Neue Kategorien sind spätestens am nächsten Tag richtig einsortiert. Leere Kategorien blendet er aus und wieder ein, sobald ein Artikel darin steht (Brettspiel-Unterkategorien ab ${MIN_BRETT} Artikeln). Von Hand ausgeblendete bleiben ausgeblendet.</p>
     <p class="muted">Läuft automatisch beim Öffnen der App und dann stündlich, solange sie offen ist${cfg.last ? ` (zuletzt ${esc(cfg.last.split("-").reverse().join("."))})` : ""}. Kommt Ware rein, zeigt der Shop sofort grün „lagernd“ (Vorbestellartikel ab dem nächsten Abgleich in der Liste; auf der Produktseite zeigen Vorbestellartikel „vorbestellbar“, solange sie in etron als Vorbestellung markiert sind).</p>
     ${stuckHtml(X, { panel: true })}
     <div class="row" style="gap:6px;flex-wrap:wrap"><b>Kategorien:</b> ${catsHtml} ${add}</div>

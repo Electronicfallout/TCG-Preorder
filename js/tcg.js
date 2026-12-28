@@ -9,6 +9,8 @@
 // Es wird nur ergänzt, nie etwas entfernt. Ist die Artikelart nicht eindeutig, kommt nur die Hauptkategorie dazu
 // (Regel Tommy 22.12.: Kategorien nur, wenn 100 % sicher). Es werden keine Kundendaten gelesen.
 
+import { webRoots, gwTree } from "./webkat.js";
+
 export const KW = "webshop_search_keywords";
 const TYPES = ["Booster", "Displays", "Decks", "Boxen & Bundles", "Prerelease", "Zubehör"];
 // root: Name der obersten Webshop-Kategorie; name: Spiel im Artikelnamen; words: Suchbegriffe; types: Unterkategorien;
@@ -56,10 +58,10 @@ export function tcgType(name) {
 export function tcgCats(cats, ids = {}) {
   const kids = new Map(), byId = new Map(cats.map(c => [c.id, c])); for (const c of cats) { const p = c.parent || 0; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(c); }
   const family = root => { const fam = new Set([root]), st = [root]; while (st.length) for (const c of kids.get(st.pop()) || []) if (!fam.has(c.id)) { fam.add(c.id); st.push(c.id); } return fam; };
-  const Z = (kids.get(0) || []).filter(c => /^zubehör$/i.test(String(c.name).trim())), zub = Z.length === 1 ? family(Z[0].id) : new Set(); // allgemeines Zubehör
+  const top = webRoots(cats), Z = top.filter(c => /^zubehör$/i.test(String(c.name).trim())), zub = Z.length === 1 ? family(Z[0].id) : new Set(); // allgemeines Zubehör
   const out = {};
   for (const g of TCG) {
-    const R = (kids.get(0) || []).filter(c => g.root.test(String(c.name).trim())); if (R.length !== 1) continue; // nicht eindeutig → Spiel auslassen
+    const R = top.filter(c => g.root.test(String(c.name).trim())); if (R.length !== 1) continue; // nicht eindeutig → Spiel auslassen
     const root = R[0].id, fam = family(root);
     const sub = {}; for (const t of g.types || []) { const m = +ids[g.k]?.[t] || 0; const x = byId.get(m)?.parent === root ? byId.get(m) : (kids.get(root) || []).find(c => low(c.name).trim() === low(t)); if (x) sub[t] = x.id; }
     out[g.k] = { root, fam, sub, zub: g.acc ? zub : new Set() };
@@ -106,7 +108,7 @@ const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o
 export async function readCats(X, c) {
   const rows = await list(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id"], limit: 2000 });
   if (!rows.length || rows.length >= 2000) throw new Error("Webshop-Kategorien nicht vollständig lesbar");
-  return rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id) }));
+  return gwTree(rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id) })));
 }
 
 // Neuanlage: Kategorien und Suchbegriffe für einen neuen Artikel. Wirft nie, eine Anlage darf daran nicht scheitern.
