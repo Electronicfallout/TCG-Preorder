@@ -17,7 +17,7 @@
 //    Band auch aus „lagernd“ ein oranges „vorbestellbar“. Ist echte Ware da, wechselt der Artikel zurück auf „Vorbestellbar“.
 // Fremde Bänder (z. B. „Sale“) werden nie überschrieben. Es werden keine Kundendaten gelesen.
 
-import { webRoots, withGw, planCatHide, MIN_BRETT } from "./webkat.js";
+import { webRoots, withGw, gwLost, planCatHide, MIN_BRETT } from "./webkat.js";
 
 export const RIB_CLASS = "vb-vorbestellbar";
 export const RIBBONS = {
@@ -138,7 +138,7 @@ async function syncCatHide(X, c, dry) {
   const out = { hide: [], show: [], err: "" }, stale = "Dropbox ist gerade nicht abgeglichen, nichts geändert";
   try {
     if (!await X.freshConfig()) throw new Error(stale);
-    const read = () => { const o = X.config()?.webshopCats || {}; return { hid: o.hid || [], keep: o.keep || [] }; }, old = read(), dom = [["is_published", "=", true]];
+    const read = () => { const o = X.config()?.webshopCats || {}; return { hid: o.hid || [], keep: o.keep || [], pend: o.pend || [] }; }, old = read(), dom = [["is_published", "=", true]];
     const pr = await call(X, c, "product.template", { domain: dom, fields: ["id", "public_categ_ids"], limit: 20000 });
     const total = Number(await X.ewCall(c, "GET", "/search_count/product.template", { domain: dom }).catch(() => NaN)); // Zählung nur als Gegenprobe
     if (pr.length < 200 || pr.length >= 20000 || total > pr.length + 5) throw new Error(`Artikel nicht vollständig lesbar (${pr.length})`); // sonst würden zu viele ausgeblendet
@@ -149,21 +149,18 @@ async function syncCatHide(X, c, dry) {
     const plan = planCatHide(cats, pr.map(p => (Array.isArray(p.public_categ_ids) ? p.public_categ_ids : []).map(idOf)), old);
     const nm = id => cats.find(k => k.id === id)?.name || "ID " + id; out.hide = plan.hide.map(nm); out.show = plan.show.map(nm);
     if (dry) return out;
-    // Eingeblendete bleiben im Protokoll, bis etron es bestätigt hat (sonst blieben sie bei einem Fehler für immer weg)
-    const before = { hid: [...new Set([...plan.log.hid, ...plan.show])], keep: plan.log.keep }, save = v => X.writeConfig("webshopCats", v);
-    if (JSON.stringify(before) === JSON.stringify(old) && !plan.show.length) return out;
+    if (!plan.hide.length && !plan.show.length && JSON.stringify(plan.log) === JSON.stringify(old)) return out;
     if (!await X.freshConfig()) throw new Error(stale);
     if (JSON.stringify(read()) !== JSON.stringify(old)) { out.hide = []; out.show = []; return out; } // ein anderer PC war schneller
-    if (!(await save(before))) throw new Error("Protokoll nicht gespeichert, nichts geändert");
+    const save = async v => { if (!(await X.writeConfig("webshopCats", v))) throw new Error("Protokoll nicht gespeichert"); };
     const wr = (ids, v) => X.ewCall(c, "POST", "/call/product.public.category/write", null, { ids, args: [{ is_hidden: v }], kwargs: {} });
-    if (plan.hide.length) {
-      try { await wr(plan.hide, true); }
-      catch (e) { // nur im Protokoll lassen, was wirklich ausgeblendet ist (der Rest gälte sonst als „von Hand eingeblendet“)
-        const real = new Set((await cat([["id", "in", plan.hide]])).filter(r => r.is_hidden).map(r => +r.id));
-        await save({ hid: before.hid.filter(id => !plan.hide.includes(id) || real.has(id)), keep: before.keep }); throw e;
-      }
+    if (plan.hide.length || plan.show.length) {
+      // pend = gerade in Arbeit: Bricht es ab, entscheidet beim nächsten Lauf der echte Stand in etron
+      await save({ hid: [...new Set([...plan.log.hid, ...plan.show])], keep: plan.log.keep, pend: [...plan.hide, ...plan.show] });
+      if (plan.hide.length) await wr(plan.hide, true);
+      if (plan.show.length) await wr(plan.show, false);
     }
-    if (plan.show.length) { await wr(plan.show, false); await save(plan.log); }
+    await save(plan.log);
     if (plan.hide.length || plan.show.length) X.dlog("INFO", `Webshop-Kategorien ausgeblendet: ${out.hide.join(", ") || "-"}; eingeblendet: ${out.show.join(", ") || "-"}`);
   } catch (e) { out.err = String(e.message || e).slice(0, 160); X.dlog("WARN", "Webshop-Kategorien ausblenden: " + out.err); }
   return out;
@@ -183,7 +180,7 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
     const ourIds = [rib.hand, rib.auto, rib.pre].filter(Boolean);
     const marked = ourIds.length ? await call(X, c, "product.template", { domain: ["&", ["active", "in", [true, false]], ["website_ribbon_id", "in", ourIds]], fields: F, limit: 5000 }) : [];
     // Sicherheitsnetz: Liste abgeschnitten oder keine Kategorie gefunden → nichts zurücknehmen (sonst würden alle „bestellt“-Artikel zurückgesetzt)
-    const noUndo = elig.length >= 5000 || (!cats.length && !Array.isArray(cfg.cats));
+    const noUndo = elig.length >= 5000 || gwLost(WS.cats || []) || (!cats.length && !Array.isArray(cfg.cats));
     if (noUndo) X.dlog("WARN", `Webshop: Zurücknehmen übersprungen (bestellt ${elig.length}, Kategorien ${cats.length})`);
     const plan = planRibbons(rib, hand, elig, marked, { noUndo });
     let done = 0, errs = [];
