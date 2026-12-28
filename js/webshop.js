@@ -17,7 +17,7 @@
 //    Band auch aus „lagernd“ ein oranges „vorbestellbar“. Ist echte Ware da, wechselt der Artikel zurück auf „Vorbestellbar“.
 // Fremde Bänder (z. B. „Sale“) werden nie überschrieben. Es werden keine Kundendaten gelesen.
 
-import { webRoots, withGw, gwLost, planCatHide, MIN_BRETT } from "./webkat.js";
+import { webRoots, withGw, gwLost, pinGw, planCatHide, MIN_BRETT } from "./webkat.js";
 
 export const RIB_CLASS = "vb-vorbestellbar";
 export const RIBBONS = {
@@ -124,6 +124,18 @@ async function catIds(X, c, cfg) {
   const all = await loadCats(X, c);
   return withGw(all, Array.isArray(cfg.cats) ? cfg.cats.map(x => +x.id).filter(Boolean) : webRoots(all).filter(k => DEFAULT_CATS.some(n => n.toLowerCase() === k.name.toLowerCase())).map(k => k.id));
 }
+// Kategorien fest als IDs in der gemeinsamen Einstellung speichern (28.12.): Auch eine auf einem anderen PC noch offene ältere
+// App-Version richtet sich danach. Sie suchte sonst nur auf der obersten Ebene und nähme „vorbestellbar“ nach dem Umbau zurück.
+export async function pinCats(X, c) {
+  if (!await X.freshConfig()) return false;
+  const cfg = wsCfg(X); if (cfg.gw && Array.isArray(cfg.cats)) return true;
+  const ids = await catIds(X, c, cfg), all = WS.cats, pin = pinGw(all, ids); if (!ids.length || gwLost(all)) return false;
+  if (!await X.freshConfig()) return false;
+  const now = wsCfg(X); if (now.gw && Array.isArray(now.cats)) return true;
+  if (JSON.stringify(now.cats) !== JSON.stringify(cfg.cats)) return false; // gerade von Hand geändert: beim nächsten Mal
+  if (!await X.writeConfig("webshop", { ...now, cats: all.filter(k => pin.includes(k.id)).map(k => ({ id: k.id, full: k.full })), gw: 1 })) return false;
+  X.dlog("INFO", `Webshop: ${pin.length} Kategorien für „vorbestellbar“ fest gespeichert`); return true;
+}
 async function loadCats(X, c) {
   if (WS.cats) return WS.cats;
   const rows = await call(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id", "display_name"], limit: 1000 });
@@ -203,7 +215,7 @@ export async function syncWebshop(X, { dry = false, quiet = false } = {}) {
     const hide = await syncCatHide(X, c, dry);
     X.dlog(errs.length ? "WARN" : "INFO", `Webshop vorbestellbar ${dry ? "(Vorschau)" : ""}: ${JSON.stringify(plan.n)}, geschrieben ${done}, Kategorien umsortiert ${catMoved}${catErr ? " (Fehler: " + catErr + ")" : ""}${errs.length ? ", Fehler: " + errs.join(" | ") : ""}`);
     WS.res = { dry, at: new Date().toLocaleString("de-AT"), n: plan.n, ops: plan.ops.map(o => ({ why: o.why, count: o.ids.length, ids: o.ids.slice(0, 50) })), done, errs, cats: cats.length, catMoved, catErr, hide };
-    if (!dry && !errs.length) { lastRun(Date.now()); if (cfg.last !== today()) await X.writeConfig("webshop", { ...cfg, last: today() }); }
+    if (!dry && !errs.length) { lastRun(Date.now()); if (cfg.last !== today()) await X.writeConfig("webshop", { ...wsCfg(X), last: today() }); }
     return WS.res;
   } catch (e) { WS.err = String(e.message || e); X.dlog("WARN", "Webshop vorbestellbar: " + WS.err); return null; }
   finally { WS.busy = false; if (!quiet) X.rerender(); }
@@ -258,6 +270,7 @@ export function webshopDaily(X) {
   try {
     if (!X.etronOn()) return;
     // Stündlich (Tommy 23.12.): neue Artikel mit „Verkauf fortsetzen“ bekommen ihr Band spätestens nach einer Stunde
+    if (!(wsCfg(X).gw && Array.isArray(wsCfg(X).cats)) && !WS.busy && !WS.pin) { WS.pin = true; X.ewCfg().then(c => c?.key && pinCats(X, c)).then(ok => ok && X.rerender()).catch(e => X.dlog("WARN", "Webshop-Kategorien nicht gespeichert: " + String(e.message || e).slice(0, 160))).finally(() => { WS.pin = false; }); }
     const cfg = wsCfg(X); if (cfg.on && (cfg.last !== today() || Date.now() - lastRun() > 55 * 60000)) syncWebshop(X, { quiet: true });
     if (stuckCfg(X).day !== today()) checkStuck(X, { quiet: true });
   } catch (e) {}

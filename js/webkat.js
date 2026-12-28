@@ -26,6 +26,8 @@ export function gwTree(cats) {
 export const gwLost = cats => { const g = cats.find(c => !c.parent && low(c.name) === TT); return !!g && cats.some(c => c.parent === g.id && isGwSys(c.name)) && !cats.some(c => c.parent === g.id && low(c.name) === low(GW)); };
 // Zu „Games Workshop“ die Spielsysteme daneben dazunehmen (etron sucht sonst nur in den echten Unterkategorien)
 export function withGw(cats, ids) { const s = new Set(ids), was = new Map(cats.map(c => [c.id, c.parent])); for (const c of gwTree(cats)) if (c.parent !== was.get(c.id) && s.has(c.parent)) s.add(c.id); return [...s]; }
+// Dieselbe Auswahl, aber die Spielsysteme von „Games Workshop“ immer ausdrücklich dabei: gilt vor und nach dem Umhängen
+export function pinGw(cats, ids) { const s = new Set(ids), w = cats.filter(c => s.has(c.id) && low(c.name) === low(GW)).map(c => c.id); for (const c of gwTree(cats)) if (w.includes(c.parent)) s.add(c.id); return [...s]; }
 // Oberste Kategorien, als gäbe es die Gruppen nicht: cats [{id,name,parent}]
 export function webRoots(cats) { const g = new Set(cats.filter(c => !c.parent && isWebGroup(c.name)).map(c => c.id)); return cats.filter(c => !g.has(c.id) && (!c.parent || g.has(c.parent))); }
 
