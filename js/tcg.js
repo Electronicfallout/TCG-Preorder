@@ -100,12 +100,12 @@ export function tcgPubs(name, pubs, CT) {
 }
 
 // ---------- etron
-const TS = { busy: false, res: null, err: "", cache: null };
+export const TS = { busy: false, res: null, err: "", cache: null };
 export function tcgCfg(X) { return { on: true, last: "", words: {}, ids: {}, ...(X.config()?.tcg || {}) }; }
 const list = async (X, c, model, params) => X.ewList(await X.ewCall(c, "GET", "/search_read/" + model, params));
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
-async function readCats(X, c) {
+export async function readCats(X, c) {
   const rows = await list(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id"], limit: 2000 });
   if (!rows.length || rows.length >= 2000) throw new Error("Webshop-Kategorien nicht vollständig lesbar");
   return rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id) }));
@@ -193,7 +193,7 @@ export function tcgPanel(X) {
       ${r.errs.length ? `<br>Fehler: ${r.errs.map(esc).join("<br>")}` : ""}</div>` : "";
   return `<div class="panel"><h2>Webshop: Sammelkartenspiele</h2>
     <p class="muted">Damit Kunden alles finden, bekommt jeder Artikel die Suchbegriffe seines Spiels. Das passiert gleich beim Anlegen und einmal täglich für alle veröffentlichten Artikel. Artikel in einer Unterkategorie kommen zusätzlich in die Hauptkategorie, bei Magic und Yu-Gi-Oh! kommt die passende Unterkategorie dazu, wenn die Artikelart eindeutig im Namen steht. Zubehör mit „Magic: The Gathering“ oder „MTG“ im Namen steht im allgemeinen Zubehör und zusätzlich unter Magic / Zubehör.</p>
-    <p class="muted">Es wird nur ergänzt, nie etwas entfernt. Was von Hand in etron steht, bleibt. Einen Begriff hier zu löschen nimmt ihn nicht von vorhandenen Artikeln weg.${cfg.last ? ` Zuletzt abgeglichen: ${esc(cfg.last.split("-").reverse().join("."))}.` : ""}</p>
+    <p class="muted">Es wird nur ergänzt, nie etwas entfernt. Was von Hand in etron steht, bleibt. Einen Begriff hier zu löschen nimmt ihn nicht von vorhandenen Artikeln weg. Begriffe für andere Webshop-Kategorien trägst du unter <a href="#suchbegriffe">Suchbegriffe</a> ein.${cfg.last ? ` Zuletzt abgeglichen: ${esc(cfg.last.split("-").reverse().join("."))}.` : ""}</p>
     <div class="tablebox"><table><thead><tr><th>Spiel</th><th>Suchbegriffe (mit Komma getrennt)</th></tr></thead><tbody>${TCG.map(g => `<tr><td class="nowrap">${esc(g.n)}</td><td><input data-tcgw="${g.k}" value="${esc((Array.isArray(cfg.words[g.k]) ? cfg.words[g.k] : g.words).join(", "))}" style="width:100%;min-width:220px" ${ed ? "" : "disabled"}></td></tr>`).join("")}</tbody></table></div>
     <div class="row" style="margin-top:8px"><button id="tcg-dry" ${TS.busy ? "disabled" : ""}>Vorschau</button>${ed ? `<button id="tcg-run" class="pri" ${TS.busy ? "disabled" : ""}>Jetzt abgleichen</button>` : ""}
       <label class="row" style="gap:6px"><input type="checkbox" id="tcg-on" ${cfg.on ? "checked" : ""} ${ed ? "" : "disabled"}> automatisch (Neuanlage und täglich)</label>${TS.busy ? `<span class="muted">läuft …</span>` : ""}</div>

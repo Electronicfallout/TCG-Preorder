@@ -15,6 +15,7 @@ import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholun
 import { ausPanel, bindAus, ausDaily, ausHtml, bindAusAsk } from './webshopaus.js';
 import { tcgPanel, bindTcg, tcgDaily, tcgForNew, tcgWordsWrite } from './tcg.js';
 import { webCatPath } from './webkat.js';
+import { renderSuchwort, swDaily, swForNew } from './suchwort.js';
 import { webshopPanel, bindWebshop, webshopDaily, ribbonForNew, stuckHtml, checkStuck } from './webshop.js';
 import { ART, HEO_URL, CG_ERR, cgParse, cgVkRows, cgLoad, bsParse, bsRowsAll, bsLoad, artBoosterName, artLoadLists, renderArtikel, artLink, artCountryCode, artMfrObj, artAutoOn, artAutoRun, artPubGuess, mktApp, artListSet } from './artikel.js';
 
@@ -393,6 +394,7 @@ function renderNow(){
   else if (h==="monat") renderMonat(app, MO_CTX);
   else if (h==="cardmarket") renderCardmarket(app, CM_CTX);
   else if (h==="cmstock") renderStockana(app, SA_CTX);
+  else if (h==="suchbegriffe") renderSuchwort(app, SW_CTX);
   else if (h==="etkunden") renderEtKunden(app, EK_CTX);
   else if (h==="abholungen") renderAbholungen(app, AB_CTX);
   else if (h==="asmkorb"||h.startsWith("asmkorb-")) renderAsmkorb(app, AK_CTX, h.slice(8));
@@ -967,7 +969,9 @@ const WEB_CTX = { ...VK_CTX, config:()=>S.config,
   // vb-v381: nur einzelne Felder ändern (andere PCs) / vorher den aktuellen Dropbox-Stand holen
   patchConfig:(k,v)=>{ const o=S.doc?.obj?.config?.[k]; return write("config",k,v,o&&!o.deleted?"update":"set"); }, freshConfig:async()=>{ if(!S.doc) return false; await S.doc.sync(); return S.doc.status==="ok"||(S.doc.status==="syncing"&&Date.now()-S.doc.lastSync<60000); },
   writeConfig:(k,v)=>write("config",k,v,"set"), canEdit:()=>betaOk()||isAdmin(), rerender:()=>{ if(h0()==="einstellungen"||h0()==="produkte") render(); } };
-setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); if(S.config) tcgDaily(WEB_CTX); if(S.config) ausDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,10*60*1000); },15000);
+// Suchbegriffe je Webshop-Kategorie (js/suchwort.js, Tommy 28.12.)
+const SW_CTX = { ...WEB_CTX, provider:()=>S.provider, staffName:()=>staffName(), parseCsv:t=>parseCsv(t), rerender:()=>{ if(h0()==="suchbegriffe") render(); } };
+setTimeout(function wsTick(){ try{ if(S.config) webshopDaily(WEB_CTX); if(S.config) swDaily(SW_CTX); if(S.config) tcgDaily(WEB_CTX); if(S.config) ausDaily(WEB_CTX); }catch(e){} setTimeout(wsTick,10*60*1000); },15000);
 setTimeout(function abTick(){ try{ if(etronOn()&&!S.desktop&&h0()!=="abholungen") loadPickups(AB_CTX,true); else abBadge(AB_CTX); }catch(e){} setTimeout(abTick,30*60*1000); },8000);
 
 // ---------- etron in der Web-Version: über die Chrome-Erweiterung „TCG Vorbestellungen – etron-Verbindung“ (Ordner erweiterung/)
@@ -1463,7 +1467,8 @@ const EW_ACTIONS = {
     // Herstellercode: Herstellernummer, wenn der Lieferant eine angibt (Blackfire, Tommy 29.11.), sonst Lieferanten-Nr.
     if(fn(M.herst)&&!b.noHerst&&ewStr(b.mfr||b.supcode)) v[fn(M.herst)]=ewStr(b.mfr||b.supcode,60);
     /* vb-v378 (Tommy 23.12.): Sammelkartenspiele bekommen Hauptkategorie, Unterkategorie und Suchbegriffe gleich mit (js/tcg.js) */
-    let tcgMsg="", tcgW=""; { let P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); const T=await tcgForNew(WEB_CTX,c,name,P); if(fn(M.pub)&&T.pubs.length) v[fn(M.pub)]=[[6,0,T.pubs]]; tcgW=T.words; tcgMsg=fn(M.pub)?T.msg:""; }
+    let tcgMsg="", tcgW=""; { let P=String(b.pub??"").split(/[,\s]+/).map(id).filter(Boolean).slice(0,6); const T=await tcgForNew(WEB_CTX,c,name,P); if(fn(M.pub)&&T.pubs.length) v[fn(M.pub)]=[[6,0,T.pubs]]; tcgW=T.words; tcgMsg=fn(M.pub)?T.msg:"";
+      /* vb-v388 (Tommy 28.12.): dazu die bestätigten Suchbegriffe der Webshop-Kategorie (js/suchwort.js) */ const W=await swForNew(WEB_CTX,c,name,T.pubs,tcgW); tcgW=W.words; if(W.add.length) tcgMsg=(/Suchbegriffe: /.test(tcgMsg)?tcgMsg+", ":(tcgMsg?tcgMsg+" · ":"")+"Suchbegriffe: ")+W.add.join(", "); }
     if(b.publish&&fn(M.publ)) v[fn(M.publ)]=true;
     if(b.oos&&fn(M.oos)) v[fn(M.oos)]=true;
     if(ewStr(b.deName)&&fn(b.deField)) v[fn(b.deField)]=ewStr(b.deName,200);
