@@ -67,3 +67,15 @@ test('Event mit Zeitraum: nicht in der Tagesliste, nicht fehlend, erinnert ans D
   const F = K.liesHomepage(JSON.stringify([{ id: 1, title: 'x', start: '2027-01-30T10:00:00' }, { id: 1, title: 'x', start: '2027-05-30T10:00:00' }])); assert.equal(K.vergleiche(o, F, null, H).funde.length, 0);
   K.setze(o, 'events', 'n', { datum: '2027-03-06', bis: '' }); assert.deepEqual(K.aufgaben(o, '2027-03-01')[0].orte.map(x => x.ort), ['homepage']);
 });
+test('Abgleich verwechselt Events verschiedener Spiele nicht und bietet Zeitraum-Events nicht doppelt an', () => {
+  const o = K.leer(), b = { datum: '2027-01-29', stand: 'Fixiert', orte: ['homepage'], hp: '', geld: '' };
+  K.setze(o, 'events', 'p', { ...b, name: 'Pokémon Prerelease Glurak', spiel: 'Pokémon', beginn: '18:30' }); K.setze(o, 'events', 'm', { ...b, name: 'MTG Prerelease Nauctis', spiel: 'Magic: The Gathering', beginn: '18:30' });
+  K.setze(o, 'events', 'n', { ...b, name: 'One Piece Nike Turnier', spiel: 'One Piece', datum: '2027-01-20', bis: '2027-02-10', beginn: '', stand: 'Platzhalter' });
+  const r = K.vergleiche(o, K.liesHomepage(JSON.stringify([{ id: 5, title: 'MTG Prerelease: Nauctis', start: '2027-01-29T18:30:00' }, { id: 6, title: 'One Piece Nike Turnier', start: '2027-01-29T12:00:00' }])), null, H);
+  assert.deepEqual(r.erkannt, [{ eid: 'm', hp: '5' }]); assert.deepEqual(r.funde.map(x => [x.t.eid, x.art]), [['p', 'fehlt']]); assert.equal(r.neu.length, 0);
+});
+test('Webshop-Text: Schreibweisen von Uhrzeiten, aber keine Preise oder Dauern', () => {
+  const t = (n, i) => K.kopiertext(K.eventTermin({ id: 'x', name: n, spiel: 'Pokémon', datum: '2027-02-06', info: i }), true);
+  for (const i of ['Einlass 18.30', 'Start 18h30', 'Check-in 9.45']) assert.ok(!/Hinweis/.test(t('A', i)), i); for (const i of ['2 h Deckbau', 'Aufpreis € 7.50', 'Anmeldung bis 29.01.2027']) assert.ok(/Hinweis/.test(t('A', i)), i);
+  assert.ok(t('Cup 12-15 Uhr', '').startsWith('Cup\n'));
+});

@@ -174,7 +174,7 @@ function vAbgleich() {
   ${r.neu.length ? `<h2>Nur auf der Homepage</h2><p style="margin:0">Hake an, was als neues Event in den Planer soll.</p><form data-f="uebernehmen" class="panel"><div class="tablebox"><table><thead><tr><th>Übernehmen</th><th>Datum</th><th>Name</th><th>Beginn</th><th>Startgeld</th><th>Spiel</th></tr></thead><tbody>${r.neu.map((f, i) => `<tr><td><input type="checkbox" name="i" value="${i}"${S.wahl?.[wahlKey(f)]?.[0] ? ' checked' : ''} aria-label="${esc(f.name)} übernehmen"></td><td>${esc(K.dKurz(f.datum))}</td><td>${esc(f.name)}</td><td>${esc(f.beginn)}</td><td>${esc(K.euro(f.geld))}</td><td><select data-sp="${i}" aria-label="Spiel">${opt(spiele(), S.wahl?.[wahlKey(f)]?.[1] || rateSpiel(f.name))}</select></td></tr>`).join('')}</tbody></table></div><div class="row"><button class="pri">Ausgewählte in den Planer übernehmen</button></div></form>` : ''}
   ${r.zu.length ? `<h2>Schließtage von der Homepage</h2><div class="panel"><span>${r.zu.map(f => esc(K.dKurz(f.datum))).join(', ')}</span><div><button type="button" data-a="zuweg">Als Schließtage übernehmen</button></div></div>` : ''}` : ''}`;
 }
-function rateSpiel(n) { const R = [[/pok[eé]mon|pkmn/i, 'Pokémon'], [/yu-?gi|ygo/i, 'Yu-Gi-Oh!'], [/one ?piece/i, 'One Piece'], [/riftbound/i, 'Riftbound'], [/flesh/i, 'Flesh and Blood'], [/lorcana/i, 'Lorcana'], [/magic|mtg/i, 'Magic: The Gathering']]; const s = R.find(([r]) => r.test(n))?.[1]; return spiele().includes(s) ? s : 'Sonstiges'; }
+const rateSpiel = n => spiele().includes(K.spielVon(n)) ? K.spielVon(n) : 'Sonstiges';
 
 // ---------- Einstellungen
 function vEinst() {
@@ -335,10 +335,14 @@ document.addEventListener('change', e => {
   }
 });
 // Serienformular mit anderem Umfang oder Tag neu zeichnen, schon Eingetipptes bleibt
-function neuMit(w) { zeig(); const f = $('[data-f=serie]'); for (const [k, v] of Object.entries(w)) if (f?.elements[k]) { f.elements[k].value = v; S.dirty = true; } }
+function neuMit(w) {
+  const alt = $('[data-f=stamm]'), st = alt && Object.keys(geaendert(lies(alt), S.form.stamm)).length ? [...alt.elements].map(e => [e.value, e.checked]) : null;
+  zeig(); const f = $('[data-f=serie]'); for (const [k, v] of Object.entries(w)) if (f?.elements[k]) { f.elements[k].value = v; S.dirty = true; }
+  if (st) { [...$('[data-f=stamm]').elements].forEach((e, i) => { if (e.type === 'checkbox') e.checked = st[i][1]; else e.value = st[i][0]; }); S.dirty = true; }
+}
 // Das Datumsfeld meldet beim Tippen schon halbe Eingaben, deshalb erst beim Verlassen übernehmen
 document.addEventListener('focusout', e => { const t = e.target; if (!('ab' in (t.dataset || {})) || t.tagName !== 'INPUT' || t.value === S.ab || !K.istDatum(t.value) || t.value < K.heute()) return;
-  const w = geaendert(lies(t.form), S.form.basis), ziel = e.relatedTarget?.name, knopf = e.relatedTarget?.closest?.('button,a'); S.ab = t.value; if (knopf) return; neuMit(w); if (ziel) $('[data-f=serie]')?.elements[ziel]?.focus?.(); });
+  const w = geaendert(lies(t.form), S.form.basis), ziel = e.relatedTarget?.name, form = e.relatedTarget?.form?.dataset.f, knopf = e.relatedTarget?.closest?.('button,a'); S.ab = t.value; if (knopf) return; neuMit(w); if (ziel && form) $(`[data-f=${form}]`)?.elements[ziel]?.focus?.(); });
 document.addEventListener('focusout', () => setTimeout(() => { if (S.wartet && !S.dirty) { S.chg = ''; stand(); } }, 100));
 let vorher = location.hash;
 addEventListener('hashchange', () => {
@@ -356,7 +360,7 @@ async function pruefeOrdner(p) { const r = await p.call('https://api.dropboxapi.
 async function verbinde(c) {
   if (fremd(c)) return vStart('Das ist der Zugang der Vorbestellungen. Der Event-Planer braucht seinen eigenen.');
   const p = new DropboxProvider(c);
-  try { if (!await pruefeOrdner(p)) return vStart('In diesem Dropbox-Ordner liegen die Vorbestellungen. Der Event-Planer braucht einen eigenen Ordner.'); } catch (e) { return vStart(e.offline ? 'Dropbox ist gerade nicht erreichbar. Bitte in ein paar Minuten noch einmal versuchen.' : 'Verbinden hat nicht geklappt: ' + (e.message || e)); }
+  try { if (!await pruefeOrdner(p)) return vStart('In diesem Dropbox-Ordner liegen die Vorbestellungen. Der Event-Planer braucht einen eigenen Ordner.'); } catch (e) { return vStart(e.offline ? 'Dropbox ist gerade nicht erreichbar. Bitte in ein paar Minuten noch einmal versuchen.' : e.message === 'auth' ? 'Dropbox erlaubt den Zugriff nicht. Bitte in der Dropbox-App unter „Permissions“ die drei Haken prüfen, „Submit“ drücken und danach hier noch einmal verbinden.' : 'Verbinden hat nicht geklappt: ' + (e.message || e)); }
   LS.set(CRED, JSON.stringify(c)); LS.del(TEST); await oeffne(p);
 }
 async function oeffne(p, test) {

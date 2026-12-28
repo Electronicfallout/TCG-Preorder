@@ -175,11 +175,11 @@ export function meldeText(o, l) {
 
 // Angaben zum Einfügen in Homepage, Asana oder Turnierprogramm
 // ohneZeit = Webshop-Ticket: nie eine Uhrzeit, auch nicht aus einem Freitext (Tommy und Connie, 28.12.2026)
-const UHR = /\b\d{1,2}([:.]\d{2})?\s*(Uhr|h)\b|\b\d{1,2}:\d{2}\b/i;
+const UHR = /\b\d{1,2}([:.]\d{2})?\s*Uhr\b|\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*h\s*\d{2}\b/i, UHRPUNKT = /(?<!€\s*)\b([01]?\d|2[0-3])\.[0-5]\d\b(?!\.|\s*€)/;
 export function kopiertext(t, ohneZeit) {
-  const z = [t.name, `Spiel: ${t.spiel}`];
+  const z = [ohneZeit ? String(t.name).replace(/\s*(\bab\s+|\bum\s+)?\b\d{1,2}([:.]\d{2})?(\s*[-–]\s*\d{1,2}([:.]\d{2})?)?\s*Uhr\b/gi, '').trim() : t.name, `Spiel: ${t.spiel}`];
   if (t.art === 'reihe') z.push('Termin: ' + rhythmus(t)); else z.push('Datum: ' + (terminOffen(t) ? `noch offen, zwischen ${dKurz(t.datum)} und ${dKurz(t.bis)}` : dKurz(t.datum)));
-  for (const k of ['einlass', 'beginn', 'geld', 'format', 'preise', 'max', 'anm', 'info']) if (t[k] !== '' && t[k] != null && !(ohneZeit && (k === 'einlass' || k === 'beginn' || UHR.test(String(t[k])))) && !(k === 'anm' && t[k] === 'Nein')) z.push(`${FELDER[k]}: ${zeigWert(k, t[k])}`);
+  for (const k of ['einlass', 'beginn', 'geld', 'format', 'preise', 'max', 'anm', 'info']) if (t[k] !== '' && t[k] != null && !(ohneZeit && (k === 'einlass' || k === 'beginn' || UHR.test(String(t[k])) || (k === 'info' && UHRPUNKT.test(String(t[k]))))) && !(k === 'anm' && t[k] === 'Nein')) z.push(`${FELDER[k]}: ${zeigWert(k, t[k])}`);
   return z.join('\n');
 }
 // Kopie eines Events: Datum bleibt leer, Jahreszahlen im Namen fallen weg, Stand beginnt bei Platzhalter
@@ -192,12 +192,22 @@ export function liesHomepage(roh) {
   if (!Array.isArray(j) || (j.length && (!j[0]?.start || !('id' in j[0])))) throw new Error('Diese Daten sind kein Kalender von der Homepage.');
   return j.filter(e => istDatum(String(e?.start).slice(0, 10))).map(e => { const tx = text(e.excerpt), m = tx.match(/Startgeld\s*:?\s*€\s*(\d+(?:[.,]\d+)?)(\s*(?:[-–]|bis)\s*€?\s*\d)?/i); return { hp: String(e.id), datum: String(e.start).slice(0, 10), beginn: String(e.start).slice(11, 16), name: text(e.title), weg: e.visible === false, geld: m && !m[2] ? m[1].replace(',', '.') : '', link: /^https:\/\/(www\.)?hivegames\.at\//.test(e.permalink || '') ? e.permalink : '' }; });
 }
-// Ein im Planer angelegtes Event hat noch keine Kalender-Nummer: gleicher Tag und gemeinsame Wörter im Namen, bei Gleichstand gleicher Beginn
+const SPIELWORT = [[/pok[eé]mon|pkmn/i, 'Pokémon'], [/yu-?gi|ygo/i, 'Yu-Gi-Oh!'], [/one ?piece/i, 'One Piece'], [/riftbound/i, 'Riftbound'], [/flesh/i, 'Flesh and Blood'], [/lorcana/i, 'Lorcana'], [/magic|mtg/i, 'Magic: The Gathering']];
+export const spielVon = name => SPIELWORT.find(([r]) => r.test(name))?.[1] || '';
+// Ein im Planer angelegtes Event hat noch keine Kalender-Nummer. Zugeordnet wird nur, was eindeutig passt: gleicher Tag, kein anderes Spiel
+// und gleicher Name, zwei gemeinsame Wörter oder ein gemeinsames Wort bei gleichem Beginn. Die besten Paare zuerst.
 const FUELL = new Set(['turnier', 'event', 'tcg', 'mtg', 'the', 'und', 'der', 'die', 'das', 'magic', 'gathering', 'pokémon', 'piece', 'one', 'oh', 'yu', 'gi', 'ygo', 'riftbound', 'lorcana', 'flesh', 'and', 'blood']);
 const woerter = n => new Set(String(n || '').toLowerCase().split(/[^\p{L}\d]+/u).filter(w => w.length > 2 && !FUELL.has(w) && !/^20\d\d$/.test(w)));
-function gleichesEvent(t, l) {
-  const w = woerter(t.name), k = l.filter(f => f.datum === t.datum).map(f => ({ f, n: [...woerter(f.name)].filter(x => w.has(x)).length + (f.name.toLowerCase() === String(t.name).toLowerCase() ? 9 : 0), z: f.beginn === t.beginn })).filter(x => x.n).sort((a, b) => b.n - a.n || b.z - a.z);
-  return k[0]?.f;
+function passtNamen(t, f) {
+  const sp = spielVon(f.name); if (sp && t.spiel !== 'Sonstiges' && sp !== t.spiel) return 0;
+  const w = woerter(t.name), n = [...woerter(f.name)].filter(x => w.has(x)).length, z = !!t.beginn && f.beginn === t.beginn;
+  if (String(f.name).toLowerCase() === String(t.name).toLowerCase()) return 20 + z; return n > 1 || (n && z) ? n * 2 + z : 0;
+}
+function paare(T, F) {
+  const l = [], m = new Map(), weg = new Set();
+  for (const t of T) for (const f of F) if (f.datum === t.datum) { const n = passtNamen(t, f); if (n) l.push({ t, f, n }); }
+  for (const { t, f } of l.sort((a, b) => b.n - a.n)) if (!m.has(t) && !weg.has(f)) { m.set(t, f); weg.add(f); }
+  return m;
 }
 export const istZu = f => /geschlossen/i.test(f.name);
 // bereiche: eingefügte Zeiträume [von, bis]; Termine in einer Lücke dazwischen gelten nicht als fehlend
@@ -206,8 +216,9 @@ export function vergleiche(o, feed, bereiche, tag = heute()) {
   const tage = F.map(f => f.datum).sort(), von = tage[0], bis = tage[tage.length - 1], T = termine(o, von, bis).filter(t => !bereiche || bereiche.some(([a, z]) => t.datum >= a && t.datum <= z)), benutzt = new Set(), erkannt = []; let gleich = 0;
   const nummern = new Set(T.map(t => String(t.hp || '')).filter(Boolean));
   const F2 = F.filter(f => !istZu(f)), zu = F.filter(istZu).filter(f => !lebt(o.zu?.[f.datum]));
+  const ohneNr = paare(T.filter(t => t.art === 'event' && !t.hp), F2.filter(f => !nummern.has(f.hp)));
   for (const t of T) {
-    const passt = F2.filter(f => t.hp && f.hp === String(t.hp) && f.datum === t.datum && !benutzt.has(f)), f = passt.find(x => x.beginn === t.beginn) || passt[0] || (t.art === 'event' && !t.hp ? gleichesEvent(t, F2.filter(f => !benutzt.has(f) && !nummern.has(f.hp))) : undefined);
+    const passt = F2.filter(f => t.hp && f.hp === String(t.hp) && f.datum === t.datum && !benutzt.has(f)), f = passt.find(x => x.beginn === t.beginn) || passt[0] || ohneNr.get(t);
     if (f && !t.hp) erkannt.push({ eid: t.eid, hp: f.hp });
     if (f) benutzt.add(f);
     const an = aktiv(t), dort = f && !f.weg;
@@ -220,7 +231,9 @@ export function vergleiche(o, feed, bereiche, tag = heute()) {
     if (t.geld !== '' && f.geld !== '' && +t.geld !== +f.geld) d.push(`Startgeld auf der Homepage ${euro(f.geld)}, im Planer ${euro(t.geld)}`);
     if (d.length) out.push({ t, f, art: 'anders', text: d.join('. ') + '.' }); else gleich++;
   }
-  return { funde: out, von, bis, gleich, erkannt, neu: F2.filter(f => !benutzt.has(f) && !f.weg), zu,
+  // Events mit Zeitraum stehen nicht in T: ihr Eintrag auf der Homepage soll trotzdem nicht als neues Event angeboten werden
+  const off = offene(o, von, bis), istOffen = f => off.some(t => f.datum >= t.datum && f.datum <= t.bis && (t.hp ? String(t.hp) === f.hp : passtNamen(t, f)));
+  return { funde: out, von, bis, gleich, erkannt, neu: F2.filter(f => !benutzt.has(f) && !f.weg && !istOffen(f)), zu,
     // Tage, an denen auf der Homepage alles abgesagt ist: vermutlich Schließtage
     zuTage: [...new Set(out.filter(x => x.art === 'abgesagt').map(x => x.t.datum))].filter(d => !F2.some(f => f.datum === d && !f.weg)) };
 }
