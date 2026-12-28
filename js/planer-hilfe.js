@@ -1,24 +1,24 @@
 // Event-Planer: Anleitung und FAQ. Jeder Eintrag ist [Überschrift, HTML]. Beschriftungen müssen zu planer.js passen.
 export const ANLEITUNG = [
   ['In fünf Minuten startklar', `<ol>
-    <li>Wähle oben rechts deinen Namen. Das merkt sich dieses Gerät.</li>
+    <li>Öffne in den Vorbestellungen das Menü „Mehr“ und klick auf „Event-Planer“. Oben rechts steht dein Name, so wie du in der App angemeldet bist.</li>
     <li>Unter <a href="#termine">Termine</a> siehst du alles, was ansteht: wiederkehrende Turniere und einzelne Events.</li>
     <li>Klick einen Termin an, um ihn anzusehen oder zu ändern, und drück „Speichern“.</li>
     <li>Alle Zuständigen sehen deine Änderung unter <a href="#aenderungen">Änderungen</a>.</li>
     <li>Unter <a href="#aufgaben">Zu erledigen</a> steht, was auf Homepage, Asana, Webshop und in den Turnierprogrammen noch einzutragen ist.</li></ol>
     <p><b>Die wichtigste Regel:</b> Jede Änderung zuerst hier eintragen, dann erst an den anderen Stellen nachziehen.</p>`],
   ['Einmalig einrichten', `<ol>
-    <li>Unter <a href="#einstellungen">Einstellungen</a> alle Personen anlegen, die mit Events zu tun haben.</li>
+    <li>Unter <a href="#einstellungen">Einstellungen</a> die Personen prüfen. Die Mitarbeiter aus den Vorbestellungen sind schon da, weitere kannst du anlegen.</li>
     <li>Bei „Immer informieren“ die Person anhaken, die jede Änderung wissen muss, zum Beispiel für Homepage und Social Media.</li>
     <li>Bei jedem Spiel die Zuständigen anhaken. Es können auch mehrere sein.</li>
     <li>Schließtage eintragen. An diesen Tagen entfallen alle Serien von selbst.</li>
-    <li>Den Einladungscode anzeigen und auf den anderen Geräten eingeben. Danach wählt dort jeder den eigenen Namen.</li></ol>`],
+    </ol><p>Eine eigene Anmeldung braucht der Planer nicht. Er läuft überall, wo die Vorbestellungen verbunden sind.</p>`],
   ['Ein neues Event anlegen', `<ol>
     <li>Unter „Termine“ auf <a href="#neu">Neues Event</a> klicken und eine Vorlage wählen, zum Beispiel „Prerelease“. Uhrzeit, Startgeld und Format sind dann ausgefüllt.</li>
     <li>Name und Datum eintragen. Findet dasselbe Event öfter statt, mit „Weiteres Datum mit denselben Angaben“ gleich alle Tage eintragen.</li>
-    <li>Den Stand wählen: „Platzhalter“ für eine Idee, „Noch nicht genehmigt“, solange die Zusage fehlt, und „Fixiert“, wenn es sicher stattfindet.</li>
+    <li>Den Stand wählen: „Platzhalter“ für eine Idee, „Noch nicht genehmigt“, solange intern das OK fehlt, „Reserviert, wartet auf Zusage“, wenn der Tag fix ist und nur noch der Hersteller zusagen muss, und „Fixiert“, wenn es sicher stattfindet.</li>
     <li>Auf „Event anlegen“ drücken.</li></ol>
-    <p>Erst mit dem Stand „Fixiert“ erscheint das Event unter „Zu erledigen“.</p>`],
+    <p>Einzutragen ist ein Event erst mit dem Stand „Fixiert“. Dann erscheint es mit allen Orten unter „Zu erledigen“.</p>`],
   ['Ein Event ändern oder absagen', `<p>Event anklicken, Feld ändern, „Speichern“. Danach siehst du, wer informiert wird. War das Event schon irgendwo eingetragen, geht dort der Haken wieder auf und du siehst den alten und den neuen Wert.</p>
     <p>Zum Absagen den Stand auf „Abgesagt“ setzen. Der Planer erinnert dann an jeden Ort, an dem es schon steht. „Löschen“ ist nur für versehentlich angelegte Events gedacht.</p>`],
   ['Wiederkehrende Turniere (Serien)', `<p>Eine Serie ist ein Turnier, das jede Woche oder einmal im Monat stattfindet. Du findest sie unter <a href="#vorlagen">Vorlagen und Serien</a>.</p><ul>
@@ -51,14 +51,15 @@ export const FAQ = [
   ['Kann ich den Planer mit EventLink, Konami oder Play! Pokémon verbinden?', `<p>Eine direkte Verbindung haben wir bei keinem dieser Programme gefunden. Eintragen und abhaken geht von Hand. Für jedes Spiel kann unter „Einstellungen“ ein Vorlauf in Tagen stehen, bei Pokémon sind es 21. Nach diesem Tag wird „Zu erledigen“ gereiht.</p>`],
   ['Zwei Leute ändern gleichzeitig etwas. Geht etwas verloren?', `<p>Ändert ihr verschiedene Felder, bleiben beide Änderungen erhalten. Ändert ihr dasselbe Feld, gilt die spätere Eingabe. Beide stehen im Verlauf.</p>`],
   ['Was passiert ohne Internet?', `<p>Auf einem Gerät, das schon verbunden war, kannst du weiterarbeiten. Oben steht dann „Offline, wird später gespeichert“. Lass die Seite offen, bis wieder „Gespeichert“ dort steht. Bilder brauchen immer Internet.</p>`],
-  ['Funktioniert der Planer am Handy?', `<p>Ja, im Browser. Der Einladungscode ist auf jedem Gerät einmal nötig. Nur der Homepage-Abgleich ist am PC bequemer.</p>`],
-  ['Sieht man hier Kundendaten oder Vorbestellungen?', `<p>Nein. Der Planer hat einen eigenen Speicherort, und sein Einladungscode öffnet nur den Planer. Bitte trag auch keine Namen oder Telefonnummern von Teilnehmern ein.</p>`],
+  ['Funktioniert der Planer am Handy?', `<p>Ja, im Browser. Die Vorbestellungen müssen auf dem Handy einmal mit dem Einladungscode verbunden sein. Nur der Homepage-Abgleich ist am PC bequemer.</p>`],
+  ['Sieht man hier Kundendaten oder Vorbestellungen?', `<p>Im Planer selbst nicht. Er speichert in einer eigenen Datei und liest die Vorbestellungen nicht. Wer den Planer öffnen kann, hat aber auch Zugang zur App mit den Kundendaten, er ist also nur für Mitarbeiter gedacht. Bitte trag keine Namen oder Telefonnummern von Teilnehmern ein.</p>`],
   ['Warum steht im Webshop keine Uhrzeit?', `<p>Das ist Absicht. Die Uhrzeit steht auf der Eventseite der Homepage und muss so nur dort richtig sein. Eine geänderte Uhrzeit öffnet deshalb den Haken beim Webshop nicht.</p>`],
   ['Warum ist beim Kopieren das Datum leer?', `<p>Damit nie ein altes Datum stehen bleibt. Auch die Jahreszahl im Namen fällt beim Kopieren weg.</p>`],
   ['Für ein Event gibt es erst einen Zeitraum. Wie trage ich das ein?', `<p>Bei „Datum“ den ersten möglichen Tag und bei „Zeitraum bis“ den letzten möglichen Tag eintragen, Stand „Platzhalter“. Das Event steht dann oben unter „Noch ohne fixes Datum“ und unter „Zu erledigen“ mit „Datum festlegen“. Es gilt nirgends als fehlend.</p><p>Steht das Datum fest, trägst du es ein, leerst „Zeitraum bis“ und setzt den Stand auf „Fixiert“.</p>`],
+  ['Der Termin ist reserviert, aber der Hersteller hat noch nicht zugesagt. Was wähle ich?', `<p>Den Stand „Reserviert, wartet auf Zusage“ und darunter den Hersteller. Der Tag gilt dann als belegt: Wer ein anderes Event auf diesen Tag legt, wird vorher gefragt. Auf Homepage und Webshop ist noch nichts einzutragen.</p><p>Unter „Zu erledigen“ steht „Zusage erfragen“. Nach dem Nachfragen beim Event auf „Heute nachgefragt“ drücken, dann erinnert der Planer erst in 14 Tagen wieder. Ist die Zusage da, den Stand auf „Fixiert“ setzen.</p>`],
   ['Der Shop hat an einem Tag geschlossen. Was ist zu tun?', `<p>Den Tag unter „Einstellungen“ als Schließtag eintragen. Alle Serien entfallen an diesem Tag. Bei einzelnen Events zeigt der Planer einen Hinweis, damit du sie verschiebst oder absagst.</p>`],
   ['Ein Turnier wechselt den Wochentag. Wie geht das?', `<p>Bei der alten Serie den letzten Tag eintragen und eine neue Serie mit dem neuen Wochentag anlegen. So bleiben die vergangenen Termine richtig.</p>`],
   ['Ich habe etwas falsch geändert. Wie komme ich zurück?', `<p>Im Verlauf des Events oder der Serie stehen der alte und der neue Wert. Trag den alten wieder ein und speichere.</p>`],
   ['Wird irgendwo eine Sicherung gemacht?', `<p>Die Daten liegen in der Dropbox, dort lassen sich ältere Stände der Datei „event-planer.json“ wiederherstellen. Unter „Einstellungen“ gibt es außerdem „Sicherung herunterladen“.</p>`],
-  ['Ein Gerät ist verloren gegangen. Was jetzt?', `<p>Die Leitung kann in der Dropbox unter „Verbundene Apps“ den Zugang des Planers trennen. Das gilt dann für alle Geräte, weil sie denselben Zugang verwenden.</p><ol><li>Auf jedem Gerät unter „Einstellungen“ auf „Dieses Gerät trennen“ drücken.</li><li>Auf einem Gerät mit „Erste Einrichtung“ und dem App key neu verbinden.</li><li>Dort den neuen Einladungscode anzeigen und auf den anderen Geräten eingeben.</li></ol><p>Alles, was schon gespeichert war, bleibt erhalten.</p>`],
+  ['Ein Gerät ist verloren gegangen. Was jetzt?', `<p>Der Planer verwendet den Zugang der Vorbestellungen. Die Leitung trennt in der Dropbox unter „Verbundene Apps“ die App der Vorbestellungen. Das gilt dann für alle Geräte. Danach in den Vorbestellungen neu verbinden und den neuen Einladungscode auf den anderen Geräten eingeben. Der Planer läuft dann von selbst wieder.</p>`],
 ];

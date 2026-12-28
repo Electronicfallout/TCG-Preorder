@@ -79,3 +79,18 @@ test('Webshop-Text: Schreibweisen von Uhrzeiten, aber keine Preise oder Dauern',
   for (const i of ['Einlass 18.30', 'Start 18h30', 'Check-in 9.45']) assert.ok(!/Hinweis/.test(t('A', i)), i); for (const i of ['2 h Deckbau', 'Aufpreis € 7.50', 'Anmeldung bis 29.01.2027']) assert.ok(/Hinweis/.test(t('A', i)), i);
   assert.ok(t('Cup 12-15 Uhr', '').startsWith('Cup\n'));
 });
+test('Reserviert: nirgends einzutragen, erinnert ans Nachfragen und hält den Tag frei', () => {
+  const o = K.leer(), b = { spiel: 'One Piece', datum: '2027-02-27', orte: ['homepage'], beginn: '', geld: '' }, art = (id, tag) => K.hinweise(o, K.eventTermin({ id, ...o.events[id] }), tag).map(h => h.art);
+  K.setze(o, 'events', 'n', { ...b, name: 'Nike', stand: K.RESERVIERT, zusage: 'Bandai' }); K.setze(o, 'events', 'y', { ...b, name: 'YGO', spiel: 'Yu-Gi-Oh!', stand: 'Platzhalter' });
+  const a = K.aufgaben(o, '2027-01-02').filter(x => x.t.eid === 'n'); assert.equal(a.length, 1); assert.equal(a[0].frag, true); assert.equal(a[0].orte.length, 0);
+  assert.deepEqual(art('n', '2027-01-02'), ['zusage']); assert.ok(art('y', '2027-01-02').includes('reserviert')); assert.deepEqual(K.reservierungen(o, ['2027-02-27']).map(e => e.id), ['n']);
+  K.setze(o, 'events', 'n', { gefragt: '2027-01-02' }); assert.equal(K.aufgaben(o, '2027-01-15').length, 0); assert.equal(K.aufgaben(o, '2027-01-16').length, 1); assert.deepEqual(art('n', '2027-01-15'), ['wartet']);
+  const F = K.liesHomepage(JSON.stringify([{ id: 1, title: 'x', start: '2027-02-20T10:00:00' }, { id: 2, title: 'y', start: '2027-03-05T10:00:00' }])); assert.equal(K.vergleiche(o, F, null, '2027-02-20').funde.length, 0);
+  K.setze(o, 'events', 'n', { stand: 'Fixiert' }); assert.deepEqual(K.aufgaben(o, '2027-01-15')[0].orte.map(x => x.ort), ['homepage']); assert.ok(!art('y', '2027-01-15').includes('reserviert'));
+});
+test('Mitarbeiter aus der App: einmal anlegen, gleiche Namen verknüpfen, Entfernte bleiben weg', () => {
+  const o = K.leer(); K.setze(o, 'personen', 'p1', { name: 'Anna' }); const l = [{ k: 'AN', n: 'anna' }, { k: 'BE', n: 'Ben' }];
+  assert.equal(K.leute(o, l), true); assert.equal(o.personen.p1.kuerzel, 'AN'); assert.equal(o.personen['m-BE'].name, 'Ben'); assert.equal(K.leute(o, l), false);
+  for (const [id, k] of [['m-BE', 'BE'], ['p1', 'AN']]) { K.loesche(o, 'personen', id); K.setze(o, 'raus', k, { name: k }); }
+  assert.equal(K.leute(o, l), false);
+});

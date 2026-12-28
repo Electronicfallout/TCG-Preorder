@@ -8,9 +8,11 @@
 //   vorlagen  Vorlagen für einzelne Events    personen  { name, mail, immer }    spiele  { name, zust:[person], soft, vorlauf }
 //   zu        "<datum>": { grund } Schließtage     haken  "<termin>~<ort>": { snap, von, t }     log
 
-export const FELDER = { name: 'Name', spiel: 'Spiel', datum: 'Datum', bis: 'Zeitraum bis', beginn: 'Beginn', einlass: 'Einlass', geld: 'Startgeld', format: 'Format', preise: 'Preise', anm: 'Voranmeldung', max: 'Teilnehmer max.', stand: 'Stand', info: 'Hinweis' };
+export const FELDER = { name: 'Name', spiel: 'Spiel', datum: 'Datum', bis: 'Zeitraum bis', beginn: 'Beginn', einlass: 'Einlass', geld: 'Startgeld', format: 'Format', preise: 'Preise', anm: 'Voranmeldung', max: 'Teilnehmer max.', stand: 'Stand', zusage: 'Zusage von', info: 'Hinweis' };
 export const TERMINFELDER = ['beginn', 'einlass', 'geld', 'format', 'preise', 'anm', 'max'];
-export const STAND = ['Platzhalter', 'Noch nicht genehmigt', 'Fixiert', 'Abgesagt'];
+// Reserviert: Der Tag ist fix, aber der Hersteller hat noch nicht zugesagt (Tommy, 28.12.2026). Hält den Tag frei, ist noch nirgends einzutragen und erinnert ans Nachfragen
+export const RESERVIERT = 'Reserviert, wartet auf Zusage', FRAGTAGE = 14;
+export const STAND = ['Platzhalter', 'Noch nicht genehmigt', RESERVIERT, 'Fixiert', 'Abgesagt'];
 export const ANM = ['Nein', 'Webshop', 'Hersteller-App'];
 export const ORTE = { homepage: 'Homepage', asana: 'Asana', webshop: 'Webshop-Artikel', turnier: 'Turnierprogramm', fbv: 'Facebook-Veranstaltung', social: 'Beitrag Facebook und Instagram' };
 // Welche Angaben an welchem Ort stehen: nur wenn sich davon etwas ändert, geht der Haken wieder auf.
@@ -23,7 +25,7 @@ const ORTFELDER = {
   fbv: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand', 'info'],
   social: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand'],
 };
-export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log'];
+export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log', 'raus'];
 export const leer = () => ({ meta: { version: 1, updatedAt: Date.now() }, ...Object.fromEntries(COLL.map(c => [c, {}])) });
 export const neueId = p => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -102,11 +104,24 @@ export function termine(o, von, bis) {
   return out.sort((a, b) => a.datum.localeCompare(b.datum) || (a.beginn || '99').localeCompare(b.beginn || '99') || (a.name || '').localeCompare(b.name || '', 'de'));
 }
 export const aktiv = t => t.stand !== 'Abgesagt';
+export const reservierungen = (o, tage) => liste(o.events).filter(e => e.stand === RESERVIERT && !terminOffen(e) && tage.includes(e.datum));
+const fragen = (e, tag) => e.stand === RESERVIERT && !(istDatum(e.gefragt) && plus(e.gefragt, FRAGTAGE) > tag);
+// Mitarbeiter der Vorbestellungen als Personen übernehmen. Feste Kennung, damit zwei Geräte nicht doppelt anlegen; Entfernte stehen in raus und kommen nicht wieder. true = etwas geändert
+export function leute(o, l) {
+  let neu = false;
+  for (const { k, n } of l || []) {
+    if (!k || liste(o.personen).some(p => p.kuerzel === k) || lebt(o.raus?.[k])) continue;
+    const gleich = liste(o.personen).find(p => !p.kuerzel && String(p.name).trim().toLowerCase() === String(n || k).trim().toLowerCase());
+    setze(o, 'personen', gleich?.id || 'm-' + k, gleich ? { kuerzel: k } : { name: n || k, mail: '', immer: false, kuerzel: k }); neu = true;
+  }
+  return neu;
+}
 
 // Hinweise, die beim Eintragen auffallen sollen
 export function hinweise(o, t, tag = heute()) {
   const h = [];
   if (!istDatum(t.datum)) return h;
+  if (t.stand === RESERVIERT && (terminOffen(t) ? t.bis : t.datum) >= tag) h.push({ art: fragen(t, tag) ? 'zusage' : 'wartet', text: `Der Termin ist reserviert, die Zusage${t.zusage ? ' von ' + t.zusage : ''} fehlt noch.${t.gefragt ? ` Zuletzt nachgefragt am ${dKurz(t.gefragt)}.` : ' Bitte nachfragen.'}` });
   if (terminOffen(t)) { if (aktiv(t)) h.push({ art: 'datum', text: t.bis < tag ? 'Der Zeitraum ist vorbei, es wurde kein Datum festgelegt.' : 'Es gibt erst einen Zeitraum. Sobald das Datum feststeht: Datum eintragen und „Zeitraum bis“ leeren.' }); return h; }
   if (t.art === 'event' && t.datum < tag) h.push({ art: 'alt', text: 'Das Datum liegt in der Vergangenheit.' });
   if (aktiv(t) && lebt(o.zu?.[t.datum])) h.push({ art: 'zu', text: `An diesem Tag ist geschlossen (${o.zu[t.datum].grund || 'Schließtag'}).` });
@@ -114,6 +129,7 @@ export function hinweise(o, t, tag = heute()) {
   if (j?.length) h.push({ art: 'jahr', text: `Im Namen steht ${j[0]}, das Datum ist ${t.datum.slice(0, 4)}.` });
   if (t.einlass && t.beginn && t.einlass > t.beginn) h.push({ art: 'einlass', text: 'Der Einlass ist später als der Beginn.' });
   if (t.stand === 'Fixiert') { const f = ['beginn', 'geld'].filter(k => t[k] === '' || t[k] == null); if (f.length) h.push({ art: 'fehlt', text: 'Es fehlt noch: ' + f.map(k => FELDER[k]).join(' und ') + '.' }); }
+  if (t.art === 'event' && aktiv(t)) for (const e of reservierungen(o, [t.datum])) if (e.id !== t.eid) h.push({ art: 'reserviert', text: `Dieser Tag ist reserviert für „${e.name}“${e.zusage ? ' (wartet auf Zusage von ' + e.zusage + ')' : ''}.` });
   if (t.art === 'event' && aktiv(t)) for (const s of liste(o.serien).filter(s => s.spiel === t.spiel))
     for (const x of serienTage(o, s, t.datum, t.datum)) { const st = serienTermin(o, s, x); if (aktiv(st)) h.push({ art: 'serie', sid: s.id, text: `Am selben Tag läuft auch „${s.name}“${st.beginn ? ' um ' + st.beginn + ' Uhr' : ''}.` }); }
   return h;
@@ -146,7 +162,7 @@ export function enthake(o, t, ort) { loesche(o, 'haken', t.key + '~' + ort); }
 // Was ist wo noch zu tun? Serien stehen einmal da, nicht jede Woche.
 export function aufgaben(o, tag = heute()) {
   const out = [];
-  for (const e of liste(o.events).filter(e => (terminOffen(e) ? e.bis : e.datum) >= tag).map(eventTermin)) { const l = orteVon(o, e).filter(x => x.offen), fix = terminOffen(e) && aktiv(e); if (l.length || fix) out.push({ t: e, orte: l, datum: e.datum, fix }); }
+  for (const e of liste(o.events).filter(e => (terminOffen(e) ? e.bis : e.datum) >= tag).map(eventTermin)) { const l = orteVon(o, e).filter(x => x.offen), fix = terminOffen(e) && aktiv(e), frag = fragen(e, tag); if (l.length || fix || frag) out.push({ t: e, orte: l, datum: e.datum, fix, frag }); }
   for (const s of liste(o.serien).filter(s => !s.bis || s.bis >= tag)) {
     const r = reihe(s), l = orteVon(o, r).filter(x => x.offen); if (!l.length) continue;
     out.push({ t: r, orte: l, datum: serienTage(o, s, tag, plus(tag, 60)).map(x => x.datum)[0] || tag });
@@ -183,7 +199,7 @@ export function kopiertext(t, ohneZeit) {
   return z.join('\n');
 }
 // Kopie eines Events: Datum bleibt leer, Jahreszahlen im Namen fallen weg, Stand beginnt bei Platzhalter
-export const kopie = e => { const n = { name: String(e.name || '').replace(/\s*\(?\b20\d\d\b\)?/g, '').trim(), spiel: e.spiel, datum: '', stand: 'Platzhalter', orte: [...(e.orte || [])], hp: '' }; for (const k of [...TERMINFELDER, 'info']) n[k] = e[k] ?? ''; return n; };
+export const kopie = e => { const n = { name: String(e.name || '').replace(/\s*\(?\b20\d\d\b\)?/g, '').trim(), spiel: e.spiel, datum: '', stand: 'Platzhalter', orte: [...(e.orte || [])], hp: '' }; for (const k of [...TERMINFELDER, 'info', 'zusage']) n[k] = e[k] ?? ''; return n; };
 
 // ---------- Homepage (Kalender-Daten von hivegames.at, nur lesen)
 const text = h => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&#8364;|&euro;/g, '€').replace(/&nbsp;|&#160;/g, ' ').replace(/&#8211;|&ndash;/g, '–').replace(/&amp;|&#038;/g, '&').replace(/&#8216;|&#8217;|&#8218;|&#039;|&rsquo;|&lsquo;/g, "'").replace(/&quot;|&#8220;|&#8222;|&#8221;/g, '"').replace(/\s+/g, ' ').trim();
