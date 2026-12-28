@@ -2,6 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self' https://*.dropboxapi.com; base-uri 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Event-Planer</title>
 <meta name="theme-color" content="#1d4ed8">
@@ -21,6 +22,7 @@
   <span class="sync" id="sync" hidden><i></i><span></span></span>
   <button type="button" class="sm" id="wer" hidden></button>
 </div></header>
+<div class="wrap" id="gesperrt" hidden><div class="note bad">Der Zugang zur Dropbox gilt nicht mehr. Neue Eingaben werden nicht gespeichert. Unter Einstellungen „Dieses Gerät trennen“ und danach mit einem neuen Einladungscode verbinden.</div></div>
 <main class="wrap" id="app"><div class="empty">Der Planer wird geladen.</div></main>
 <div class="toast" id="toast" role="status" hidden></div>
 <script type="module" src="js/planer.js"></script>

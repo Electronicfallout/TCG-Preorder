@@ -94,7 +94,7 @@ export const eventTermin = e => ({ einlass: '', geld: '', format: '', preise: ''
 export function termine(o, von, bis) {
   const out = liste(o.events).filter(e => e.datum >= von && e.datum <= bis).map(eventTermin);
   for (const s of liste(o.serien)) for (const t of serienTage(o, s, von, bis)) out.push(serienTermin(o, s, t));
-  return out.sort((a, b) => a.datum.localeCompare(b.datum) || (a.beginn || '99').localeCompare(b.beginn || '99') || a.name.localeCompare(b.name, 'de'));
+  return out.sort((a, b) => a.datum.localeCompare(b.datum) || (a.beginn || '99').localeCompare(b.beginn || '99') || (a.name || '').localeCompare(b.name || '', 'de'));
 }
 export const aktiv = t => t.stand !== 'Abgesagt';
 
@@ -120,7 +120,7 @@ export function serienBild(o, s, ort) {
   const F = ORTFELDER[ort].filter(k => TERMINFELDER.includes(k) || k === 'info'), nimm = r => Object.fromEntries(F.filter(k => r[k] != null && r[k] !== '').map(k => [k, r[k]]));
   const teil = c => Object.keys(o[c] || {}).filter(i => i.startsWith(s.id + '|') && lebt(o[c][i])).sort().map(i => [i.slice(s.id.length + 1), { ...nimm(o[c][i]), ...(o[c][i].weg ? { weg: 1 } : {}) }]).filter(([, r]) => Object.keys(r).length);
   const zu = Object.keys(o.zu || {}).filter(d => lebt(o.zu[d]) && wtag(d) === +s.tag && (!s.von || d >= s.von) && (!s.bis || d <= s.bis)).sort();
-  return JSON.stringify([s.name, s.spiel, s.art, s.tag, s.n || 0, s.bis || '', nimm(s), teil('stufen'), teil('ausnahmen'), zu]);
+  return JSON.stringify([s.name, s.spiel, s.art, s.tag, s.n || 0, s.bis || '', s.art === 'monat' ? s.zuRegel || 'aus' : '', nimm(s), teil('stufen'), teil('ausnahmen'), zu]);
 }
 // Zustand je Ort: { ort, offen, neu, was:[{k,alt,neu}], von, t }
 export function orteVon(o, t) {
@@ -146,7 +146,7 @@ export function aufgaben(o, tag = heute()) {
     out.push({ t: r, orte: l, datum: serienTage(o, s, tag, plus(tag, 60)).map(x => x.datum)[0] || tag });
   }
   for (const a of out) { const sp = liste(o.spiele).find(x => x.name === a.t.spiel), v = +sp?.vorlauf || 0; if (v && a.t.art === 'event' && a.orte.some(x => x.ort === 'turnier')) a.frist = plus(a.datum, -v); }
-  return out.sort((a, b) => (a.frist || a.datum).localeCompare(b.frist || b.datum) || a.t.name.localeCompare(b.t.name, 'de'));
+  return out.sort((a, b) => (a.frist || a.datum).localeCompare(b.frist || b.datum) || (a.t.name || '').localeCompare(b.t.name || '', 'de'));
 }
 
 // ---------- Wer wird informiert. Gelesen wird je Meldung vermerkt (g_<person>), damit auch spät eintreffende Meldungen als neu gelten
@@ -182,16 +182,25 @@ const text = h => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&#8364;|&eur
 export function liesHomepage(roh) {
   let j; try { j = JSON.parse(String(roh).trim()); } catch { throw new Error('Das ist nicht der vollständige Text der Kalenderseite. Bitte dort alles markieren (Strg + A), kopieren (Strg + C) und hier einfügen.'); }
   if (!Array.isArray(j) || (j.length && (!j[0]?.start || !('id' in j[0])))) throw new Error('Diese Daten sind kein Kalender von der Homepage.');
-  return j.map(e => { const tx = text(e.excerpt), m = tx.match(/Startgeld\s*:?\s*€\s*(\d+(?:[.,]\d+)?)(\s*(?:[-–]|bis)\s*€?\s*\d)?/i); return { hp: String(e.id), datum: String(e.start).slice(0, 10), beginn: String(e.start).slice(11, 16), name: text(e.title), weg: e.visible === false, geld: m && !m[2] ? m[1].replace(',', '.') : '', link: /^https:\/\/(www\.)?hivegames\.at\//.test(e.permalink || '') ? e.permalink : '' }; });
+  return j.filter(e => istDatum(String(e?.start).slice(0, 10))).map(e => { const tx = text(e.excerpt), m = tx.match(/Startgeld\s*:?\s*€\s*(\d+(?:[.,]\d+)?)(\s*(?:[-–]|bis)\s*€?\s*\d)?/i); return { hp: String(e.id), datum: String(e.start).slice(0, 10), beginn: String(e.start).slice(11, 16), name: text(e.title), weg: e.visible === false, geld: m && !m[2] ? m[1].replace(',', '.') : '', link: /^https:\/\/(www\.)?hivegames\.at\//.test(e.permalink || '') ? e.permalink : '' }; });
+}
+// Ein im Planer angelegtes Event hat noch keine Kalender-Nummer: gleicher Tag und gemeinsame Wörter im Namen, bei Gleichstand gleicher Beginn
+const FUELL = new Set(['turnier', 'event', 'tcg', 'mtg', 'the', 'und', 'der', 'die', 'das', 'magic', 'gathering', 'pokémon', 'piece', 'one', 'oh', 'yu', 'gi', 'ygo', 'riftbound', 'lorcana', 'flesh', 'and', 'blood']);
+const woerter = n => new Set(String(n || '').toLowerCase().split(/[^\p{L}\d]+/u).filter(w => w.length > 2 && !FUELL.has(w) && !/^20\d\d$/.test(w)));
+function gleichesEvent(t, l) {
+  const w = woerter(t.name), k = l.filter(f => f.datum === t.datum).map(f => ({ f, n: [...woerter(f.name)].filter(x => w.has(x)).length + (f.name.toLowerCase() === String(t.name).toLowerCase() ? 9 : 0), z: f.beginn === t.beginn })).filter(x => x.n).sort((a, b) => b.n - a.n || b.z - a.z);
+  return k[0]?.f;
 }
 export const istZu = f => /geschlossen/i.test(f.name);
 // bereiche: eingefügte Zeiträume [von, bis]; Termine in einer Lücke dazwischen gelten nicht als fehlend
 export function vergleiche(o, feed, bereiche, tag = heute()) {
-  const F = feed.filter(f => f.datum >= tag), out = []; if (!F.length) return { funde: out, von: '', bis: '', gleich: 0, neu: [], zu: [], zuTage: [] };
-  const tage = F.map(f => f.datum).sort(), von = tage[0], bis = tage[tage.length - 1], T = termine(o, von, bis).filter(t => !bereiche || bereiche.some(([a, z]) => t.datum >= a && t.datum <= z)), benutzt = new Set(); let gleich = 0;
+  const F = feed.filter(f => f.datum >= tag), out = []; if (!F.length) return { funde: out, von: '', bis: '', gleich: 0, erkannt: [], neu: [], zu: [], zuTage: [] };
+  const tage = F.map(f => f.datum).sort(), von = tage[0], bis = tage[tage.length - 1], T = termine(o, von, bis).filter(t => !bereiche || bereiche.some(([a, z]) => t.datum >= a && t.datum <= z)), benutzt = new Set(), erkannt = []; let gleich = 0;
+  const nummern = new Set(T.map(t => String(t.hp || '')).filter(Boolean));
   const F2 = F.filter(f => !istZu(f)), zu = F.filter(istZu).filter(f => !lebt(o.zu?.[f.datum]));
   for (const t of T) {
-    const passt = F2.filter(f => t.hp && f.hp === String(t.hp) && f.datum === t.datum && !benutzt.has(f)), f = passt.find(x => x.beginn === t.beginn) || passt[0];
+    const passt = F2.filter(f => t.hp && f.hp === String(t.hp) && f.datum === t.datum && !benutzt.has(f)), f = passt.find(x => x.beginn === t.beginn) || passt[0] || (t.art === 'event' && !t.hp ? gleichesEvent(t, F2.filter(f => !benutzt.has(f) && !nummern.has(f.hp))) : undefined);
+    if (f && !t.hp) erkannt.push({ eid: t.eid, hp: f.hp });
     if (f) benutzt.add(f);
     const an = aktiv(t), dort = f && !f.weg;
     if (!an) { if (dort) out.push({ t, f, art: 'weg', text: t.zu ? 'Steht auf der Homepage, obwohl geschlossen ist.' : 'Steht auf der Homepage, ist im Planer aber abgesagt.' }); continue; }
@@ -203,7 +212,7 @@ export function vergleiche(o, feed, bereiche, tag = heute()) {
     if (t.geld !== '' && f.geld !== '' && +t.geld !== +f.geld) d.push(`Startgeld auf der Homepage ${euro(f.geld)}, im Planer ${euro(t.geld)}`);
     if (d.length) out.push({ t, f, art: 'anders', text: d.join('. ') + '.' }); else gleich++;
   }
-  return { funde: out, von, bis, gleich, neu: F2.filter(f => !benutzt.has(f) && !f.weg), zu,
+  return { funde: out, von, bis, gleich, erkannt, neu: F2.filter(f => !benutzt.has(f) && !f.weg), zu,
     // Tage, an denen auf der Homepage alles abgesagt ist: vermutlich Schließtage
     zuTage: [...new Set(out.filter(x => x.art === 'abgesagt').map(x => x.t.datum))].filter(d => !F2.some(f => f.datum === d && !f.weg)) };
 }

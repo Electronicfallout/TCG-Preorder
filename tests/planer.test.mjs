@@ -51,3 +51,8 @@ test('Abgleich: Lücke zwischen eingefügten Zeiträumen gilt nicht als fehlend'
   assert.ok(K.vergleiche(o, F, null, H).funde.some(x => x.t.sid === 'fr-pkm' && x.art === 'fehlt')); assert.throws(() => K.liesHomepage('<html>'));
 });
 test('Beträge', () => { assert.deepEqual([K.euro('0'), K.euro('7.5'), K.euro('15'), K.euro('')], ['gratis', '€ 7,50', '€ 15', '']); });
+test('Abgleich erkennt ein im Planer angelegtes Event ohne Kalender-Nummer', () => {
+  const o = K.leer(); K.setze(o, 'events', 'e', { name: 'Prerelease Nauctis', spiel: 'Magic: The Gathering', datum: '2027-01-29', beginn: '18:30', geld: '35', stand: 'Fixiert', orte: ['homepage'], hp: '' });
+  const F = K.liesHomepage(JSON.stringify([{ id: 5, title: 'MTG Prerelease: Nauctis', start: '2027-01-29T18:30:00', visible: true }, { id: 6, title: 'MTG Booster Draft', start: '2027-01-29T18:30:00', visible: true }, { id: 7, title: 'x', start: 'kaputt' }]));
+  const r = K.vergleiche(o, F, null, H); assert.deepEqual(r.erkannt, [{ eid: 'e', hp: '5' }]); assert.equal(r.funde.length, 0); assert.deepEqual(r.neu.map(f => f.hp), ['6']);
+});
