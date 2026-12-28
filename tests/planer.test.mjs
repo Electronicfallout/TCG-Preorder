@@ -1,0 +1,53 @@
+// Aufruf: node --test tests/planer.test.mjs
+import test from 'node:test'; import assert from 'node:assert/strict';
+import * as K from '../js/planer-kern.js'; import { merge } from '../js/store.js';
+const H = '2027-01-04'; // Montag
+const neu = () => { const o = K.leer(); K.startwerte(o, H); return o; };
+const an = (o, sid, d) => { const s = { id: sid, ...o.serien[sid] }; return K.serienTermin(o, s, K.serienTage(o, s, d, d)[0]); };
+
+test('Serie ab Stichtag: frühere Termine bleiben, eigens geänderte auch', () => {
+  const o = neu(); K.setze(o, 'ausnahmen', 'fr-pkm|2027-02-12', { beginn: '16:00' }); K.serieAb(o, 'fr-pkm', '2027-02-05', { geld: '6' });
+  assert.equal(an(o, 'fr-pkm', '2027-01-29').geld, '5'); assert.equal(an(o, 'fr-pkm', '2027-02-05').geld, '6');
+  const x = an(o, 'fr-pkm', '2027-02-12'); assert.equal(x.beginn, '16:00'); assert.equal(x.geld, '6');
+});
+test('Frühere Serienänderung überschreibt spätere nur in den geänderten Feldern', () => {
+  const o = neu(); K.serieAb(o, 'fr-pkm', '2027-03-05', { geld: '8', beginn: '18:00' }); K.serieAb(o, 'fr-pkm', '2027-02-05', { geld: '6' });
+  const x = an(o, 'fr-pkm', '2027-03-12'); assert.equal(x.geld, '6'); assert.equal(x.beginn, '18:00');
+});
+test('Schließtag: wöchentlich entfällt, monatlich rückt eine Woche', () => {
+  const o = neu(); K.setze(o, 'zu', '2027-01-08', { grund: 'x' }); assert.equal(an(o, 'fr-pkm', '2027-01-08').stand, 'Abgesagt');
+  K.setze(o, 'serien', 'm', { name: 'M', spiel: 'Pokémon', art: 'monat', tag: 5, n: 2, von: H, bis: '', zuRegel: 'woche', orte: [] });
+  assert.deepEqual(K.serienTage(o, { id: 'm', ...o.serien.m }, H, '2027-02-28').map(t => t.datum), ['2027-01-15', '2027-02-12']);
+});
+test('Monatlich verschoben, wenn der reguläre Tag geschlossen ist', () => {
+  const o = neu(); K.setze(o, 'serien', 'm', { name: 'M', spiel: 'Pokémon', art: 'monat', tag: 5, n: 2, von: H, bis: '', zuRegel: 'woche', orte: [] }); K.setze(o, 'zu', '2027-02-12', { grund: 'x' });
+  const t = K.serienTage(o, { id: 'm', ...o.serien.m }, '2027-02-01', '2027-02-28'); assert.equal(t[0].datum, '2027-02-19'); assert.equal(t[0].wv, '2027-02-12');
+});
+test('Haken gehen nur bei Angaben auf, die an dem Ort stehen', () => {
+  const o = neu(); K.setze(o, 'events', 'e', { name: 'A', spiel: 'Pokémon', datum: '2027-02-06', beginn: '11:00', geld: '15', stand: 'Fixiert', orte: ['homepage', 'webshop'] });
+  const t = () => K.eventTermin({ id: 'e', ...o.events.e }), offen = () => K.orteVon(o, t()).filter(x => x.offen).map(x => x.ort);
+  assert.deepEqual(offen(), ['homepage', 'webshop']); for (const x of ['homepage', 'webshop']) K.hake(o, t(), x, 'p'); assert.deepEqual(offen(), []);
+  K.setze(o, 'events', 'e', { beginn: '12:00' }); assert.deepEqual(offen(), ['homepage']);
+  K.setze(o, 'events', 'e', { stand: 'Abgesagt' }); assert.deepEqual(offen(), ['homepage', 'webshop']);
+  assert.ok(!/12:00/.test(K.kopiertext(t(), true))); assert.ok(/12:00/.test(K.kopiertext(t())));
+});
+test('Neue Serienänderung öffnet den Homepage-Haken der Serie', () => {
+  const o = neu(), r = () => K.orteVon(o, K.reihe({ id: 'fr-pkm', ...o.serien['fr-pkm'] })).find(x => x.ort === 'homepage'); assert.equal(r().offen, false);
+  K.setze(o, 'ausnahmen', 'fr-pkm|2027-02-12', { weg: 'x' }); assert.equal(r().offen, true);
+});
+test('Meldung geht an Zuständige und immer Informierte, eigene zählt nicht als neu', () => {
+  const o = neu(); for (const [i, im] of [['a', true], ['b', false], ['c', false]]) K.setze(o, 'personen', i, { name: i, immer: im }); K.setze(o, 'spiele', 'sp-0', { zust: ['b'] });
+  const id = K.melde(o, { wer: 'b', titel: 't', spiele: ['Pokémon'] }); assert.deepEqual(o.log[id].an.sort(), ['a', 'b']);
+  assert.equal(K.ungelesen(o, 'a').length, 1); assert.equal(K.ungelesen(o, 'b').length, 0); assert.equal(K.ungelesen(o, 'c').length, 0); K.lies(o, [id], 'a'); assert.equal(K.ungelesen(o, 'a').length, 0);
+});
+test('Zwei PCs: verschiedene Felder desselben Events bleiben beide erhalten', () => {
+  const o = neu(); K.setze(o, 'events', 'e', { name: 'A', beginn: '11:00', geld: '5' }); const p = structuredClone(o);
+  K.setze(o, 'events', 'e', { beginn: '12:00' }); K.setze(p, 'events', 'e', { geld: '7' }); const m = merge(o, p).events.e; assert.equal(m.beginn, '12:00'); assert.equal(m.geld, '7');
+});
+test('Kopie hat kein Datum, keine Jahreszahl und ist Platzhalter', () => { const k = K.kopie({ name: 'Cup 2026', datum: '2026-05-01', stand: 'Fixiert', hp: '9' }); assert.deepEqual([k.name, k.datum, k.stand, k.hp], ['Cup', '', 'Platzhalter', '']); });
+test('Abgleich: Lücke zwischen eingefügten Zeiträumen gilt nicht als fehlend', () => {
+  const o = neu(), f = d => ({ id: 82937, title: 'P', start: d + 'T17:00:00', visible: true, excerpt: 'Startgeld: € 6' }), F = K.liesHomepage(JSON.stringify([f('2027-01-08'), f('2027-02-19')]));
+  const r = K.vergleiche(o, F, [['2027-01-08', '2027-01-08'], ['2027-02-19', '2027-02-19']], H).funde.filter(x => x.t.sid === 'fr-pkm'); assert.equal(r.length, 2); assert.ok(r.every(x => x.art === 'anders'));
+  assert.ok(K.vergleiche(o, F, null, H).funde.some(x => x.t.sid === 'fr-pkm' && x.art === 'fehlt')); assert.throws(() => K.liesHomepage('<html>'));
+});
+test('Beträge', () => { assert.deepEqual([K.euro('0'), K.euro('7.5'), K.euro('15'), K.euro('')], ['gratis', '€ 7,50', '€ 15', '']); });

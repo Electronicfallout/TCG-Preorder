@@ -1,0 +1,63 @@
+// Event-Planer: Anleitung und FAQ. Jeder Eintrag ist [Überschrift, HTML]. Beschriftungen müssen zu planer.js passen.
+export const ANLEITUNG = [
+  ['In fünf Minuten startklar', `<ol>
+    <li>Wähle oben rechts deinen Namen. Das merkt sich dieses Gerät.</li>
+    <li>Unter <a href="#termine">Termine</a> siehst du alles, was ansteht: wiederkehrende Turniere und einzelne Events.</li>
+    <li>Klick einen Termin an, um ihn anzusehen oder zu ändern, und drück „Speichern“.</li>
+    <li>Alle Zuständigen sehen deine Änderung unter <a href="#aenderungen">Änderungen</a>.</li>
+    <li>Unter <a href="#aufgaben">Zu erledigen</a> steht, was auf Homepage, Asana, Webshop und in den Turnierprogrammen noch einzutragen ist.</li></ol>
+    <p><b>Die wichtigste Regel:</b> Jede Änderung zuerst hier eintragen, dann erst an den anderen Stellen nachziehen.</p>`],
+  ['Einmalig einrichten', `<ol>
+    <li>Unter <a href="#einstellungen">Einstellungen</a> alle Personen anlegen, die mit Events zu tun haben.</li>
+    <li>Bei „Immer informieren“ die Person anhaken, die jede Änderung wissen muss, zum Beispiel für Homepage und Social Media.</li>
+    <li>Bei jedem Spiel die Zuständigen anhaken. Es können auch mehrere sein.</li>
+    <li>Schließtage eintragen. An diesen Tagen entfallen alle Serien von selbst.</li>
+    <li>Den Einladungscode anzeigen und auf den anderen Geräten eingeben. Danach wählt dort jeder den eigenen Namen.</li></ol>`],
+  ['Ein neues Event anlegen', `<ol>
+    <li>Unter „Termine“ auf <a href="#neu">Neues Event</a> klicken und eine Vorlage wählen, zum Beispiel „Prerelease“. Uhrzeit, Startgeld und Format sind dann ausgefüllt.</li>
+    <li>Name und Datum eintragen. Findet dasselbe Event öfter statt, mit „Weiteres Datum mit denselben Angaben“ gleich alle Tage eintragen.</li>
+    <li>Den Stand wählen: „Platzhalter“ für eine Idee, „Noch nicht genehmigt“, solange die Zusage fehlt, und „Fixiert“, wenn es sicher stattfindet.</li>
+    <li>Auf „Event anlegen“ drücken.</li></ol>
+    <p>Erst mit dem Stand „Fixiert“ erscheint das Event unter „Zu erledigen“.</p>`],
+  ['Ein Event ändern oder absagen', `<p>Event anklicken, Feld ändern, „Speichern“. Danach siehst du, wer informiert wird. War das Event schon irgendwo eingetragen, geht dort der Haken wieder auf und du siehst den alten und den neuen Wert.</p>
+    <p>Zum Absagen den Stand auf „Abgesagt“ setzen. Der Planer erinnert dann an jeden Ort, an dem es schon steht. „Löschen“ ist nur für versehentlich angelegte Events gedacht.</p>`],
+  ['Wiederkehrende Turniere (Serien)', `<p>Eine Serie ist ein Turnier, das jede Woche oder einmal im Monat stattfindet. Du findest sie unter <a href="#vorlagen">Vorlagen und Serien</a>.</p><ul>
+    <li><b>Nur ein Termin ist anders:</b> Den Termin anklicken, „Nur einen Termin“ ist schon gewählt, ändern und speichern.</li>
+    <li><b>Ab einem Tag gilt für alle etwas Neues:</b> „Ganze Serie ab einem Tag“ wählen, den Tag eintragen und ändern. Frühere Termine bleiben, wie sie waren.</li>
+    <li><b>Ein Termin fällt aus:</b> In der Serie unter „Nächste Termine“ auf „Absagen“ drücken. Mit „Doch spielen“ nimmst du das zurück.</li>
+    <li><b>Die Serie endet:</b> Unter „Name, Orte und Ende“ den letzten Tag eintragen.</li></ul>
+    <p>Fällt ein einzelnes Event auf denselben Tag wie eine Serie desselben Spiels, zeigt der Planer das beim Event an. Dort kannst du die Serie für diesen Tag gleich absagen.</p>`],
+  ['Vorlagen (Presets)', `<p>Eine Vorlage füllt ein neues Event vor. Unter <a href="#vorlagen">Vorlagen und Serien</a> kannst du Vorlagen ändern und neue anlegen. Ein gelungenes Event wird mit „Als Vorlage speichern“ zur Vorlage.</p>
+    <p>Wenn du eine Vorlage änderst, bleiben bereits angelegte Events gleich.</p>`],
+  ['Eintragen und abhaken', `<ol>
+    <li>Event oder Serie unter <a href="#aufgaben">Zu erledigen</a> anklicken.</li>
+    <li>„Angaben kopieren“ drücken und auf der Homepage, in Asana oder im Turnierprogramm einfügen. Für den Webshop gibt es einen eigenen Text ohne Uhrzeit.</li>
+    <li>Den Ort abhaken. Der Planer merkt sich, mit welchen Angaben du abgehakt hast.</li></ol>
+    <p>Ändert sich später etwas, das an diesem Ort steht, erscheint er wieder als „nachziehen“.</p>`],
+  ['Bilder ablegen', `<p>Beim Event gibt es Plätze für drei fertige Bilder: Homepage, Beitrag und Story. Gestaltet wird weiter in Canva. Das fertige Bild als JPG oder PNG herunterladen und hier ablegen.</p>
+    <p>Ändern sich danach Name, Datum, Beginn oder Startgeld, weist der Planer darauf hin, dass das Bild veraltet sein könnte.</p>`],
+  ['Mit der Homepage vergleichen', `<ol>
+    <li><a href="#abgleich">Homepage-Abgleich</a> öffnen und auf einen Zeitraum klicken. Es öffnet sich eine Seite mit viel Text.</li>
+    <li>Dort Strg + A und Strg + C drücken.</li>
+    <li>Im Planer in das Feld klicken, Strg + V drücken und „Vergleichen“ wählen.</li></ol>
+    <p>Du siehst dann abweichende Uhrzeiten, fehlende Termine und Turniere an Schließtagen. Am einfachsten geht das am PC.</p>`],
+];
+export const FAQ = [
+  ['Bekommen die Kollegen automatisch eine E-Mail?', `<p>Nein, derzeit nicht. Der Planer ist eine Seite im Browser und kann von selbst nichts verschicken. Jeder sieht neue Änderungen mit einer roten Zahl, sobald der Planer offen ist.</p>
+    <p>Ist es dringend, wähle nach dem Speichern „E-Mail vorbereiten“ oder „Text für WhatsApp kopieren“. Abschicken musst du selbst.</p>`],
+  ['Wer wird bei einer Änderung informiert?', `<p>Alle Zuständigen des Spiels und alle, bei denen „Immer informieren“ angehakt ist. Es spielt keine Rolle, wer die Änderung macht. Wechselt ein Event das Spiel, erfahren es die Zuständigen beider Spiele. Deine eigenen Änderungen zählen für dich nicht als neu.</p>`],
+  ['Woher weiß ich, dass jemand die Änderung gelesen hat?', `<p>Unter „Änderungen“ steht bei jedem Eintrag, wer ihn schon gelesen hat. Gelesen heißt, dass die Person „Alle als gelesen markieren“ gedrückt hat.</p>`],
+  ['Trägt der Planer Events selbst auf der Homepage, in Asana oder im Webshop ein?', `<p>Nein. Er sagt, was wo einzutragen ist, und liefert den Text dazu. Er ändert nirgends von selbst etwas.</p>`],
+  ['Kann ich den Planer mit EventLink, Konami oder Play! Pokémon verbinden?', `<p>Eine direkte Verbindung haben wir bei keinem dieser Programme gefunden. Eintragen und abhaken geht von Hand. Für jedes Spiel kann unter „Einstellungen“ ein Vorlauf in Tagen stehen, bei Pokémon sind es 21. Nach diesem Tag wird „Zu erledigen“ gereiht.</p>`],
+  ['Zwei Leute ändern gleichzeitig etwas. Geht etwas verloren?', `<p>Ändert ihr verschiedene Felder, bleiben beide Änderungen erhalten. Ändert ihr dasselbe Feld, gilt die spätere Eingabe. Beide stehen im Verlauf.</p>`],
+  ['Was passiert ohne Internet?', `<p>Auf einem Gerät, das schon verbunden war, kannst du weiterarbeiten. Oben steht dann „Offline, wird später gespeichert“. Lass die Seite offen, bis wieder „Gespeichert“ dort steht. Bilder brauchen immer Internet.</p>`],
+  ['Funktioniert der Planer am Handy?', `<p>Ja, im Browser. Der Einladungscode ist auf jedem Gerät einmal nötig. Nur der Homepage-Abgleich ist am PC bequemer.</p>`],
+  ['Sieht man hier Kundendaten oder Vorbestellungen?', `<p>Nein. Der Planer hat einen eigenen Speicherort, und sein Einladungscode öffnet nur den Planer. Bitte trag auch keine Namen oder Telefonnummern von Teilnehmern ein.</p>`],
+  ['Warum steht im Webshop keine Uhrzeit?', `<p>Das ist Absicht. Die Uhrzeit steht auf der Eventseite der Homepage und muss so nur dort richtig sein. Eine geänderte Uhrzeit öffnet deshalb den Haken beim Webshop nicht.</p>`],
+  ['Warum ist beim Kopieren das Datum leer?', `<p>Damit nie ein altes Datum stehen bleibt. Auch die Jahreszahl im Namen fällt beim Kopieren weg.</p>`],
+  ['Der Shop hat an einem Tag geschlossen. Was ist zu tun?', `<p>Den Tag unter „Einstellungen“ als Schließtag eintragen. Alle Serien entfallen an diesem Tag. Bei einzelnen Events zeigt der Planer einen Hinweis, damit du sie verschiebst oder absagst.</p>`],
+  ['Ein Turnier wechselt den Wochentag. Wie geht das?', `<p>Bei der alten Serie den letzten Tag eintragen und eine neue Serie mit dem neuen Wochentag anlegen. So bleiben die vergangenen Termine richtig.</p>`],
+  ['Ich habe etwas falsch geändert. Wie komme ich zurück?', `<p>Im Verlauf des Events oder der Serie stehen der alte und der neue Wert. Trag den alten wieder ein und speichere.</p>`],
+  ['Wird irgendwo eine Sicherung gemacht?', `<p>Die Daten liegen in der Dropbox, dort lassen sich ältere Stände der Datei „event-planer.json“ wiederherstellen. Unter „Einstellungen“ gibt es außerdem „Sicherung herunterladen“.</p>`],
+  ['Ein Gerät ist verloren gegangen. Was jetzt?', `<p>Die Leitung kann in der Dropbox unter „Verbundene Apps“ den Zugang des Planers trennen. Danach verbindet man die übrigen Geräte neu. Die Daten bleiben erhalten.</p>`],
+];
