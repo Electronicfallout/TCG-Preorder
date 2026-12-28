@@ -8,20 +8,20 @@
 //   vorlagen  Vorlagen für einzelne Events    personen  { name, mail, immer }    spiele  { name, zust:[person], soft, vorlauf }
 //   zu        "<datum>": { grund } Schließtage     haken  "<termin>~<ort>": { snap, von, t }     log
 
-export const FELDER = { name: 'Name', spiel: 'Spiel', datum: 'Datum', beginn: 'Beginn', einlass: 'Einlass', geld: 'Startgeld', format: 'Format', preise: 'Preise', anm: 'Voranmeldung', max: 'Teilnehmer max.', stand: 'Stand', info: 'Hinweis' };
+export const FELDER = { name: 'Name', spiel: 'Spiel', datum: 'Datum', bis: 'Zeitraum bis', beginn: 'Beginn', einlass: 'Einlass', geld: 'Startgeld', format: 'Format', preise: 'Preise', anm: 'Voranmeldung', max: 'Teilnehmer max.', stand: 'Stand', info: 'Hinweis' };
 export const TERMINFELDER = ['beginn', 'einlass', 'geld', 'format', 'preise', 'anm', 'max'];
 export const STAND = ['Platzhalter', 'Noch nicht genehmigt', 'Fixiert', 'Abgesagt'];
 export const ANM = ['Nein', 'Webshop', 'Hersteller-App'];
 export const ORTE = { homepage: 'Homepage', asana: 'Asana', webshop: 'Webshop-Artikel', turnier: 'Turnierprogramm', fbv: 'Facebook-Veranstaltung', social: 'Beitrag Facebook und Instagram' };
 // Welche Angaben an welchem Ort stehen: nur wenn sich davon etwas ändert, geht der Haken wieder auf.
 const ORTFELDER = {
-  homepage: ['name', 'spiel', 'datum', 'beginn', 'einlass', 'geld', 'format', 'preise', 'anm', 'max', 'stand', 'info'],
-  asana: ['name', 'spiel', 'datum', 'beginn', 'einlass', 'geld', 'format', 'preise', 'anm', 'max', 'stand', 'info'],
+  homepage: ['name', 'spiel', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'anm', 'max', 'stand', 'info'],
+  asana: ['name', 'spiel', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'anm', 'max', 'stand', 'info'],
   // Im Webshop steht absichtlich keine Uhrzeit, sie steht auf der Eventseite der Homepage (Connie, 28.12.2026)
-  webshop: ['name', 'datum', 'geld', 'format', 'preise', 'anm', 'max', 'stand', 'info'],
-  turnier: ['name', 'datum', 'beginn', 'geld', 'format', 'max', 'stand'],
-  fbv: ['name', 'datum', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand', 'info'],
-  social: ['name', 'datum', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand'],
+  webshop: ['name', 'datum', 'bis', 'geld', 'format', 'preise', 'anm', 'max', 'stand', 'info'],
+  turnier: ['name', 'datum', 'bis', 'beginn', 'geld', 'format', 'max', 'stand'],
+  fbv: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand', 'info'],
+  social: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand'],
 };
 export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log'];
 export const leer = () => ({ meta: { version: 1, updatedAt: Date.now() }, ...Object.fromEntries(COLL.map(c => [c, {}])) });
@@ -36,7 +36,7 @@ export const WT = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 export const WTL = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 export const dKurz = s => istDatum(s) ? `${WT[wtag(s)]} ${+s.slice(8)}.${+s.slice(5, 7)}.${s.slice(0, 4)}` : 'ohne Datum';
 export const euro = g => g === '' || g == null ? '' : +g === 0 ? 'gratis' : '€ ' + (Number.isInteger(+g) ? +g : (+g).toFixed(2).replace('.', ','));
-export const zeigWert = (k, v) => v === '' || v == null ? 'leer' : k === 'datum' ? dKurz(v) : k === 'geld' ? euro(v) : k === 'beginn' || k === 'einlass' ? v + ' Uhr' : String(v);
+export const zeigWert = (k, v) => v === '' || v == null ? 'leer' : k === 'datum' || k === 'bis' ? dKurz(v) : k === 'geld' ? euro(v) : k === 'beginn' || k === 'einlass' ? v + ' Uhr' : String(v);
 
 const lebt = r => r && !r.deleted;
 export const liste = c => Object.entries(c || {}).filter(([, r]) => lebt(r)).map(([id, r]) => ({ id, ...r }));
@@ -90,9 +90,14 @@ export function serieAb(o, sid, ab, werte) {
 }
 
 // ---------- Alle Termine eines Zeitraums
-export const eventTermin = e => ({ einlass: '', geld: '', format: '', preise: '', anm: 'Nein', max: '', info: '', beginn: '', hp: '', orte: [], ...e, key: 'E:' + e.id, art: 'event', eid: e.id });
+export const eventTermin = e => ({ einlass: '', geld: '', format: '', preise: '', anm: 'Nein', max: '', info: '', beginn: '', bis: '', hp: '', orte: [], ...e, key: 'E:' + e.id, art: 'event', eid: e.id });
+// Nur ein Zeitraum statt eines fixen Datums (Tommy, 28.12.2026, Anlass One Piece Nike): datum = frühester, bis = spätester Tag.
+// Solche Events stehen gesondert, gelten nirgends als fehlend und erinnern daran, das Datum festzulegen.
+export const terminOffen = t => t.art !== 'serie' && t.art !== 'reihe' && istDatum(t.bis) && t.bis > t.datum;
+export const wann = t => terminOffen(t) ? `${dKurz(t.datum)} bis ${dKurz(t.bis)}, Termin noch offen` : dKurz(t.datum);
+export const offene = (o, von, bis) => liste(o.events).filter(e => terminOffen(e) && e.bis >= von && e.datum <= bis).map(eventTermin).sort((a, b) => a.datum.localeCompare(b.datum));
 export function termine(o, von, bis) {
-  const out = liste(o.events).filter(e => e.datum >= von && e.datum <= bis).map(eventTermin);
+  const out = liste(o.events).filter(e => !terminOffen(e) && e.datum >= von && e.datum <= bis).map(eventTermin);
   for (const s of liste(o.serien)) for (const t of serienTage(o, s, von, bis)) out.push(serienTermin(o, s, t));
   return out.sort((a, b) => a.datum.localeCompare(b.datum) || (a.beginn || '99').localeCompare(b.beginn || '99') || (a.name || '').localeCompare(b.name || '', 'de'));
 }
@@ -102,6 +107,7 @@ export const aktiv = t => t.stand !== 'Abgesagt';
 export function hinweise(o, t, tag = heute()) {
   const h = [];
   if (!istDatum(t.datum)) return h;
+  if (terminOffen(t)) { if (aktiv(t)) h.push({ art: 'datum', text: t.bis < tag ? 'Der Zeitraum ist vorbei, es wurde kein Datum festgelegt.' : 'Es gibt erst einen Zeitraum. Sobald das Datum feststeht: Datum eintragen und „Zeitraum bis“ leeren.' }); return h; }
   if (t.art === 'event' && t.datum < tag) h.push({ art: 'alt', text: 'Das Datum liegt in der Vergangenheit.' });
   if (aktiv(t) && lebt(o.zu?.[t.datum])) h.push({ art: 'zu', text: `An diesem Tag ist geschlossen (${o.zu[t.datum].grund || 'Schließtag'}).` });
   const j = String(t.name || '').match(/\b20\d\d\b/g)?.filter(y => y !== t.datum.slice(0, 4));
@@ -127,7 +133,7 @@ export function orteVon(o, t) {
   const serie = t.art === 'reihe', key = t.key, da = liste(o.haken).filter(h => h.id.startsWith(key + '~')), alle = new Set([...(t.orte || []), ...da.map(h => h.id.slice(key.length + 1))]);
   return Object.keys(ORTE).filter(x => alle.has(x)).map(ort => {
     const h = da.find(x => x.id === key + '~' + ort);
-    if (!h) return { ort, offen: serie || t.stand === 'Fixiert', neu: true, was: [] };
+    if (!h) return { ort, offen: serie || (t.stand === 'Fixiert' && !terminOffen(t)), neu: true, was: [] };
     if (serie) return { ort, offen: h.snap !== serienBild(o, t, ort), was: [], von: h.von, t: h.t };
     const jetzt = schnapp(t, ort), was = ORTFELDER[ort].filter(k => String(h.snap?.[k] ?? '') !== String(jetzt[k])).map(k => ({ k, alt: h.snap?.[k] ?? '', neu: jetzt[k] }));
     return { ort, offen: was.length > 0, was, von: h.von, t: h.t };
@@ -140,7 +146,7 @@ export function enthake(o, t, ort) { loesche(o, 'haken', t.key + '~' + ort); }
 // Was ist wo noch zu tun? Serien stehen einmal da, nicht jede Woche.
 export function aufgaben(o, tag = heute()) {
   const out = [];
-  for (const e of liste(o.events).filter(e => e.datum >= tag).map(eventTermin)) { const l = orteVon(o, e).filter(x => x.offen); if (l.length) out.push({ t: e, orte: l, datum: e.datum }); }
+  for (const e of liste(o.events).filter(e => (terminOffen(e) ? e.bis : e.datum) >= tag).map(eventTermin)) { const l = orteVon(o, e).filter(x => x.offen), fix = terminOffen(e) && aktiv(e); if (l.length || fix) out.push({ t: e, orte: l, datum: e.datum, fix }); }
   for (const s of liste(o.serien).filter(s => !s.bis || s.bis >= tag)) {
     const r = reihe(s), l = orteVon(o, r).filter(x => x.offen); if (!l.length) continue;
     out.push({ t: r, orte: l, datum: serienTage(o, s, tag, plus(tag, 60)).map(x => x.datum)[0] || tag });
@@ -172,7 +178,7 @@ export function meldeText(o, l) {
 const UHR = /\b\d{1,2}([:.]\d{2})?\s*(Uhr|h)\b|\b\d{1,2}:\d{2}\b/i;
 export function kopiertext(t, ohneZeit) {
   const z = [t.name, `Spiel: ${t.spiel}`];
-  if (t.art === 'reihe') z.push('Termin: ' + rhythmus(t)); else z.push('Datum: ' + dKurz(t.datum));
+  if (t.art === 'reihe') z.push('Termin: ' + rhythmus(t)); else z.push('Datum: ' + (terminOffen(t) ? `noch offen, zwischen ${dKurz(t.datum)} und ${dKurz(t.bis)}` : dKurz(t.datum)));
   for (const k of ['einlass', 'beginn', 'geld', 'format', 'preise', 'max', 'anm', 'info']) if (t[k] !== '' && t[k] != null && !(ohneZeit && (k === 'einlass' || k === 'beginn' || UHR.test(String(t[k])))) && !(k === 'anm' && t[k] === 'Nein')) z.push(`${FELDER[k]}: ${zeigWert(k, t[k])}`);
   return z.join('\n');
 }

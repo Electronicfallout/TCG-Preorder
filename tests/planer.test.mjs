@@ -60,3 +60,10 @@ test('Webshop-Text enthält nie eine Uhrzeit, auch nicht aus dem Hinweis', () =>
   const t = i => K.kopiertext(K.eventTermin({ id: 'x', name: 'A', spiel: 'Pokémon', datum: '2027-02-06', beginn: '11:00', einlass: '10:30', geld: '15', info: i }), true);
   for (const i of ['Einlass ab 10:30', 'Deckbau um 19 Uhr', 'ab 10.30 Uhr']) assert.ok(!/Hinweis|Uhr|:30/.test(t(i)), i); assert.ok(/Hinweis: Decklistenpflicht/.test(t('Decklistenpflicht')));
 });
+test('Event mit Zeitraum: nicht in der Tagesliste, nicht fehlend, erinnert ans Datum', () => {
+  const o = K.leer(); K.setze(o, 'events', 'n', { name: 'Nike', spiel: 'One Piece', datum: '2027-02-01', bis: '2027-04-30', stand: 'Fixiert', orte: ['homepage'] });
+  assert.equal(K.termine(o, H, '2027-12-31').length, 0); assert.equal(K.offene(o, '2027-03-01', '2027-03-02').length, 1);
+  const a = K.aufgaben(o, '2027-03-01'); assert.equal(a.length, 1); assert.equal(a[0].fix, true); assert.equal(a[0].orte.length, 0); assert.equal(K.aufgaben(o, '2027-05-01').length, 0);
+  const F = K.liesHomepage(JSON.stringify([{ id: 1, title: 'x', start: '2027-01-30T10:00:00' }, { id: 1, title: 'x', start: '2027-05-30T10:00:00' }])); assert.equal(K.vergleiche(o, F, null, H).funde.length, 0);
+  K.setze(o, 'events', 'n', { datum: '2027-03-06', bis: '' }); assert.deepEqual(K.aufgaben(o, '2027-03-01')[0].orte.map(x => x.ort), ['homepage']);
+});
