@@ -913,8 +913,8 @@ function msgDialog(ids){
   };
   draw();
 }
-// Für den Event-Planer (planer.html): nur Kürzel und Namen der Mitarbeiter, damit er die Datei mit den Kundendaten nicht lesen muss
-function leuteMerken(){ const l=JSON.stringify(Object.values(S.staff||{}).map(m=>({k:m.kuerzel,n:m.name||""}))); if(LS.get("vb.leute")!==l) LS.set("vb.leute",l); }
+// Für den Event-Planer (planer.html): nur Kürzel, Namen und ob es eine PIN gibt (nicht die PIN selbst), damit er die Datei mit den Kundendaten nicht lesen muss
+function leuteMerken(){ const l=JSON.stringify(Object.values(S.staff||{}).map(m=>({k:m.kuerzel,n:m.name||"",p:m.pin?1:0}))); if(LS.get("vb.leute")!==l) LS.set("vb.leute",l); }
 function drawStaffList(){ let dl=document.getElementById("staff-dl"); if(!dl){ dl=document.createElement("datalist"); dl.id="staff-dl"; document.body.appendChild(dl); staffEl.setAttribute("list","staff-dl"); }
   dl.innerHTML=Object.values(S.staff||{}).map(m=>`<option value="${esc(m.kuerzel)}">${esc(m.name||"")}</option>`).join("");
   markStaff(); }

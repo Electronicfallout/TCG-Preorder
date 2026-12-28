@@ -91,5 +91,6 @@ test('Reserviert: nirgends einzutragen, erinnert ans Nachfragen und hält den Ta
 test('Mitarbeiter aus der App: einmal anlegen, gleiche Namen verknüpfen, Entfernte bleiben weg', () => {
   const o = K.leer(); K.setze(o, 'personen', 'p1', { name: 'Anna' }); const l = [{ k: 'AN', n: 'anna' }, { k: 'BE', n: 'Ben' }];
   assert.equal(K.leute(o, l), true); assert.equal(o.personen.p1.kuerzel, 'AN'); assert.equal(o.personen['m-BE'].name, 'Ben'); assert.equal(K.leute(o, l), false);
-  K.loesche(o, 'personen', 'm-BE'); assert.equal(K.leute(o, l), false);
+  for (const [id, k] of [['m-BE', 'BE'], ['p1', 'AN']]) { K.loesche(o, 'personen', id); K.setze(o, 'raus', k, { name: k }); }
+  assert.equal(K.leute(o, l), false);
 });

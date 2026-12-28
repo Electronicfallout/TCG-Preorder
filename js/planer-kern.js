@@ -25,7 +25,7 @@ const ORTFELDER = {
   fbv: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand', 'info'],
   social: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand'],
 };
-export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log'];
+export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log', 'raus'];
 export const leer = () => ({ meta: { version: 1, updatedAt: Date.now() }, ...Object.fromEntries(COLL.map(c => [c, {}])) });
 export const neueId = p => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -106,11 +106,11 @@ export function termine(o, von, bis) {
 export const aktiv = t => t.stand !== 'Abgesagt';
 export const reservierungen = (o, tage) => liste(o.events).filter(e => e.stand === RESERVIERT && !terminOffen(e) && tage.includes(e.datum));
 const fragen = (e, tag) => e.stand === RESERVIERT && !(istDatum(e.gefragt) && plus(e.gefragt, FRAGTAGE) > tag);
-// Mitarbeiter der Vorbestellungen als Personen übernehmen. Feste Kennung, damit zwei Geräte nicht doppelt anlegen; Entfernte bleiben entfernt. true = etwas geändert
+// Mitarbeiter der Vorbestellungen als Personen übernehmen. Feste Kennung, damit zwei Geräte nicht doppelt anlegen; Entfernte stehen in raus und kommen nicht wieder. true = etwas geändert
 export function leute(o, l) {
   let neu = false;
   for (const { k, n } of l || []) {
-    if (!k || liste(o.personen).some(p => p.kuerzel === k) || o.personen?.['m-' + k]) continue;
+    if (!k || liste(o.personen).some(p => p.kuerzel === k) || lebt(o.raus?.[k])) continue;
     const gleich = liste(o.personen).find(p => !p.kuerzel && String(p.name).trim().toLowerCase() === String(n || k).trim().toLowerCase());
     setze(o, 'personen', gleich?.id || 'm-' + k, gleich ? { kuerzel: k } : { name: n || k, mail: '', immer: false, kuerzel: k }); neu = true;
   }
