@@ -17,7 +17,7 @@
 //    Band auch aus „lagernd“ ein oranges „vorbestellbar“. Ist echte Ware da, wechselt der Artikel zurück auf „Vorbestellbar“.
 // Fremde Bänder (z. B. „Sale“) werden nie überschrieben. Es werden keine Kundendaten gelesen.
 
-import { webRoots, planCatHide, MIN_BRETT } from "./webkat.js";
+import { webRoots, withGw, planCatHide, MIN_BRETT } from "./webkat.js";
 
 export const RIB_CLASS = "vb-vorbestellbar";
 export const RIBBONS = {
@@ -120,9 +120,9 @@ async function ribbons(X, c, create) {
 
 // Kategorien: gespeicherte IDs, sonst die Vorauswahl nach Namen (oberste Ebene)
 async function catIds(X, c, cfg) {
-  if (Array.isArray(cfg.cats)) return cfg.cats.map(x => +x.id).filter(Boolean);
+  WS.cats = null; // immer frisch: nach einem Umbau im Shop fehlten sonst Kategorien, und „vorbestellbar“ fiele weg
   const all = await loadCats(X, c);
-  return webRoots(all).filter(k => DEFAULT_CATS.some(n => n.toLowerCase() === k.name.toLowerCase())).map(k => k.id);
+  return withGw(all, Array.isArray(cfg.cats) ? cfg.cats.map(x => +x.id).filter(Boolean) : webRoots(all).filter(k => DEFAULT_CATS.some(n => n.toLowerCase() === k.name.toLowerCase())).map(k => k.id));
 }
 async function loadCats(X, c) {
   if (WS.cats) return WS.cats;

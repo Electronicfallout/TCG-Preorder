@@ -2,6 +2,8 @@
 // - Drei Hauptgruppen fassen frühere oberste Kategorien zusammen. Artikel stehen nie direkt in der Gruppe, darum rechnet die App
 //   überall mit dem Pfad ohne Gruppe („Magic: The Gathering / Booster“ statt „Sammelkarten / Magic: The Gathering / Booster“).
 //   So gelten alle Regeln für Vorschläge, Suchbegriffe und „vorbestellbar“ vor und nach dem Umbau gleich.
+// - Die Spielsysteme von Games Workshop stehen im Shop direkt unter „Tabletop & Farben“ (Tommy, 28.12.). Die Kategorie „Games Workshop“
+//   bleibt ausgeblendet bestehen, viele Artikel sind ihr zugeordnet. Die App rechnet weiter so, als lägen die Spielsysteme darin.
 // - Leere Kategorien blendet die App im Shop aus (etron-Feld „Is Hidden“) und wieder ein, sobald ein Artikel darin steht.
 //   Bei Brettspielen gibt es eine eigene Unterkategorie erst ab MIN_BRETT Artikeln. Die Artikel bleiben immer in der Oberkategorie sichtbar.
 
@@ -9,10 +11,19 @@ export const WEB_GROUPS = ["Gutscheine & Turniere", "Sammelkarten", "Tabletop & 
 export const MIN_BRETT = 3;
 const low = s => String(s || "").trim().toLowerCase();
 const GL = WEB_GROUPS.map(low);
+// auch künftige Systeme wie „Warhammer: …“ direkt in der Gruppe
+const TT = low(WEB_GROUPS[2]), GW = "Games Workshop", isGwSys = name => /^(warhammer|age of sigmar|black library|diverse spielsysteme|gelände|malen und basteln)(?![a-zäöüß])/i.test(String(name || "").trim());
 export const isWebGroup = name => GL.includes(low(name));
 // „Sammelkarten / Pokémon“ → „Pokémon“; die Gruppe selbst → "" (nicht auswählbar)
 // „Rollenspiele“ heißt für die Regeln weiter „Pen & Paper Rollenspiele“, sonst ändern sich die Vorschläge bei der Artikelanlage
-export function webCatPath(full) { const p = String(full || "").split(" / "); if (isWebGroup(p[0])) return p.slice(1).join(" / "); if (low(p[0]) === "rollenspiele") p[0] = "Pen & Paper Rollenspiele"; return p.join(" / "); }
+export function webCatPath(full) { const p = String(full || "").split(" / "); if (isWebGroup(p[0])) return (low(p[0]) === TT && isGwSys(p[1]) ? [GW, ...p.slice(1)] : p.slice(1)).join(" / "); if (low(p[0]) === "rollenspiele") p[0] = "Pen & Paper Rollenspiele"; return p.join(" / "); }
+// Kategorien so, als lägen die Spielsysteme noch in „Games Workshop“: cats [{id,name,parent}]
+export function gwTree(cats) {
+  const g = cats.find(c => !c.parent && low(c.name) === TT), w = g && cats.find(c => c.parent === g.id && low(c.name) === low(GW));
+  return w ? cats.map(c => c.parent === g.id && isGwSys(c.name) ? { ...c, parent: w.id } : c) : cats;
+}
+// Zu „Games Workshop“ die Spielsysteme daneben dazunehmen (etron sucht sonst nur in den echten Unterkategorien)
+export function withGw(cats, ids) { const s = new Set(ids), was = new Map(cats.map(c => [c.id, c.parent])); for (const c of gwTree(cats)) if (c.parent !== was.get(c.id) && s.has(c.parent)) s.add(c.id); return [...s]; }
 // Oberste Kategorien, als gäbe es die Gruppen nicht: cats [{id,name,parent}]
 export function webRoots(cats) { const g = new Set(cats.filter(c => !c.parent && isWebGroup(c.name)).map(c => c.id)); return cats.filter(c => !g.has(c.id) && (!c.parent || g.has(c.parent))); }
 

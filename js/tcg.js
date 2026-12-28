@@ -9,7 +9,7 @@
 // Es wird nur ergänzt, nie etwas entfernt. Ist die Artikelart nicht eindeutig, kommt nur die Hauptkategorie dazu
 // (Regel Tommy 22.12.: Kategorien nur, wenn 100 % sicher). Es werden keine Kundendaten gelesen.
 
-import { webRoots } from "./webkat.js";
+import { webRoots, gwTree } from "./webkat.js";
 
 export const KW = "webshop_search_keywords";
 const TYPES = ["Booster", "Displays", "Decks", "Boxen & Bundles", "Prerelease", "Zubehör"];
@@ -108,7 +108,7 @@ const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o
 export async function readCats(X, c) {
   const rows = await list(X, c, "product.public.category", { domain: [], fields: ["id", "name", "parent_id"], limit: 2000 });
   if (!rows.length || rows.length >= 2000) throw new Error("Webshop-Kategorien nicht vollständig lesbar");
-  return rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id) }));
+  return gwTree(rows.map(r => ({ id: +r.id, name: String(r.name || ""), parent: idOf(r.parent_id) })));
 }
 
 // Neuanlage: Kategorien und Suchbegriffe für einen neuen Artikel. Wirft nie, eine Anlage darf daran nicht scheitern.
