@@ -6,7 +6,7 @@
   const partner = (f) => { const w = f.querySelector('[name="partner_id"]'); if (!w) return ''; const i = w.querySelector('input'); return (i && i.value) || w.textContent || ''; };
   // 1.60 (Tommy, 23.12.: „mach da einen Button wie auf der Herstellerseite“): Aussehen wie „In etron anlegen“, ohne etron-Klassen (die machen daraus einen blassen Text in Großbuchstaben)
   // 1.65 (Tommy, 29.12.): derselbe Knopf für die beiden Cubegolem-Shops. 1.69: Burst. Weitere Lieferanten: hier eine Zeile dazu.
-  const SHOPS = [{ re: /asmodee/i, page: 'asmkorb', name: 'Asmodee' }, { re: /cube\s*golem/i, page: 'cgkorb', name: 'Cubegolem' }, { re: /burst/i, page: 'bskorb', name: 'Burst' }], shopOf = (f) => SHOPS.find((s) => s.re.test(partner(f)));
+  const SHOPS = [{ re: /asmodee/i, page: 'asmkorb', name: 'Asmodee' }, { re: /cube\s*golem/i, page: 'cgkorb', name: 'Cubegolem' }, { re: /burst/i, page: 'bskorb', name: 'Burst' }, { re: /blackfire/i, page: 'bfkorb', name: 'Blackfire' }], shopOf = (f) => SHOPS.find((s) => s.re.test(partner(f)));
   const CSS = 'background:#1a7f37;color:#fff;border:0;border-radius:8px;padding:7px 14px;margin:2px 8px 2px 0;font:600 14px/1.2 system-ui,sans-serif;text-transform:none;white-space:nowrap;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.25)';
   function place() {
     const old = document.getElementById(ID), po = poId(), f = po && document.querySelector('.o_form_view');
