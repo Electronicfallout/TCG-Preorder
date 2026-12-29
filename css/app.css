@@ -216,3 +216,6 @@ td.etd-diff,tr.etd-keep td.etd-diff{background:rgba(234,179,8,.22)}
 .sa-h{font-weight:700;background:var(--surface2)}
 @media print{body:has(.sa-print) .bar,body:has(.sa-print) .noprint,body:has(.sa-print) .toast{display:none!important}body:has(.sa-print) .sa,body:has(.sa-print) .sa .tablebox{border:0;padding:0}.sa-inv{font-size:10px}.sa-inv td,.sa-inv th{padding:2px 5px;position:static!important}.sa-inv td:nth-last-child(-n+2){border:1px solid #999}.sa-inv tr{break-inside:avoid}}
 .sa-wide td,.sa-wide th{padding-left:6px;padding-right:6px}.sa-wide th{letter-spacing:0}
+
+/* Cubegolem-Warenkorb (js/cgkorb.js): Hinweise in der Liste deutlich, aufgerundete Zeilen markiert */
+.cgt td .bad{color:var(--bad)}.cgt td .ok{color:var(--ok);font-weight:600}.cgt td:nth-child(2) .bad,.cgt td:nth-child(2) .muted{display:block;font-size:13px}.cgt tr.up td{background:var(--warn-soft)}
