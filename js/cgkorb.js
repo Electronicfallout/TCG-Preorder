@@ -3,9 +3,9 @@ import { loadOrders, writeQty, runPlaner, planerFresh, planOkHtml, ensureLogin, 
 // Cubegolem-Warenkorb (Tommy, 29.12.): offene Bestellung bei cubegolem.de oder cubegolem.si aus etron lesen, im Shop die Mindestmengen nachsehen
 // (cubegolem.si verkauft vieles nur in 5er-/10er-Schritten) und über die Erweiterung in den Warenkorb legen. Bestellt wird nie automatisch, absenden macht Tommy selbst.
 // Burst (Tommy, 29.12.: „mach bei burst auch einen Importer“) läuft über dieselbe Seite: V = was sich je Lieferant unterscheidet, jeder hat seinen eigenen Zustand K.
-export const CG_EXT = "1.65", BS_EXT = "1.69", BF_EXT = "1.70";
+export const CG_EXT = "1.65", BS_EXT = "1.69", BF_EXT = "1.70", PG_EXT = "1.71";
 // Weiterer Shop: hier eintragen und in der Erweiterung (CG_ROOT bzw. eigener Ablauf) ergänzen. of = erkennt den Lieferanten der Bestellung
-export const SHOPS = { bf: { host: "blackfire.eu", of: n => /blackfire/i.test(n) }, burst: { host: "burstspiele.de", of: n => /burst/i.test(n) }, de: { host: "cubegolem.de", of: n => /deutschland|gmbh/i.test(n) }, si: { host: "cubegolem.si", of: n => /d\.?\s?o\.?\s?o/i.test(n) } };
+export const SHOPS = { pegasus: { host: "b2b.pegasus.de", of: n => /pegasus/i.test(n) }, bf: { host: "blackfire.eu", of: n => /blackfire/i.test(n) }, burst: { host: "burstspiele.de", of: n => /burst/i.test(n) }, de: { host: "cubegolem.de", of: n => /deutschland|gmbh/i.test(n) }, si: { host: "cubegolem.si", of: n => /d\.?\s?o\.?\s?o/i.test(n) } };
 export const shopOf = n => Object.keys(SHOPS).find(k => SHOPS[k].of(n || "")) || "";
 const WRITE = ["draft", "sent"];
 const STOCK = { full: "lieferbar", "three-quarters": "lieferbar", half: "geringer Bestand", quarter: "geringer Bestand", empty: "derzeit nicht lieferbar" };
@@ -33,9 +33,9 @@ const BFP = 0.35; // Blackfire nur über die Nummer gefunden: ab dieser Preisabw
 const noStock = (g, s, l) => { if (s?.how && !g.ask && s.id) { const off = l.price > 0 && s.price > 0 ? Math.abs(s.price / (l.price * (s.unit || 1)) - 1) : 1; // Tommy, 29.12.: Nummern kommen bei Blackfire doppelt vor, sicher ist nur die EAN
     if (s.how === "no" || s.how === "clash" || (s.how === "code" && off > BFP)) g.ask = `Nur über die Nummer gefunden: „${s.name}“${s.how === "clash" ? ", die EAN ist dort eine andere" : ""}. Ist das der richtige Artikel? Dann Haken setzen`;
     else if (s.stock === "empty") g.ask = "bei Blackfire nicht lagernd, käme in den Rückstand. Trotzdem bestellen? Dann Haken setzen"; }
-   if (s?.id && s.free === 0 && !g.ask) g.ask = "derzeit nicht lieferbar. Trotzdem bestellen? Dann Haken setzen"; return g; };
+   if (s?.id && s.free === 0 && !g.ask) g.ask = "derzeit nicht lieferbar" + (s.note ? ` (${s.note})` : "") + ". Trotzdem bestellen? Dann Haken setzen"; return g; };
 export const FREE_MAX = 20;
-const stockTxt = (e, esc) => { const s = e.s, n = s?.free; if (n == null) return s?.stock === "empty" ? `<span class="bad">${STOCK.empty}</span>` : esc(STOCK[s?.stock] || "–"); return n <= 0 ? '<span class="bad">nicht lieferbar</span>' : n >= FREE_MAX ? "lieferbar" : e.qtyKorb > n ? `<span class="bad">nur ${n} lieferbar</span>` : `${n} lieferbar`; };
+const stockTxt = (e, esc) => { const s = e.s, n = s?.free; if (n == null) return s?.stock === "empty" ? `<span class="bad">${STOCK.empty}</span>` : esc(STOCK[s?.stock] || "–"); return n <= 0 ? `<span class="bad">${esc(s.note || "nicht lieferbar")}</span>` : n >= FREE_MAX ? "lieferbar" : e.qtyKorb > n ? `<span class="bad">nur ${n} lieferbar</span>` : `${n} lieferbar`; };
 const cfgOf = X => { const c = X.config()?.asmkorb || {}; return { months: +c.months > 0 ? +c.months : 6, cheap: c.cheap != null && +c.cheap >= 0 ? +c.cheap : 25 }; }; // dieselbe Einstellung wie auf der Asmodee-Seite
 export function cgCalc(lines, look, man, off, cfg) {
   const kinds = {}; for (const l of lines) { const id = look[l.pid]?.id; if (id) kinds[id] = (kinds[id] || 0) + 1; }
@@ -56,6 +56,7 @@ export const pickHit = H => { const own = H.find(h => !h.n), D = H.filter(h => h
 
 const VAR = {
   cg: { page: "cgkorb", title: "Cubegolem-Warenkorb", adj: "Cube-Golem", ext: CG_EXT, part: 40, find: { find: "cube golem", name: "Cubegolem", own: true, sets: true }, where: "cubegolem.de oder cubegolem.si" },
+  pg: { page: "pgkorb", title: "Pegasus-Warenkorb", adj: "Pegasus", ext: PG_EXT, part: 40, find: { find: "pegasus", name: "Pegasus", own: true, sets: true }, where: "b2b.pegasus.de" },
   bf: { page: "bfkorb", title: "Blackfire-Warenkorb", adj: "Blackfire", ext: BF_EXT, part: 18, find: { find: "blackfire", name: "Blackfire", own: true, sets: true }, where: "blackfire.eu", gone: true, api: true },
   bs: { page: "bskorb", title: "Burst-Warenkorb", adj: "Burst", ext: BS_EXT, part: 300, find: { find: "burst spiele", name: "Burst", own: true, sets: true }, where: "burstspiele.de", list: true } };
 const korb = V => { const FIND = V.find, calc = X => cgCalc(K.lines, K.look, K.man, K.off, cfgOf(X));
@@ -147,4 +148,4 @@ return function (app, X, arg) {
   on("#cg-go", "onclick", ev => go(ev)); on("#cg-add", "onclick", ev => go(ev, true)); on("#cg-addno", "onclick", () => { K.full = 0; draw(); });
   on("#cg-alt", "onclick", () => run("Sehe bei Cube Golem nach …", altCheck)); each("[data-cgout]", c => c.onchange = () => { if (c.checked) K.off[c.dataset.cgout] = true; else delete K.off[c.dataset.cgout]; draw(); });
 }; };
-export const renderCgkorb = korb(VAR.cg), renderBskorb = korb(VAR.bs), renderBfkorb = korb(VAR.bf);
+export const renderCgkorb = korb(VAR.cg), renderBskorb = korb(VAR.bs), renderBfkorb = korb(VAR.bf), renderPgkorb = korb(VAR.pg);
