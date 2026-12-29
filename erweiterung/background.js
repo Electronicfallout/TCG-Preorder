@@ -447,7 +447,7 @@ async function cgAdd(id, qty, tok) { // läuft in der Shop-Seite: wie der Knopf 
 }
 const cgRun = async (tabId, func, args) => { const [r] = await chrome.scripting.executeScript({ target: { tabId }, func, args: args || [] }); if (!r || !r.result) throw new Error('Der Shop antwortet nicht.'); return r.result; };
 async function cgTab(shop, active) { // eigenen Tab vom letzten Mal wiederverwenden, nie einen von Tommy geöffneten oder einen in der Kassa
-  const root = CG_ROOT[shop], key = 'cgTab_' + shop, old = (await chrome.storage.session.get(key))[key], prev = old ? await chrome.tabs.get(old).catch(() => null) : null, mine = prev && String(prev.url || '').startsWith(root) && (shop === 'burst' ? /[?&]action=(import)?shoppingcart(&|$)|\/index\.php$/.test(prev.url) : shop === 'pegasus' ? /^\/(checkout\/cart|account\/login)\/?$/.test(new URL(prev.url).pathname) : /^\/(cart|login|account|search\/?.*)?\/?$/.test(new URL(prev.url).pathname));
+  const root = CG_ROOT[shop], key = 'cgTab_' + shop, old = (await chrome.storage.session.get(key))[key], prev = old ? await chrome.tabs.get(old).catch(() => null) : null, mine = prev && String(prev.url || '').startsWith(root) && (shop === 'burst' ? /[?&]action=(import)?shoppingcart(&|$)|\/index\.php$/.test(prev.url) : shop === 'pegasus' ? /^\/(checkout\/cart|account(\/login)?|B2B-Home)\/?$/.test(new URL(prev.url).pathname) : /^\/(cart|login|account|search\/?.*)?\/?$/.test(new URL(prev.url).pathname));
   const url = cgCartUrl(shop), tab = mine ? await chrome.tabs.update(old, { url, ...(active ? { active: true } : {}) }) : await chrome.tabs.create({ url, active: !!active });
   await chrome.storage.session.set({ [key]: tab.id }); if (active) try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {}
   await wait(300); for (let i = 0; i < 60; i++) { await wait(500); const t = await chrome.tabs.get(tab.id).catch(() => null); if (!t) throw new Error('Der Shop-Tab wurde geschlossen.'); if (t.status === 'complete') { if (!String(t.url || '').startsWith(root)) throw new Error('Der Shop leitet auf eine andere Seite um.'); return tab.id; } }
@@ -531,11 +531,11 @@ async function pgBack() { // läuft in der Shop-Seite: Bestellrückstände je Ar
   const r = await fetch('/account/back-orders', { credentials: 'same-origin', cache: 'no-store' }); if (!r.ok) return { err: 'Pegasus antwortet nicht (HTTP ' + r.status + ')' };
   const d = new DOMParser().parseFromString(await r.text(), 'text/html'); if (!d.querySelector('a[href*="/account/logout"]')) return { login: true };
   const back = {}, box = d.querySelector('.order-table-wrapper'), R = box ? [...box.children].filter((e) => e.querySelector('.line-item-quantity-value')) : []; let odd = !/Bestellrückstände/i.test((d.querySelector('h1') || {}).textContent || '') || !!d.querySelector('.pagination') || (!!d.querySelector('.line-item-quantity-value') && !R.length);
-  for (const e of R) { const k = (/Produkt-Nr\.?:\s*([A-Z0-9-]+)/i.exec([...e.querySelectorAll('*')].filter((x) => !/^(SCRIPT|STYLE)$/.test(x.tagName)).flatMap((x) => [...x.childNodes]).filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join(' ').replace(/\s+/g, ' ')) || [])[1], q = parseInt(e.querySelector('.line-item-quantity-value').textContent, 10); if (!k || !(q > 0)) { odd = true; continue; } back[k.toUpperCase()] = (back[k.toUpperCase()] || 0) + q; }
+  for (const e of R) { const k = (/Produkt-Nr\.?:\s*([A-Z0-9._-]+)/i.exec([...e.querySelectorAll('*')].filter((x) => !/^(SCRIPT|STYLE)$/.test(x.tagName)).flatMap((x) => [...x.childNodes]).filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join(' ').replace(/\s+/g, ' ')) || [])[1], q = parseInt(e.querySelector('.line-item-quantity-value').textContent, 10); if (!k || !(q > 0)) { odd = true; continue; } back[k.toUpperCase()] = (back[k.toUpperCase()] || 0) + q; }
   return { back, odd };
 }
 async function pgLook(items, back, odd) { // läuft in der Shop-Seite: liest nur Suche und Produktseiten
-  const ek = (s) => String(s || '').replace(/\D/g, '').replace(/^0+/, ''), up = (s) => String(s || '').trim().toUpperCase(), wait = (ms) => new Promise((r) => setTimeout(r, ms)), last = (p) => { try { return up(decodeURIComponent(p.replace(/\/+$/, '').split('/').pop())); } catch (e) { return ''; } };
+  const same = (a, b) => ek(a).length >= 8 && ek(a) === ek(b), ek = (s) => String(s || '').replace(/\D/g, '').replace(/^0+/, ''), up = (s) => String(s || '').trim().toUpperCase(), wait = (ms) => new Promise((r) => setTimeout(r, ms)), last = (p) => { try { return up(decodeURIComponent(p.replace(/\/+$/, '').split('/').pop())); } catch (e) { return ''; } };
   const get = async (u) => { const r = await fetch(u, { credentials: 'same-origin', cache: 'no-store' }); if (!r.ok) throw new Error('Pegasus antwortet nicht (HTTP ' + r.status + ')'); const d = new DOMParser().parseFromString(await r.text(), 'text/html'); if (!d.querySelector('a[href*="/account/logout"]')) throw Object.assign(new Error('login'), { login: true }); return { d, path: new URL(r.url).pathname }; };
   const page = ({ d, path }) => { const box = d.querySelector('.product-detail-buy') || d, m = (n) => { const e = box.querySelector('[itemprop="' + n + '"]'); return e ? String(e.getAttribute('content') || '').trim() : ''; }, f = d.querySelector('.product-detail-buy form[action*="/checkout/line-item/add"]'), q = f && [...f.querySelectorAll('input,select')].find((i) => /^lineItems\[[0-9a-f]{32}\]\[quantity\]$/.test(i.name)), sku = last(path);
     if (!sku || path === '/search' || !d.querySelector('.product-detail-buy')) return null; const n = (a) => Math.max(1, Math.round(Number(q && q.getAttribute(a))) || 1), dl = d.querySelector('.product-detail-buy .delivery-information'), note = dl ? dl.textContent.replace(/\s+/g, ' ').trim().replace(/\. Voraussichtlich wieder erhältlich ab /, ', ab ').slice(0, 120) : '', there = !!dl && (/delivery-available/.test(dl.className) || /^sofort verfügbar/i.test(note));
@@ -543,18 +543,19 @@ async function pgLook(items, back, odd) { // läuft in der Shop-Seite: liest nur
   const out = [];
   try { for (const x of items) { let hit = null, many = 0;
     for (const q of [x.sku, x.ean]) { if (!q || hit) continue; const r = await get('/search?search=' + encodeURIComponent(q)), p = page(r); await wait(150);
-      if (p) { if (p.sku === up(x.sku) || (x.ean && ek(p.ean) === ek(x.ean))) hit = p; continue; }
+      if (p) { if (p.sku === up(x.sku) || same(x.ean, p.ean)) hit = p; continue; }
       const L = [...new Set([...r.d.querySelectorAll('main a[href]')].map((a) => { try { const u = new URL(a.getAttribute('href'), location.origin); return u.origin === location.origin ? u.pathname : ''; } catch (e) { return ''; } }).filter((p) => /^\/[^/]+\/[A-Za-z0-9-]*\d[A-Za-z0-9-]*\/?$/.test(p) && !/^\/(account|checkout|search|media|theme)\//.test(p)))], own = L.filter((p) => last(p) === up(x.sku));
       if (!own.length && L.length > 5) { if (q === x.ean) many = L.length; continue; } // Suche nach EAN liefert sonst genau den Artikel
-      const H = []; for (const u of own.length ? own : L) { const h = page(await get(u)); await wait(150); if (h && (h.sku === up(x.sku) || (x.ean && ek(h.ean) === ek(x.ean)))) H.push(h); }
+      const H = []; for (const u of own.length ? own : L) { const h = page(await get(u)); await wait(150); if (h && (h.sku === up(x.sku) || same(x.ean, h.ean))) H.push(h); }
       if (H.length === 1) hit = H[0]; else if (H.length) many = H.length; }
     out.push({ k: x.k, ...(hit ? { ...hit, back: back[hit.sku] || (odd ? -1 : 0) } : {}), msg: !hit ? (many ? many + ' mögliche Artikel bei Pegasus, bitte dort von Hand' : 'bei Pegasus nicht gefunden') : hit.id ? '' : 'bei Pegasus gerade nicht bestellbar' + (hit.note ? ' (' + hit.note + ')' : '') }); } } catch (e) { return e.login ? { login: true } : { err: String(e && e.message || e) }; }
   return { rows: out };
 }
 async function pgState() { // läuft in der Shop-Seite: angemeldet? was liegt im Warenkorb? Schlüssel = Artikel-ID des Shops
   const r = await fetch('/checkout/cart', { credentials: 'same-origin', cache: 'no-store' }); if (!r.ok) return { err: 'Warenkorb nicht lesbar (HTTP ' + r.status + ')' };
-  if (!new DOMParser().parseFromString(await r.text(), 'text/html').querySelector('a[href*="/account/logout"]')) return { login: true };
+  const d = new DOMParser().parseFromString(await r.text(), 'text/html'), empty = /Warenkorb ist leer/i.test((d.querySelector('main') || d.body).textContent); if (!d.querySelector('a[href*="/account/logout"]')) return { login: true };
   const c = await fetch('/checkout/cart.json', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } }), j = c.ok ? await c.json().catch(() => null) : null; if (!j || !Array.isArray(j.lineItems)) return { err: 'Der Warenkorb von Pegasus konnte nicht gelesen werden. Bitte im Shop nachsehen, was schon drin liegt.' };
+  if (empty !== !j.lineItems.length) return { err: 'Der Warenkorb von Pegasus konnte nicht sicher gelesen werden (steht der Shop auf Deutsch?). Bitte im Shop nachsehen, was schon drin liegt.' }; // Seite und Daten müssen zusammenpassen
   const items = {}; let other = 0; for (const l of j.lineItems) { const id = String(l.referencedId || l.id || ''); if (l.type === 'product' && /^[0-9a-f]{32}$/.test(id) && l.quantity > 0) items[id] = (items[id] || 0) + l.quantity; else other++; }
   return { items, n: j.lineItems.length, other };
 }
@@ -570,16 +571,18 @@ async function pgCheck(shop, items) {
 }
 async function pgCart(shop, items) {
   const tab = await cgTab(shop, true), say = (t, bad, done) => asmSay(tab, [t, !!bad, !!done]); let sent = false;
-  try { if (new Set(items.map((x) => x.id)).size !== items.length) throw new Error('Ein Artikel ist doppelt in der Liste.');
+  try { if (new Set(items.map((x) => x.id)).size !== items.length) throw new Error('Ein Artikel ist doppelt in der Liste.'); if (items.length > 150) throw new Error('Mehr als 150 Artikel auf einmal gehen bei Pegasus nicht.'); /* 6 Felder je Artikel, der Server nimmt meist höchstens 1000 */
+    const wrong = items.find((x) => x.qty < x.min || (x.qty - x.min) % x.step); if (wrong) throw Object.assign(new Error('Die Menge ' + wrong.qty + ' passt nicht zur Mindestmenge ' + wrong.min + ' (Schritt ' + wrong.step + ').'), { k: wrong.k });
     await say('⏳ Warenkorb wird gefüllt, bitte warten und nichts anklicken …'); const s0 = await cgRun(tab, pgState); if (s0.login) return cgLogin(tab, shop); if (s0.err) throw new Error(s0.err);
     if (s0.n) throw new Error('Im Warenkorb von Pegasus liegt schon etwas. Bitte dort zuerst bestellen oder den Warenkorb leeren, dann noch einmal klicken. Es wurde nichts hineingelegt.');
     sent = true; const r = await cgRun(tab, pgAdd, [items]), s = await cgRun(tab, pgState); if (s.err || s.login) throw new Error('Die Artikel wurden an Pegasus geschickt, der Warenkorb konnte aber nicht nachgeprüft werden.');
     if (!r.ok && !s.n) { sent = false; throw new Error('Pegasus hat die Artikel nicht angenommen (HTTP ' + r.st + '). Es liegt nichts im Warenkorb.'); }
-    const now = s.items, ok = items.filter((x) => (now[x.id] || 0) >= x.qty).length, mine = new Set(items.map((x) => x.id)), other = s.other + Object.keys(now).filter((k) => !mine.has(k)).length;
-    await chrome.tabs.update(tab, { url: CG_ROOT[shop] + 'checkout/cart' }); await wait(300); for (let i = 0; i < 40; i++) { const q = await chrome.tabs.get(tab).catch(() => null); if (!q || q.status === 'complete') break; await wait(500); }
+    const now = s.items, more = items.find((x) => (now[x.id] || 0) > x.qty); if (more) throw Object.assign(new Error('Im Warenkorb liegen ' + now[more.id] + ' statt ' + more.qty + ' Stück. Bitte dort prüfen.'), { k: more.k });
+    const ok = items.filter((x) => (now[x.id] || 0) >= x.qty).length, mine = new Set(items.map((x) => x.id)), other = s.other + Object.keys(now).filter((k) => !mine.has(k)).length;
+    try { await chrome.tabs.update(tab, { url: CG_ROOT[shop] + 'checkout/cart' }); await wait(300); for (let i = 0; i < 40; i++) { const q = await chrome.tabs.get(tab).catch(() => null); if (!q || q.status === 'complete') break; await wait(500); } } catch (e) {} // Tab zu: das Ergebnis stimmt trotzdem
     await say(ok + ' von ' + items.length + ' Artikeln liegen im Warenkorb. Bitte prüfen und selbst bestellen.' + (ok < items.length ? ' Was fehlt, steht in der App.' : ''), false, true);
     return { rows: items.map((x) => ({ k: x.k, want: x.qty, got: now[x.id] || 0, msg: (now[x.id] || 0) < x.qty && r.msg ? 'Pegasus meldet: ' + r.msg : '' })), other };
-  } catch (e) { const m = String(e && e.message || e); await say('✗ ' + m, true); return { error: m + ' (b2b.pegasus.de)', odd: sent, k: 0, added: sent ? 1 : 0 }; }
+  } catch (e) { const m = String(e && e.message || e); await say('✗ ' + m, true); return { error: m + ' (b2b.pegasus.de)', odd: sent, k: (e && e.k) || 0, added: sent ? 1 : 0 }; }
 }
 async function cgCheck(shop, items) {
   const tab = await cgTab(shop, false), rows = []; for (let i = 0; i < items.length; i += 5) { const r = await cgRun(tab, cgLook, [items.slice(i, i + 5)]); if (r.login) return cgLogin(tab, shop); if (r.err) throw new Error(r.err); rows.push(...r.rows); }
