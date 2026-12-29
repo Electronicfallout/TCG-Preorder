@@ -8,8 +8,8 @@ const CM_API = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/(gam
 // 1.64: stock/<Start> = eigene Listungen seitenweise lesen (Ersatzweg, falls die Bestandsliste kein Zubehör enthält)
 const CM_EXPORT = /^https:\/\/apiv2\.cardmarket\.com\/ws\/v2\.0\/output\.json\/exports\/stock(\?idGame=\d{1,3})?$/;
 const CM_ORDERS = /\/orders\/seller\/\d+\/\d+(\?|$)/, CM_CAT = 'https://downloads.s3.cardmarket.com/productCatalog/';
-// Öffentliche Dateien: Preisliste (Magic), Produktnamen je Spiel, Zubehör
-const cmUrlOf = (msg) => { const g = /^\d{1,2}$/.test(String(msg.game || '')) ? +msg.game : 1; return { preise: CM_CAT + 'priceGuide/price_guide_1.json', singles: CM_CAT + 'productList/products_singles_' + g + '.json', nonsingles: CM_CAT + 'productList/products_nonsingles_' + g + '.json', zubehoer: CM_CAT + 'productList/products_accessories.json' }[msg.what]; };
+// Öffentliche Dateien: Preisliste (Magic; ab 1.67 je Spiel und Zubehör), Produktnamen je Spiel, Zubehör
+const cmUrlOf = (msg) => { const g = /^\d{1,2}$/.test(String(msg.game || '')) ? +msg.game : 1; return { preise: CM_CAT + 'priceGuide/price_guide_1.json', singles: CM_CAT + 'productList/products_singles_' + g + '.json', nonsingles: CM_CAT + 'productList/products_nonsingles_' + g + '.json', zubehoer: CM_CAT + 'productList/products_accessories.json', spielpreise: CM_CAT + 'priceGuide/price_guide_' + g + '.json', zubpreise: CM_CAT + 'priceGuide/price_guide_accessories.json' }[msg.what]; };
 // Von Bestellungen gehen nur Nummer, Datum und Artikel an die App, nie Käuferdaten. Lässt sich die Antwort nicht lesen, geht nichts weiter.
 function cmOrders(text) { let j; try { j = JSON.parse(text); } catch (e) { return '{"order":null}'; }
   const L = Array.isArray(j.order) ? j.order : j.order ? [j.order] : [], d = (x) => (/^\d{4}-\d{2}-\d{2}/.test(String(x || '')) ? String(x).slice(0, 25) : null), n = (x) => Number(x) || 0;
@@ -142,7 +142,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     reply({ ok: true }); })().catch((e) => reply({ error: String(e && e.message || e) })); return true;
 });
 
-// 1.66 (Tommy, 29.12.): Knopf „GW-Bestellung der Woche“ in etron → App-Seite „Games Workshop“ mit dieser Bestellung öffnen
+// 1.68 (Tommy, 29.12.): Knopf „GW-Bestellung der Woche“ in etron → App-Seite „Games Workshop“ mit dieser Bestellung öffnen
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'gw_open' || sender.id !== chrome.runtime.id || !/^\d{1,9}$/.test(String(msg.po || ''))) return;
   (async () => { const hash = '#gw-' + msg.po + '.' + Date.now(), t = (await chrome.tabs.query({ url: APP_URL + '*' }))[0];
@@ -506,7 +506,7 @@ async function asmFind(q, base) {
   } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
   return { hits: [], via: u, err: 'Zeitüberschreitung' }; }
 // 1.19: GW-Trade-Portal. Ein Tab wird für mehrere Suchen wiederverwendet und nach 90 s ohne Anfrage geschlossen.
-// 1.66 (29.12.): GW sperrt die Suche nach rund 40 Anfragen in wenigen Minuten (HTTP 429) → höchstens alle 10 s suchen, Sperre erkennen und der App melden.
+// 1.68 (29.12.): GW sperrt die Suche nach rund 40 Anfragen in wenigen Minuten (HTTP 429) → höchstens alle 10 s suchen, Sperre erkennen und der App melden.
 let gwQ = Promise.resolve(), gwTab = null, gwTimer = null, gwLast = 0; const GW_GAP = 10000;
 // Sprache aus dem Titel: 2 = passt, 1 = ohne Angabe, 0 = andere Sprache
 function gwLangRank(title, lang) { if (!lang) return 1; const t = ' ' + String(title || '').toUpperCase().replace(/[^A-Z]+/g, ' ') + ' ', has = (l) => l.some((x) => t.includes(' ' + x + ' '));

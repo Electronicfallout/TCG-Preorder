@@ -1,4 +1,4 @@
-// 1.66 (Tommy, 29.12.): Knopf „GW-Bestellung der Woche“ in etron auf Games-Workshop-Angebotsanfragen/-Bestellungen (Einkauf).
+// 1.68 (Tommy, 29.12.): Knopf „GW-Bestellung der Woche“ in etron auf Games-Workshop-Angebotsanfragen/-Bestellungen (Einkauf).
 // Öffnet nur unsere App auf der Seite „Games Workshop“ mit dieser Bestellung als Ziel. In etron selbst wird nichts geändert.
 (() => {
   const ID = 'vb-gw-btn', T0 = '📋 GW-Bestellung der Woche';

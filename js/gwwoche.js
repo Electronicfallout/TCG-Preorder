@@ -6,7 +6,7 @@ import { ART, artLoadLists, artLink, gwDraw, gwLoad, gwReadXlsx, gwMatch, gwHit,
 import { runPlaner } from './asmkorb.js';
 import * as K from './gwkern.js';
 
-const EXT_GW = "1.66", extOld = () => { const v = String(S.extOk || ""), m = /^(\d+)\.(\d+)/.exec(v), n = EXT_GW.split("."); return !!m && (+m[1] < +n[0] || (+m[1] === +n[0] && +m[2] < +n[1])); };
+const EXT_GW = "1.68", extOld = () => { const v = String(S.extOk || ""), m = /^(\d+)\.(\d+)/.exec(v), n = EXT_GW.split("."); return !!m && (+m[1] < +n[0] || (+m[1] === +n[0] && +m[2] < +n[1])); };
 const FILE = "gw-liste.json", DIR = "gw-liste", ARDIR = "gw-bestellungen", XMIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const DB = { cur: undefined, prev: null, rev: null, err: "", busy: false, key: "" }; // gemerkte Listen (Dropbox)
 const day = t => new Date(t).toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -213,7 +213,7 @@ const noImg = () => { const m = webMap(); return (ART.gwWeb || []).filter(r => !
 async function webImgs() { const A = ART; if (A.gwImgRun) return; if (A.G?.busy || A.G?.wk?.run || ONE.make) return toast("Bitte warten, bis der laufende Schritt fertig ist.", 4000); const T = noImg(), m = webMap(), run = A.gwImgRun = { st: "", stop: false }; let ok = 0; const bad = [];
   for (const [i, r] of T.entries()) { if (run.stop) break; const say = t => { run.st = `${t || "Suche Bild"}: ${r.name} (${i + 1} von ${T.length})`; gwDraw(); }; say(); const x = m[r.id];
     const img = await artGwImage(x.ss + (x.lang ? "|" + x.lang : ""), { wait: true, say, stopped: () => run.stop }); if (run.stop) break;
-    if (!img) { bad.push(`${r.name}: ${A.imgInfo?.none ? "bei GW kein Bild" : A.imgErr}`); if (A.imgInfo?.login || A.imgInfo?.limited || /1\.66/.test(A.imgErr)) break; continue; }
+    if (!img) { bad.push(`${r.name}: ${A.imgInfo?.none ? "bei GW kein Bild" : A.imgErr}`); if (A.imgInfo?.login || A.imgInfo?.limited || /1\.68/.test(A.imgErr)) break; continue; }
     if (A.imgInfo?.other) { artGwImgAsk({ pid: r.id, name: r.name, ss: x.ss, lang: x.lang, title: A.imgInfo.title, img, old: false }); continue; }
     try { await etronCall("art_update", { id: r.id, image: img, imgReplace: false, map: artMap() }); ok++; } catch (e) { bad.push(`${r.name}: ${e.message || e}`); } }
   A.gwImgSt = `<span class="${bad.length ? "bad" : "ok"}">${ok} Bild${ok === 1 ? "" : "er"} eingetragen.${run.stop ? " Angehalten." : ""}${bad.length ? " " + esc(bad.slice(0, 5).join(" · ")) : ""}</span>`; A.gwImgRun = null; gwDraw(); if (ok) web(); }
