@@ -45,6 +45,11 @@ export function gwEdition(p, packEan, oldPc) {
   return f.length ? f : null;
 }
 
+// Suchfeld bei „Neue Artikel“: SS-Code von vorne (mit oder ohne Bindestrich), EAN von vorne oder Wörter aus dem Namen
+export function gwFind(q, r, name = r.name) { const t = T(q).toUpperCase(), code = ssBase(r.ss), flat = x => x.replace(/[^A-Z0-9]/g, ""); if (!t) return true;
+  if (/^[\d\s-]+(\s(DE|EN))?$/.test(t)) { const k = t.replace(/\s+/g, " "), full = T(r.ss).toUpperCase(); if (k.includes("-") ? full.startsWith(k) || code.startsWith(k.replace(/ /g, "")) : flat(code).startsWith(flat(k))) return true; const d = k.replace(/\D/g, ""); return d.length > 5 && [r.ean, r.eanVE].some(e => T(e).startsWith(d)); }
+  const low = (T(name) + " " + T(r.name) + " " + T(r.ss)).toLowerCase(); return t.toLowerCase().split(/\s+/).every(w => low.includes(w)); }
+
 // Ausgeschlossene neue Artikel („Nicht aufnehmen“): kein etron-Artikel vorhanden, deshalb nach SS-Code bzw. EAN
 export const gwSkipKey = r => T(r.ss).toUpperCase() || T(r.ean || r.eanVE);
 export function gwSkipped(map, r) { const M = map || {}, k = gwSkipKey(r); if (M[k]) return k; const e = T(r.ean || r.eanVE); return e ? Object.keys(M).find(x => M[x].ean === e) || "" : ""; }

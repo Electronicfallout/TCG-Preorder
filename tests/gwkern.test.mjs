@@ -31,3 +31,8 @@ test('Neue Auflage auch bei geändertem Herstellercode ohne Lieferantennummer', 
   assert.deepEqual(K.gwEdition({ stock: 2, ch: ['Herstellercode'], oldHerst: '48-12', newHerst: '48-99' }), [['SS-Code', '48-12', '48-99']]);
   assert.equal(K.gwEdition({ stock: 0, ch: ['Herstellercode'], oldHerst: '48-12', newHerst: '48-99' }), null);
 });
+test('Suche bei neuen Artikeln: SS-Code mit und ohne Bindestrich, EAN, Name', () => {
+  const r = { ss: '48-30 DE', ean: '5011921000111', name: 'SPACE MARINES: LAND RAIDER' };
+  for (const q of ['', '48-30', '4830', '48', '48-30 de', '501192100', 'raider space']) assert.equal(K.gwFind(q, r), true, q);
+  for (const q of ['8-30', '48-31', '483 1', '0111', 'rhino']) assert.equal(K.gwFind(q, r), false, q);
+});

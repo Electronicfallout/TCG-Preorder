@@ -218,7 +218,7 @@ td.etd-diff,tr.etd-keep td.etd-diff{background:rgba(234,179,8,.22)}
 .sa-wide td,.sa-wide th{padding-left:6px;padding-right:6px}.sa-wide th{letter-spacing:0}
 /* GW-Woche (29.12.): geführter Ablauf, Einzelschritte nur auf Wunsch */
 #app.gwsimple #art-set,#app.gwsimple .gwimp{display:none!important}
-.gww{margin-top:12px}.gww h2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0}.gww summary{cursor:pointer}
+#art-gw,.gww>*{min-width:0}.gww,.gwtab #art-gw{grid-template-columns:minmax(0,1fr)}.gww{margin-top:12px}.gww h2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0}.gww summary{cursor:pointer}
 .gwwn{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:14px;flex:none}
 #gww-ed .gwwn{background:var(--bad)}
 .gwwf{display:flex;gap:6px;align-items:flex-start}.gwwf input{flex:none;margin-top:3px}

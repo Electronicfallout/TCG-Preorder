@@ -889,7 +889,7 @@ function artUpdHtml(){ const u=ART.upd; if(!u) return ""; const sk=u.skip?.lengt
 const artUpdVals = f => { const v=artPackVals(artVals(f)); return {...v,...artUpdNames(v),...(f.respName?{respName:f.respName}:{})}; };
 
 // Abgleich: interne Referenz, EAN und Lieferanten-Art.-Nr. (Lieferanten-Preisliste in etron)
-async function artDupes(rows, opt){ const up=x=>String(x||"").trim().toUpperCase(); const codes=new Set(), eans=new Set();
+export async function artDupes(rows, opt){ const up=x=>String(x||"").trim().toUpperCase(); const codes=new Set(), eans=new Set();
   for(const r of rows){ if(r.code) codes.add(up(r.code)); if(r.supcode) codes.add(up(r.supcode)); if(r.ean) for(const v of gtinVars(r.ean)) eans.add(v); }
   // vb-v301: etron prüft je Aufruf höchstens 600 Nummern / 300 EANs → lange Listen (640+ Zeilen) in Teilen abfragen, sonst fehlen Dubletten
   const C=[...codes], E=[...eans], items=[], sup=[], seenI=new Set(), seenS=new Set(); for(let k=0;k<Math.max(C.length,E.length);k+=250){ const res=await etronCall("art_dupes",{codes:C.slice(k,k+250),eans:E.slice(k,k+250),herst:artMap().herst||""}); if(res.base) ART.ebase=res.base;
@@ -1831,7 +1831,7 @@ const gwNoMinRaw = () => S.config?.gwnomin?.ids||{};
 export const artGwNoMinMap = () => ({...gwNoMinRaw(),...gwFields("gwstop")}), artGwNoMin = r => !!(r&&r.pid&&artGwNoMinMap()[String(r.pid)]);
 async function artGwNoMinSet(rows,on){ const ids={...gwNoMinRaw()}; for(const r of rows){ if(!r.pid) continue; if(on) ids[String(r.pid)]={...(ids[String(r.pid)]||{}),ss:r.ss||"",name:r.pv?.name||r.name||"",at:Date.now(),by:staffName()||""}; else delete ids[String(r.pid)]; }
   return write("config","gwnomin",{ids},"set"); }
-export const artGwMinQ = r => { if(artGwNoMin(r)&&(ART.G?.minMode??"mod1")) return 0; if(artGwAir(r)&&!artGwAirOn()&&(ART.G?.minMode??"mod1")) return 0; const G=ART.G||{}, m=ART.G?G.minMode:"mod1", pm=Math.max(1,parseInt(ART.G?G.paintMin:store("vb.gwpaintmin"),10)||1); return m==="mod1"?(artGwModOn(r)?(artGwPaint(r)?pm:1):0):m==="mod"?(artGwModOn(r)?(r.packQty??r.qty):0):m==="all"?(r.packQty??r.qty):null; };
+export const artGwMinQ = r => { if(artGwNoMin(r)&&(ART.G?.minMode??"mod1")) return 0; if(artGwAir(r)&&!artGwAirOn()&&(ART.G?.minMode??"mod1")) return 0; const G=ART.G||{}, m=ART.G?G.minMode:"mod1", pm=Math.max(1,parseInt(ART.G?G.paintMin:gwSet().pmin||store("vb.gwpaintmin"),10)||1); return m==="mod1"?(artGwModOn(r)?(artGwPaint(r)?pm:1):0):m==="mod"?(artGwModOn(r)?(r.packQty??r.qty):0):m==="all"?(r.packQty??r.qty):null; };
 /* GW-Kategorien (Tommy, 29.11.): Bücher → „Tabletops / GW Bücher 10%MwSt“, alles andere → „Tabletops / Games Workshop“ */
 function artGwCateg(book){ const cs=ART.lists?.cat||[], f=re=>cs.find(x=>re.test(x.name)); const c=book?(f(/gw\s*b(ü|ue)cher/i)):(f(/tabletop.*\/\s*games\s*workshop\s*$/i)||f(/\/\s*games\s*workshop\s*$/i)); return c?String(c.id):""; }
 // GW-Zeilen → Anlage-Liste (auch für eingefügte Zeilen aus der Preisliste, Tommy 30.11.)
@@ -1900,12 +1900,14 @@ function gwGoneHtml(){ const G=ART.G; if(!G?.checked) return ""; if(G.goneErr) r
     <div class="tablebox scroll" style="max-height:50vh"><table><thead><tr><th>Artikel in etron</th><th>Lief.-Nr.</th><th>EAN</th><th>Bestand</th><th>Vorschlag: neuer SS-Code</th></tr></thead><tbody>
     ${L.slice(0,800).map(o=>{ const i=G.gone.indexOf(o), c=o.sug!=null?G.goneCand?.[o.sug]:null; return `<tr><td>${esc(o.name)}${artLink(o.id)}</td><td class="mono">${esc(o.code)}</td><td class="mono">${esc(o.ean||"")}</td><td>${o.qty??""}</td><td>${c?`${esc(c.name)} <span class="mono">${esc(c.ss)}</span>${c.ean?` <span class="mono muted">${esc(c.ean)}</span>`:""} <span class="muted">(${Math.round(o.sim*100)} % gleiche Wörter)</span> <button type="button" class="sm" data-gwlink="${i}">verknüpfen</button>`:'<span class="muted">kein ähnlicher neuer Artikel</span>'}</td></tr>`; }).join("")}</tbody></table></div></details>`; }
 export function artGwNew(){ const G=ART.G; return G?G.rows.filter(r=>r.checked&&!r.pid&&!r.amb&&r.vk):[]; }
+// Treffer aus etron einer Listenzeile zuordnen; gibt die gefundenen Artikel zurück
+export function gwHit(r,d){ const H=artHard(d), he=H.filter(x=>/EAN/.test(x.why)); let h=[...new Set((he.length?he:H).map(x=>x.id))];
+  // gleicher SS Code mit Sprache (DE/EN), aber andere EAN: kein Treffer. Ohne Sprache (z. B. Farben 21-01) zählt der SS Code (Tommy, 29.11.)
+  r.eanCand=null; r.linked=false; r.eanOn=false; r.codeOn=false; if(!he.length&&r.lang&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)){ r.eanCand=H.map(x=>({id:x.id,name:x.name,barcode:String(x.barcode||"")})); h=[]; }
+  r.checked=true; r.pid=h.length===1?h[0]:null; r.amb=h.length>1; r.viaEan=!!he.length; r.pv=null; r.done=false; return H.filter((x,i)=>h.includes(x.id)&&H.findIndex(y=>y.id===x.id)===i); }
 export async function gwMatch(draw){ const G=ART.G; let good=false;  G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
     try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part,{keepArch:true});
-        part.forEach((r,j)=>{ const H=artHard(d[j]), he=H.filter(x=>/EAN/.test(x.why)); let h=[...new Set((he.length?he:H).map(x=>x.id))];
-          // gleicher SS Code mit Sprache (DE/EN), aber andere EAN: kein Treffer. Ohne Sprache (z. B. Farben 21-01) zählt der SS Code (Tommy, 29.11.)
-          r.eanCand=null; r.linked=false; r.eanOn=false; r.codeOn=false; if(!he.length&&r.lang&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)){ r.eanCand=H.map(x=>({id:x.id,name:x.name,barcode:String(x.barcode||"")})); h=[]; }
-          r.checked=true; r.pid=h.length===1?h[0]:null; r.amb=h.length>1; r.viaEan=!!he.length; r.pv=null; r.done=false; if(r.pid) n++; }); }
+        part.forEach((r,j)=>{ gwHit(r,d[j]); if(r.pid) n++; }); }
       // zwei Zeilen (z. B. DE und EN mit gleichem SS Code) treffen ohne EAN denselben etron-Artikel → nicht raten, beide überspringen
       { const by={}; for(const r of G.rows) if(r.pid) (by[r.pid]=by[r.pid]||[]).push(r); for(const L of Object.values(by)) if(L.length>1){ const e=L.filter(r=>r.viaEan); for(const r of L) if(!(e.length===1&&r===e[0])){ r.pid=null; r.amb=true; n--; } } }
       G.checked=true; artGwNew().forEach(r=>{ if(r.nOn==null) r.nOn=artGwModOn(r); }); await gwGone(draw); G.st=`<span class="ok">✓ Abgleich fertig: ${n} Artikel in etron gefunden, ${artGwNew().length} nicht.</span> Vorhandene: „Preise vergleichen“. Fehlende: unten auswählen und übernehmen.${G.gone?.length?` ${G.gone.length} GW-Artikel aus etron fehlen in der Liste (weggefallen${G.gone.some(o=>o.sug!=null)?", teils vermutlich mit neuem SS-Code":""}).`:""}`; good=!G.stop; }
@@ -1917,11 +1919,11 @@ export async function gwCompare(draw,o={}){ const G=ART.G; let good=false;  cons
     catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); return good; }
 export function gwDraw(){ const el=$("#art-gw"); if(!el) return;
     // vb-v358 (Tommy, 16.12.): beim Neuzeichnen Scrollposition (Tabellen + Seite) und Fokus behalten, sonst springt die Liste nach oben
-    const bx=[...el.querySelectorAll(".tablebox")].map(b=>({id:b.id,t:b.scrollTop,l:b.scrollLeft})), sx=scrollX, sy=scrollY, ae=document.activeElement, fk=ae&&el.contains(ae)?(ae.dataset?.gwo!=null?`[data-gwo="${CSS.escape(ae.dataset.gwo)}"]`:ae.id?"#"+CSS.escape(ae.id):null):null;
+    const bx=[...el.querySelectorAll(".tablebox")].map(b=>({id:b.id,t:b.scrollTop,l:b.scrollLeft})), sx=scrollX, sy=scrollY, ae=document.activeElement, car=ae&&ae.id&&el.contains(ae)&&/^(text|search)$/.test(ae.type||"")?ae.selectionStart:null, fk=ae&&el.contains(ae)?(ae.dataset?.gwo!=null?`[data-gwo="${CSS.escape(ae.dataset.gwo)}"]`:ae.id?"#"+CSS.escape(ae.id):null):null;
     el.innerHTML=gwBoxHtml(); bindGw();
     const nb=[...el.querySelectorAll(".tablebox")]; bx.forEach((o,i)=>{ const b=(o.id&&el.querySelector("#"+CSS.escape(o.id)))||(!o.id&&nb[i]&&!nb[i].id?nb[i]:null); if(b){ b.scrollTop=o.t; b.scrollLeft=o.l; } });
     if(scrollX!==sx||scrollY!==sy) scrollTo(sx,sy);
-    if(fk){ const f=el.querySelector(fk); if(f&&!f.disabled){ try{ f.focus({preventScroll:true}); if(f.select&&f.dataset.gwo!=null) f.select(); }catch(e){} } } }
+    if(fk){ const f=el.querySelector(fk); if(f&&!f.disabled){ try{ f.focus({preventScroll:true}); if(f.select&&f.dataset.gwo!=null) f.select(); else if(car!=null&&f.setSelectionRange) f.setSelectionRange(car,car); }catch(e){} } } }
 function bindGw(){ const draw=gwDraw; if(ART.tab==="gw"){ gwWkBind(); gwAskBind(); } const G=ART.G; if(!G) return; { const d=$("#gw-adv"); if(d) d.ontoggle=()=>{ if(d.open===!!ART.gwAdv) return; ART.gwAdv=d.open; app.classList.toggle("gwsimple",!d.open); draw(); }; } if(ART.tab==="gw"&&!ART.gwAdv) return;
   const sv=$("#gw-vk"), se=$("#gw-ek"); if(sv) sv.onchange=()=>{ G.vkCol=sv.value; artGwApply(); G.compared=false; draw(); }; if(se) se.onchange=()=>{ G.ekCol=se.value; artGwApply(); G.compared=false; draw(); };
   const x=$("#gw-x"); if(x) x.onclick=()=>{ ART.G=null; draw(); };
