@@ -3,9 +3,9 @@ import { loadOrders, writeQty, runPlaner, planerFresh, planOkHtml, ensureLogin, 
 // Cubegolem-Warenkorb (Tommy, 29.12.): offene Bestellung bei cubegolem.de oder cubegolem.si aus etron lesen, im Shop die Mindestmengen nachsehen
 // (cubegolem.si verkauft vieles nur in 5er-/10er-Schritten) und über die Erweiterung in den Warenkorb legen. Bestellt wird nie automatisch, absenden macht Tommy selbst.
 // Burst (Tommy, 29.12.: „mach bei burst auch einen Importer“) läuft über dieselbe Seite: V = was sich je Lieferant unterscheidet, jeder hat seinen eigenen Zustand K.
-export const CG_EXT = "1.65", BS_EXT = "1.69";
+export const CG_EXT = "1.65", BS_EXT = "1.69", PG_EXT = "1.71";
 // Weiterer Shop: hier eintragen und in der Erweiterung (CG_ROOT bzw. eigener Ablauf) ergänzen. of = erkennt den Lieferanten der Bestellung
-export const SHOPS = { burst: { host: "burstspiele.de", of: n => /burst/i.test(n) }, de: { host: "cubegolem.de", of: n => /deutschland|gmbh/i.test(n) }, si: { host: "cubegolem.si", of: n => /d\.?\s?o\.?\s?o/i.test(n) } };
+export const SHOPS = { burst: { host: "burstspiele.de", of: n => /burst/i.test(n) }, pegasus: { host: "b2b.pegasus.de", of: n => /pegasus/i.test(n) }, de: { host: "cubegolem.de", of: n => /deutschland|gmbh/i.test(n) }, si: { host: "cubegolem.si", of: n => /d\.?\s?o\.?\s?o/i.test(n) } };
 export const shopOf = n => Object.keys(SHOPS).find(k => SHOPS[k].of(n || "")) || "";
 const WRITE = ["draft", "sent"];
 const STOCK = { full: "lieferbar", "three-quarters": "lieferbar", half: "geringer Bestand", quarter: "geringer Bestand", empty: "derzeit nicht lieferbar" };
@@ -29,9 +29,9 @@ export function cgSuggest(l, s, cfg, kinds = 1) {
   return r;
 }
 // Burst nennt die lieferbare Menge (s.free, gedeckelt bei 20). 0 = nicht vorab anhaken, Tommy entscheidet
-const noStock = (g, s) => { if (s?.id && s.free === 0 && !g.ask) g.ask = "derzeit nicht lieferbar. Trotzdem bestellen? Dann Haken setzen"; return g; };
+const noStock = (g, s) => { if (s?.id && s.free === 0 && !g.ask) g.ask = "derzeit nicht lieferbar" + (s.note ? ` (${s.note})` : "") + ". Trotzdem bestellen? Dann Haken setzen"; return g; };
 export const FREE_MAX = 20;
-const stockTxt = (e, esc) => { const s = e.s, n = s?.free; if (n == null) return s?.stock === "empty" ? `<span class="bad">${STOCK.empty}</span>` : esc(STOCK[s?.stock] || "–"); return n <= 0 ? '<span class="bad">nicht lieferbar</span>' : n >= FREE_MAX ? "lieferbar" : e.qtyKorb > n ? `<span class="bad">nur ${n} lieferbar</span>` : `${n} lieferbar`; };
+const stockTxt = (e, esc) => { const s = e.s, n = s?.free; if (n == null) return s?.stock === "empty" ? `<span class="bad">${STOCK.empty}</span>` : esc(STOCK[s?.stock] || "–"); return n <= 0 ? `<span class="bad">${esc(s.note || "nicht lieferbar")}</span>` : n >= FREE_MAX ? "lieferbar" : e.qtyKorb > n ? `<span class="bad">nur ${n} lieferbar</span>` : `${n} lieferbar`; };
 const cfgOf = X => { const c = X.config()?.asmkorb || {}; return { months: +c.months > 0 ? +c.months : 6, cheap: c.cheap != null && +c.cheap >= 0 ? +c.cheap : 25 }; }; // dieselbe Einstellung wie auf der Asmodee-Seite
 export function cgCalc(lines, look, man, off, cfg) {
   const kinds = {}; for (const l of lines) { const id = look[l.pid]?.id; if (id) kinds[id] = (kinds[id] || 0) + 1; }
@@ -50,7 +50,8 @@ export const pickHit = H => { const own = H.find(h => !h.n), D = H.filter(h => h
 
 const VAR = {
   cg: { page: "cgkorb", title: "Cubegolem-Warenkorb", adj: "Cube-Golem", ext: CG_EXT, part: 40, find: { find: "cube golem", name: "Cubegolem", own: true, sets: true }, where: "cubegolem.de oder cubegolem.si" },
-  bs: { page: "bskorb", title: "Burst-Warenkorb", adj: "Burst", ext: BS_EXT, part: 300, find: { find: "burst spiele", name: "Burst", own: true, sets: true }, where: "burstspiele.de", list: true } };
+  bs: { page: "bskorb", title: "Burst-Warenkorb", adj: "Burst", ext: BS_EXT, part: 300, find: { find: "burst spiele", name: "Burst", own: true, sets: true }, where: "burstspiele.de", list: true },
+  pg: { page: "pgkorb", title: "Pegasus-Warenkorb", adj: "Pegasus", ext: PG_EXT, part: 40, find: { find: "pegasus", name: "Pegasus", own: true, sets: true }, where: "b2b.pegasus.de" } };
 const korb = V => { const FIND = V.find, calc = X => cgCalc(K.lines, K.look, K.man, K.off, cfgOf(X));
 const K = { pos: null, po: 0, lines: [], sup: [], man: {}, off: {}, look: {}, lookT: 0, busy: "", st: "", res: null, wrote: "", pl: null, sure: "", login: null };
 return function (app, X, arg) {
@@ -106,7 +107,7 @@ return function (app, X, arg) {
     ${C.map(e => `<tr class="${e.on || !K.lookT ? "" : "dim"}${e.on && !e.isMan && e.pcs > e.qty ? " up" : ""}"><td><input type="checkbox" data-cgon="${e.pid}" aria-label="${esc(e.name)} mitnehmen" ${e.on ? "checked" : ""} ${e.blocked || e.bad || !e.s?.id || K.busy ? "disabled" : ""}></td><td>${esc(e.name)}${e.blocked ? ` <span class="bad">${esc(e.blocked)}</span>` : ""}${e.rare && e.s?.id ? ` <span class="bad">${e.sold ? "nur 1×" : "nie"} verkauft in 12 Monaten: wirklich nachbestellen? Dann Haken setzen.</span>` : ""}${e.g.ask && !e.isMan ? ` <span class="bad">${esc(e.g.ask)}</span>` : ""}${e.left && K.lookT ? ' <span class="muted">Steht weiter in der etron-Bestellung, bei Bedarf dort von Hand ändern.</span>' : ""}</td>
       <td class="mono">${esc(e.sku)}${e.s?.sku && e.s.sku !== e.sku.toUpperCase() ? `<br><span class="muted">im Shop: ${esc(e.s.sku)}</span>` : ""}${e.s?.id && e.ean && !e.s.unit && eanKey(e.s.ean) !== eanKey(e.ean) ? '<br><span class="muted">im Shop andere EAN</span>' : ""}</td><td>${e.stock}</td><td>${e.sold}</td><td>${e.s?.id ? (e.s.step > 1 || e.s.min > 1 ? `<b>${e.s.step > 1 ? `${e.s.step}er` : `ab ${e.s.min}`}</b>` : "einzeln") : "–"}</td><td>${e.qty}</td>
       <td><input data-cgq="${e.pid}" id="cg-q-${e.pid}" value="${e.qtyKorb}" inputmode="numeric" style="width:4em" ${dis}> ${e.bad ? `<span class="bad">${esc(e.bad)}</span>` : e.isMan ? '<span class="muted">von Hand</span>' : e.g.why ? `${e.pcs > e.qty ? '<span class="ok">aufgerundet:</span> ' : ""}<span class="muted">${esc(e.g.why)}</span>` : ""}${e.isMan && e.g.unit > 1 ? ` <span class="muted">Displays = ${e.pcs} Stück</span>` : ""}${e.isMan ? ` <button type="button" class="sm" data-cgr="${e.pid}" title="Zurück auf den Vorschlag" ${dis}>↺</button>` : ""}</td>
-      <td>${e.s?.price ? eur(e.s.price) : "–"}</td><td>${stockTxt(e, esc)}${e.s?.back > 0 ? `<br><span class="bad">${e.s.back} Stück schon im Rückstand bei Burst</span>` : e.s?.back < 0 ? '<br><span class="bad">Rückstand nicht lesbar</span>' : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+      <td>${e.s?.price ? eur(e.s.price) : "–"}</td><td>${stockTxt(e, esc)}${e.s?.back > 0 ? `<br><span class="bad">${e.s.back} Stück schon im Rückstand bei ${V.adj}</span>` : e.s?.back < 0 ? '<br><span class="bad">Rückstand nicht lesbar</span>' : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   loginBind(K, app); const on = (s, ev, f) => { const e = app.querySelector(s); if (e) e[ev] = f; }, each = (s, f) => app.querySelectorAll(s).forEach(f);
   on("#cg-load", "onclick", () => start(K.po, !!K.pos)); on("#cg-po", "onchange", ev => { K.sure = ""; if (old()) start(+ev.target.value); else read(+ev.target.value); }); on("#cg-look", "onclick", () => { K.res = null; run("Prüfe den Shop …", check); });
   on("#cg-plre", "onclick", () => start(K.pl.wish, true)); on("#cg-plskip", "onclick", () => { const w = K.pl.wish; K.pl = { skip: true, t: Date.now(), wish: w }; read(w); });
@@ -127,4 +128,4 @@ return function (app, X, arg) {
       K.res = r; X.dlog("INFO", `${V.title} (${host}): ${r.rows.filter(x => x.got >= x.want).length} von ${r.rows.length} Artikeln im Warenkorb`);
       if (r.rows.some(x => x.got > 0) && await mark({ ["l" + poId]: Date.now() }) === false) X.toast("Konnte nicht speichern, dass diese Bestellung schon im Warenkorb liegt."); }); });
 }; };
-export const renderCgkorb = korb(VAR.cg), renderBskorb = korb(VAR.bs);
+export const renderCgkorb = korb(VAR.cg), renderBskorb = korb(VAR.bs), renderPgkorb = korb(VAR.pg);
