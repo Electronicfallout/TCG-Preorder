@@ -409,6 +409,8 @@ function renderNow(){
   else if (h==="pgkorb"||h.startsWith("pgkorb-")) renderPgkorb(app, PG_CTX, h.slice(7));
   else if (h==="gw") { ART.tab="gw"; renderArtikel(""); }
   else if (h==="etartikel"||h.startsWith("etartikel-")) { ART.tab=""; renderArtikel(h.slice(10)); }
+  // Seite aus einem etron-Knopf, die diese (alte) App noch nicht kennt: einmal neu laden (Tommy landete am 29.12. nach einem Update woanders)
+  else if (/^[a-z]+korb-\d/.test(h) && sessionStorage.getItem("vb.neu")!==h) { sessionStorage.setItem("vb.neu",h); location.reload(); }
   else renderProducts();
   if (keepFocus){ const el=document.getElementById(keepFocus); if(el){ el.focus({preventScroll:true}); try{ if(sel!=null) el.setSelectionRange(sel,sel);}catch(e){} } }
 }
@@ -975,7 +977,7 @@ const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
   // vb-v362: Cardmarket-Status für „Stornierte CM-Aufträge“ (gleiche Helfer wie die Cardmarket-Seite)
   extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f) };
 // Asmodee-Warenkorb (js/asmkorb.js, Tommy 23.12.): etron-Bestellung mit VE-Vorschlag über die Erweiterung in den Asmodee-Shop legen
-const AK_CTX = { ...VK_CTX, rerender:()=>{ if(h0().startsWith("asmkorb")) render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), config:()=>S.config, patchConfig:(k,v)=>WEB_CTX.patchConfig(k,v), freshConfig:()=>WEB_CTX.freshConfig(), readFile:f=>S.provider.read(f), writeFile:(f,d,rev)=>S.provider.write(f,d,rev) };
+const AK_CTX = { ...VK_CTX, admin:()=>isAdmin(), rerender:()=>{ if(h0().startsWith("asmkorb")) render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), config:()=>S.config, patchConfig:(k,v)=>WEB_CTX.patchConfig(k,v), freshConfig:()=>WEB_CTX.freshConfig(), readFile:f=>S.provider.read(f), writeFile:(f,d,rev)=>S.provider.write(f,d,rev) };
 // Cubegolem-Warenkorb (js/cgkorb.js, Tommy 29.12.): dasselbe für cubegolem.de und cubegolem.si
 const CG_CTX = { ...AK_CTX, rerender:()=>{ if(h0().startsWith("cgkorb")) render(); } };
 // Burst-Warenkorb (Tommy 29.12.): dieselbe Seite für burstspiele.de
