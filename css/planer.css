@@ -42,3 +42,8 @@ nav a{white-space:nowrap}
 @media(max-width:900px){.pl-2{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.wrap{padding-left:14px;padding-right:14px}.pl-z{grid-template-columns:56px minmax(0,1fr)}.pl-z>:nth-child(n+3){grid-column:2;justify-content:flex-start}
   .bar .wrap{gap:6px 10px}#nav{order:9;flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}#nav a{padding:9px 11px}button{min-height:40px}}
+/* Schließtage: ein Tag je Zeile (Tommy, 29.12.2026) */
+.pl-zu{max-width:560px}
+.pl-zu>div{display:grid;grid-template-columns:120px 1fr auto;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.pl-zu>div:last-child{border-bottom:0}
+.pl-zu span{overflow-wrap:anywhere;min-width:0}
