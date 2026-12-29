@@ -74,10 +74,10 @@ export async function ensureLogin(X, K, shop, host, draw) {
   const v = String(X.extVer() || ""); if (/^\d/.test(v) && verLess(v, LOGIN_EXT)) return;
   const no = t => Object.assign(new Error(t), { login: true }), ask = o => X.extSend({ type: "shoplogin", shop, ...o }), r = await ask({ open: true }).catch(() => null); if (!r?.login) return; // Fehler hier nicht wichtig: beim Hineinlegen wird noch einmal geprüft
   const me = K.login = { host, force: false, stop: false }; draw();
-  try { for (const t0 = Date.now(); Date.now() - t0 < 15 * 60e3;) { for (let w = 0; w < 2000 && !me.force && !me.stop; w += 200) await sleep(200);
+  try { for (const t0 = Date.now(); Date.now() - t0 < 10 * 60e3;) { for (let w = 0; w < 2000 && !me.force && !me.stop; w += 200) await sleep(200);
       if (me.stop) throw no("Abgebrochen, es wurde nichts übertragen."); const f = me.force; me.force = false; const a = await ask(f ? { force: true } : {}).catch(() => null);
       if (a?.ok) return true; if (a?.gone) throw no(`Der Tab von ${host} wurde geschlossen. Bitte noch einmal starten.`); if (f) { me.no = true; draw(); } }
-    throw no(`Nach 15 Minuten noch nicht bei ${host} angemeldet. Bitte noch einmal starten.`); } finally { K.login = null; }
+    throw no(`Nach 10 Minuten noch nicht bei ${host} angemeldet. Bitte noch einmal starten.`); } finally { K.login = null; }
 }
 export const loginHtml = (K, esc) => K.login ? `<div class="note bad" role="status" style="font-size:17px;padding:16px;border:2px solid var(--bad)"><b>Bitte zuerst bei ${esc(K.login.host)} anmelden.</b><br>Der Tab ist offen. Nach dem Anmelden geht es hier von selbst weiter.${K.login.no ? ` <b>Noch nicht angemeldet.</b>` : ""}<div class="row" style="gap:8px;margin-top:8px"><button type="button" class="pri" data-lgok>Ich bin angemeldet</button><button type="button" data-lgno>Abbrechen</button></div></div>` : "";
 export const loginBind = (K, app) => { const a = app.querySelector("[data-lgok]"), b = app.querySelector("[data-lgno]"); if (a) a.onclick = () => { if (K.login) K.login.force = true; }; if (b) b.onclick = () => { if (K.login) K.login.stop = true; }; };
