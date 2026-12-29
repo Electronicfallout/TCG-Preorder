@@ -69,7 +69,7 @@ export const search = (q, prods) => { const T = String(q || "").toLowerCase().sp
 export function linkCheck(link, name, p, known) {
   const kd = linkKind(link), cur = parseCmName(link), acc = !!p?.acc, lang = acc ? "" : artLang(name);
   if (p && acc && p.exp) return kd === "leer" ? { st: "motiv", why: "Motiv-Zubehör: absichtlich ohne Link (Sync zählt falsche Mengen)", want: "" } : { st: "falsch", why: "Motiv-Zubehör darf derzeit keinen Link haben (Sync zählt falsche Mengen)", want: "" };
-  const want = p ? p.name + (lang ? ";" + lang : "") : "", w = p && !acc && !lang ? "Sprache im Artikelnamen fehlt" : "";
+  const noLang = p && !acc && !lang, want = p && !noLang ? p.name + (lang ? ";" + lang : "") : "", w = noLang ? "Sprache im Artikelnamen fehlt" : "";
   if (kd === "leer") return { st: "fehlt", why: "Hersteller-Link ist leer" + (!p ? ", erst das Cardmarket-Produkt zuordnen" : w ? ". " + w : ""), want };
   if (kd === "link") return { st: "falsch", why: "Webadresse statt Cardmarket-Name", want };
   if (!p) return known?.(cur.name) === false ? { st: "falsch", why: "Diesen Namen gibt es auf Cardmarket nicht", want } : { st: "offen", why: "Erst das Cardmarket-Produkt zuordnen", want };
@@ -86,7 +86,7 @@ export function refGroup(at, de = []) {
   if (P.length < 2) { L = at; src = "Händler AT"; } if (at.length < 2) { L = [...at, ...de].sort((a, b) => a.price - b.price); src = at.length ? "AT + DE" : "nur DE"; }
   if (!L.length) return { src: "", list: [], base: null, odd: null };
   const odd = L.length > 1 && L[0].price < L[1].price * .75 ? L[0] : null; // einzelner Ausreißer nach unten
-  return { src, list: L.slice(0, 3), base: (odd ? L[1] : L[0]).price, odd, one: L.length === 1 };
+  return { src, list: L.slice(0, 3), base: (odd ? L[1] : L[0]).price, odd, one: L.length === 1, other: P.length >= 2 ? at.find(c => !c.power && c.price < (odd ? L[1] : L[0]).price - .004) || null : null }; // other = günstigerer Händler AT ohne Powerseller-Status, nur Anzeige
 }
 // mode „set“: Preis am Markt halten (zu günstig → hinauf, über Markt → hinunter). mode „alt“: loswerden → auf den günstigsten Vergleichspreis, nie darunter hinaus
 export function verdict(vk, ekG, g, mode, pc = 10) {
@@ -112,7 +112,7 @@ export function setLabels(prods) {
 }
 
 // ---------- Zustand
-const T = { tab: "set", game: "magic", set: "", f: "all", q: "", pc: 10, rows: {}, old: null, cat: {}, off: {}, vkIn: {}, open: "", find: {}, confirm: null, busy: "", err: "", stop: false, own: null, msg: {} };
+const T = { tab: "set", game: "magic", set: "", f: "all", q: "", pc: 10, rows: {}, old: null, cat: {}, off: {}, vkIn: {}, open: "", find: {}, confirm: null, busy: "", err: "", stop: false, own: null, msg: {}, trunc: {}, query: false };
 const cfg = X => { const c = X.config()?.tcgpreise || {}; return { map: c.map || {}, fix: c.fix || {} }; };
 const eur = v => v == null || isNaN(v) ? "–" : (+v).toLocaleString("de-AT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
 const num = v => (+v || 0).toLocaleString("de-AT", { maximumFractionDigits: 1 });
@@ -139,6 +139,8 @@ function assign(X, r) {
   if (r.kind === "name") { const p = c.byName.get(parseCmName(r.link).name); if (p) { r.p = p; return; } }
   r.sug = suggest(r.name, c.prods, 1, c.codes)[0] || null;
 }
+const langOf = r => artLang(r.name) || (r.kind === "name" ? parseCmName(r.link).lang || "" : "");
+const noLang = r => !!r.p && !r.p.acc && !LANG[langOf(r)]; // Sealed ohne erkennbare Sprache: Angebote aller Sprachen gemischt → kein Preisvorschlag
 const prod = r => r.p || r.sug?.p || null;
 const known = r => n => { const c = catOf(r); return c ? c.byName.has(n) : undefined; };
 
@@ -148,14 +150,14 @@ async function loadGame(X) {
   say("Artikel aus etron laden …");
   const F = ["incoming_qty", "outgoing_qty", "is_published", "allow_out_of_stock_order"], or = W.slice(1).map(() => "|"), fix = cfg(X).fix;
   const L = await etRows(X, [...or, ...W.map(w => ["name", "ilike", w])], F, 8000);
-  T.trunc = L.length >= 8000;
+  T.trunc[k] = L.length >= 8000;
   T.rows[k] = L.map(r => ({ ...r, game: k, type: tcgType(r.name), inc: +r.raw.incoming_qty || 0, out: +r.raw.outgoing_qty || 0, web: !!r.raw.is_published, pre: !!r.raw.allow_out_of_stock_order, raw: null }))
     .filter(r => g.name.test(r.name) && !(g.not && g.not.test(r.name)) && !isAcc(r) && (r.qty > 0 || r.inc > 0 || r.out > 0 || fix[r.tmpl] || (r.web && r.pre)));
   for (const r of T.rows[k]) assign(X, r);
 }
 async function loadOld(X) {
   const say = t => { T.busy = t; X.rerender(); };
-  say("Lagernde Artikel aus etron laden …"); const L = (await stockRows(X)).map(r => ({ ...r, raw: null, type: tcgType(r.name), game: gameOf(r.name) })).filter(r => r.game || isAcc(r));
+  say("Lagernde Artikel aus etron laden …"); const S0 = await stockRows(X); T.trunc.alt = S0.length >= 8000; const L = S0.map(r => ({ ...r, raw: null, type: tcgType(r.name), game: gameOf(r.name) })).filter(r => r.game || isAcc(r));
   const S = await loadSales(X, L.map(r => r.id), say), now = Date.now();
   const O = L.map(r => { const s = overstock(r.qty, S.get(r.id), now, r.created), young = r.created && now - +new Date(r.created) < 91 * DAY; return { ...r, s, dead: s.s3 <= 0 && !young }; }).filter(r => r.dead || r.s.over);
   const need = [...new Set(O.map(r => isAcc(r) ? "acc" : r.game))]; T.catErr = [];
@@ -169,27 +171,27 @@ async function offers(X, r) {
   const p = r.p, key = r.id; if (!p) return; T.off[key] = { busy: true }; X.rerender();
   try {
     if (T.own == null) { T.own = await ownUser(X); if (!T.own) { T.own = null; throw new Error("Eigenes Cardmarket-Konto nicht lesbar. Ohne den Namen würde euer eigenes Angebot mitzählen."); } }
-    const lang = p.acc ? 0 : LANG[artLang(r.name)] || 0, read = async cid => { const all = []; for (let start = 0; start < 300; start += 100) { const { data } = await cmApi(X, "articles/" + p.id, { userType: "commercial", sellerCountry: cid, idLanguage: lang || undefined, start, maxResults: 100 });
+    const lang = p.acc ? 0 : LANG[langOf(r)] || 0, read = async cid => { const all = []; for (let start = 0; start < 300; start += 100) { const { data } = await cmApi(X, "articles/" + p.id, { userType: "commercial", sellerCountry: cid, idLanguage: lang || undefined, start, maxResults: 100 });
       const a = [].concat(data?.article || []).filter(Boolean); all.push(...a); if (a.length < 100) break; } return competitors(all, T.own); };
     const at = await read(1), de = at.length < 2 ? await read(7) : []; T.off[key] = { at, de, g: refGroup(at, de), t: Date.now(), pid: p.id };
   } catch (e) { T.off[key] = { err: e.message || String(e) }; }
   X.rerender();
 }
 async function offersAll(X, L) {
-  T.stop = false; let bad = 0; for (const [i, r] of L.entries()) { if (T.stop || !X.isPage()) break; T.busy = `Händler abfragen … ${i + 1}/${L.length}`; await offers(X, r); if (T.off[r.id]?.err) { if (++bad >= 2) { T.err = "Abgebrochen: " + T.off[r.id].err; break; } } else bad = 0; }
-  T.busy = ""; X.rerender();
+  T.stop = false; T.query = true; let bad = 0; for (const [i, r] of L.entries()) { if (T.stop || !X.isPage()) break; T.busy = `Händler abfragen … ${i + 1}/${L.length}`; await offers(X, r); if (T.off[r.id]?.err) { if (++bad >= 2) { T.err = "Abgebrochen: " + T.off[r.id].err; break; } } else bad = 0; }
+  T.busy = ""; T.query = false; X.rerender();
 }
 const offOf = r => { const o = T.off[r.id]; return o && o.pid && o.pid !== r.p?.id ? null : o; };
-const verd = (r, mode) => { const o = offOf(r); return o?.g ? verdict(r.vk, ekOf(r), o.g, mode, T.pc) : null; };
+const verd = (r, mode) => { const o = offOf(r); if (o?.g && noLang(r)) return { st: "nolang", price: null, minus: 0 }; return o?.g ? verdict(r.vk, ekOf(r), o.g, mode, T.pc) : null; };
 // Vorläufige Einschätzung aus der Europa-Preisdatei (ohne Sprache/Land), solange Österreich nicht abgefragt ist
 const rough = r => { const p = prod(r); if (!p || !(p.low > 0)) return ""; return r.vk < floorHalf(p.low - .01) - .004 ? "low" : p.trend > 0 && r.vk > p.trend * (1 + T.pc / 100) ? "high" : "ok"; };
 const stateOf = (r, mode) => verd(r, mode)?.st || rough(r);
 
 // ---------- Anzeige
-const PILL = { low: ["bad", "zu günstig"], high: ["warn", "über Markt"], ok: ["ok", "passt"], cheap: ["ok", "schon günstig"], none: ["", "keine Händler"] };
+const PILL = { low: ["bad", "zu günstig"], high: ["warn", "über Markt"], ok: ["ok", "passt"], cheap: ["ok", "schon günstig"], none: ["", "keine Händler"], nolang: ["", "Sprache unklar"] };
 const pill = (c, t, title) => `<span class="pill tp-${c || "grey"}"${title ? ` title="${title}"` : ""}>${t}</span>`;
 const LK = { ok: ["ok", "Link passt"], fehlt: ["bad", "Link fehlt"], falsch: ["bad", "Link falsch"], motiv: ["grey", "ohne Link"], offen: ["grey", "Link offen"] };
-const lk = r => linkCheck(r.link, r.name, r.p, known(r));
+const lk = r => { const l = linkCheck(r.link, r.name, r.p, known(r)); return !r.p && isAcc(r) && l.st === "fehlt" ? { ...l, st: "offen" } : l; }; // Zubehör kann absichtlich leer sein (Magic-Motiv), erst zuordnen
 function artCell(r, X) {
   const s = X.esc, p = prod(r), open = T.open === String(r.id), hits = open ? search(T.find[r.id] ?? "", catOf(r)?.prods || []) : [];
   return `<td><b>${s(r.name)}</b>${r.web === false ? ` <span class="muted">· nicht im Webshop</span>` : ""}<div class="muted tp-sm">${p ? `CM: <a target="_blank" rel="noopener" href="https://www.cardmarket.com/de/Magic/Products?idProduct=${p.id}">${s(p.name)}</a>` : "Kein Cardmarket-Produkt gefunden"}
@@ -200,15 +202,16 @@ function linkCell(r, X) { const l = lk(r), s = X.esc; return `<td>${pill(...LK[l
 function dealerCell(r, X) {
   const o = offOf(r), s = X.esc; if (!r.p) return `<td class="muted">erst zuordnen</td>`; if (o?.busy) return `<td class="muted">lese Angebote …</td>`; if (o?.err) return `<td><span class="bad">${s(o.err)}</span> <button class="sm" data-tpoff="${r.id}">Nochmal</button></td>`;
   if (!o) return `<td><button class="sm" data-tpoff="${r.id}" ${T.busy ? "disabled" : ""}>Österreich prüfen</button></td>`; const g = o.g; if (!g.list.length) return `<td class="muted">Kein gewerblicher Händler aus AT/DE</td>`;
-  return `<td>${g.list.map(c => `<div class="nowrap">${eur(c.price)} <span class="muted tp-sm">${s(c.seller)}${c.country && c.country !== "AT" ? " · " + s(c.country) : ""}${c.power ? " · Power" : ""}${g.odd === c ? " · Ausreißer, zählt nicht" : ""}</span></div>`).join("")}<div class="muted tp-sm">${g.src}${g.one ? ", nur 1 Händler" : ""} <button class="sm" data-tpoff="${r.id}" title="Neu abfragen" ${T.busy ? "disabled" : ""}>↻</button></div></td>`;
+  return `<td>${g.list.map(c => `<div class="nowrap">${eur(c.price)} <span class="muted tp-sm">${s(c.seller)}${c.country && c.country !== "AT" ? " · " + s(c.country) : ""}${c.power ? " · Power" : ""}${g.odd === c ? " · Ausreißer, zählt nicht" : ""}</span></div>`).join("")}${g.other ? `<div class="muted tp-sm">günstiger ohne Powerseller: ${eur(g.other.price)} ${s(g.other.seller)}</div>` : ""}<div class="muted tp-sm">${g.src}${g.one ? ", nur 1 Händler" : ""} · ${new Date(o.t).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })} <button class="sm" data-tpoff="${r.id}" title="Neu abfragen" ${T.busy ? "disabled" : ""}>↻</button></div></td>`;
 }
 function vkCell(r, X, mode) {
   const v = verd(r, mode), ekG = ekOf(r), s = X.esc, m = T.msg[r.id], cf = T.confirm?.id === r.id ? T.confirm : null, out = [];
   if (m) out.push(`<div class="${m.bad ? "bad" : "ok"}">${s(m.t)}</div>`);
-  const loss = price => ekG > 0 && price < ekG - .004 ? `<div class="bad tp-sm"><b>${eur(ekG - price)} Minus je Stück</b>${r.qty > 0 ? `, ${eur((ekG - price) * r.qty)} bei ${num(r.qty)} Stück` : ""}</div>` : "";
+  const loss = price => ekG > 0 && price < ekG - .004 ? `<div class="bad tp-sm"><b>${eur(ekG - price)} Minus je Stück</b>${r.qty > 0 || r.inc > 0 ? `, ${eur((ekG - price) * (Math.max(0, r.qty) + (r.inc || 0)))} bei ${num(Math.max(0, r.qty) + (r.inc || 0))} Stück` : ""}</div>` : "";
   if (cf) return `<td><div class="tp-ask"><b>${eur(r.vk)} auf ${eur(cf.price)} ändern?</b><div class="tp-sm">Gilt für Laden, Webshop und Cardmarket.</div>${loss(cf.price)}<div class="row" style="gap:4px;margin-top:6px"><input id="tp-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN" style="width:76px"><button class="sm pri" data-tpyes="${r.id}">Ja, ändern</button><button class="sm" data-tpno="1">Abbrechen</button></div></div></td>`;
   if (v?.st === "cheap") out.push(`<div class="tp-sm">Schon so günstig wie die Händler. Eher nicht sichtbar oder kein Bedarf.</div>`);
-  if (v?.price != null) { out.push(loss(v.price)); if (mode === "alt" && r.qty > 0) out.push(`<div class="muted tp-sm">bringt bis zu ${eur(v.price * r.qty)} zurück</div>`); }
+  if (v?.st === "nolang") out.push(`<div class="muted tp-sm">Sprache fehlt im Artikelnamen, die Händlerpreise mischen alle Sprachen. Darum kein Vorschlag.</div>`);
+  if (v?.price != null) { if (!(ekG > 0)) out.push(`<div class="bad tp-sm">EK fehlt in etron, Minus nicht berechenbar</div>`); out.push(loss(v.price)); if (mode === "alt" && r.qty > 0) out.push(`<div class="muted tp-sm">bringt bis zu ${eur(v.price * r.qty)} zurück</div>`); }
   if (v && X.isBoss()) { if (r.net || r.noTax) out.push(`<div class="muted tp-sm">Preis hier gesperrt: Steuer im Artikel prüfen</div>`); else if (v.price != null || T.vkIn[r.id] != null || v.st !== "none") out.unshift(`<div class="row" style="gap:4px"><input id="tp-vk-${r.id}" data-tpvkin="${r.id}" value="${s(T.vkIn[r.id] ?? (v.price ?? r.vk).toFixed(2).replace(".", ","))}" style="width:76px;text-align:right" aria-label="Neuer VK"><button class="sm${v.price != null ? " pri" : ""}" data-tpvk="${r.id}">VK ändern</button></div>`); }
   else if (v?.price != null) out.unshift(`<b>${eur(v.price)}</b>`);
   return `<td>${out.join("")}</td>`;
@@ -228,7 +231,7 @@ function setView(X) {
   return { L, html: `<div class="row tp-bar"><select id="tp-set" aria-label="Set">${sets.map(x => `<option value="${s(x.n)}" ${x.n === T.set ? "selected" : ""}>${s(x.n)} (${x.q})</option>`).join("")}<option value="*" ${T.set === "*" ? "selected" : ""}>Alle Sets (${all.length})</option></select>
       <div class="games">${[["all", "Alle"], ["low", "Zu günstig"], ["high", "Über Markt"], ["few", "Knapp"], ["link", "Link prüfen"]].map(([k, t]) => `<button data-tpf="${k}" class="${T.f === k ? "on" : ""}">${t} ${inSet.filter(T1[k]).length}</button>`).join("")}</div>
       <label class="row muted tp-sm">Über Markt ab + <input id="tp-pc" type="number" min="0" max="50" value="${T.pc}"> %</label></div>
-    ${T.trunc ? `<div class="note bad">Mehr als 8000 Artikel: die Liste ist unvollständig.</div>` : ""}${cat.warn ? `<div class="note bad">${s(cat.warn)}</div>` : ""}
+    ${T.trunc[T.game] ? `<div class="note bad">Mehr als 8000 Artikel: die Liste ist unvollständig.</div>` : ""}${cat.warn ? `<div class="note bad">${s(cat.warn)}</div>` : ""}
     <div class="tablebox"><table class="tp"><thead><tr><th>Artikel</th><th class="n">Unser VK</th><th>Händler Österreich</th><th class="n">CM Europa ab</th><th>Bewertung</th><th>Noch frei</th><th>Hersteller-Link</th><th>Preis</th></tr></thead><tbody>${L.slice(0, 300).map(r => { const st = stateOf(r, "set"), P = PILL[st], f = r.fr;
       return `<tr>${artCell(r, X)}<td class="n"><b>${eur(r.vk)}</b><div class="muted tp-sm nowrap">EK ${r.ek > 0 ? eur(ekOf(r)) : "–"}</div></td>${dealerCell(r, X)}${euCell(r)}<td>${P ? pill(...P) : ""}${st && !verd(r, "set") ? `<div class="muted tp-sm">vorläufig (Europa)</div>` : ""}</td>
         <td><div class="nowrap ${few(r) ? "bad" : ""}">${f.known ? `${num(f.free)} von ${num(f.total)}` : f.sold ? `${num(f.sold)} verkauft` : "–"}</div>${f.known ? `<div class="bar-meter ${few(r) ? "over" : ""}"><i style="width:${Math.max(0, Math.min(100, f.free / f.total * 100))}%"></i></div>` : ""}${r.qty <= 0 && !(r.inc > 0 && !f.hand) ? `<label class="muted tp-sm">fix <input data-tpfix="${r.id}" id="tp-fix-${r.id}" type="number" min="0" value="${c.fix[r.tmpl] || ""}" placeholder="Menge"></label>` : ""}</td>${linkCell(r, X)}${vkCell(r, X, "set")}</tr>`; }).join("") || `<tr><td colspan="8" class="muted">Nichts in dieser Auswahl.</td></tr>`}</tbody></table></div>${L.length > 300 ? `<p class="muted">${L.length - 300} weitere, bitte Set oder Suche nutzen.</p>` : ""}
@@ -239,7 +242,7 @@ function oldView(X) {
   const all = T.old.filter(match), F = { all: () => true, dead: r => r.dead, over: r => !r.dead, sealed: r => !isAcc(r), acc: isAcc, link: badLink }, L = all.filter(F[T.f] || F.all), wert = L.reduce((n, r) => n + ekOf(r) * r.qty, 0);
   const P = L.map(r => [r, verd(r, "alt")]).filter(x => x[1]?.price != null), back = P.reduce((n, [r, v]) => n + v.price * r.qty, 0), minus = P.reduce((n, [r, v]) => n + v.minus * r.qty, 0);
   return { L, html: `<div class="row tp-bar"><div class="games">${[["all", "Alle"], ["dead", "3 Monate ohne Verkauf"], ["over", "Überbestand"], ["sealed", "Sealed"], ["acc", "Zubehör"], ["link", "Link prüfen"]].map(([k, t]) => `<button data-tpf="${k}" class="${T.f === k ? "on" : ""}">${t} ${all.filter(F[k]).length}</button>`).join("")}</div></div>
-    ${T.catErr?.length ? `<div class="note bad">Katalog nicht ladbar: ${s(T.catErr.join(" · "))}</div>` : ""}
+    ${T.trunc.alt ? `<div class="note bad">Mehr als 8000 lagernde Artikel: die Liste ist unvollständig.</div>` : ""}${T.catErr?.length ? `<div class="note bad">Katalog nicht ladbar: ${s(T.catErr.join(" · "))}</div>` : ""}
     <p><b>${eur(wert)}</b> gebunden (EK inkl. USt.)${P.length ? ` · ${P.length} Preisvorschläge: bis zu <b>${eur(back)}</b> kommen zurück${minus ? `, davon Minus zum EK <b class="bad">${eur(minus)}</b>` : ""}` : ""}</p>
     <div class="tablebox"><table class="tp"><thead><tr><th>Artikel</th><th class="n">Lagernd</th><th class="n">EK inkl. USt.</th><th class="n">Unser VK</th><th>Händler Österreich</th><th class="n">CM Europa ab</th><th>Hersteller-Link</th><th>Preis</th></tr></thead><tbody>${L.slice(0, 300).map(r => `<tr>${artCell(r, X)}<td class="n">${num(r.qty)}<div class="muted tp-sm nowrap">verkauft ${num(r.s.s3)} / ${num(r.s.s12)}</div>${r.dead ? pill("bad", "steht") : pill("warn", "Überbestand")}</td><td class="n">${r.ek > 0 ? eur(ekOf(r)) : "–"}</td><td class="n"><b>${eur(r.vk)}</b></td>${dealerCell(r, X)}${euCell(r)}${linkCell(r, X)}${vkCell(r, X, "alt")}</tr>`).join("") || `<tr><td colspan="8" class="muted">Nichts in dieser Auswahl.</td></tr>`}</tbody></table></div>${L.length > 300 ? `<p class="muted">${L.length - 300} weitere, bitte Filter oder Suche nutzen.</p>` : ""}
     <p class="muted tp-sm">„verkauft“ = letzte 3 / 12 Monate über alle Kanäle. Überbestand = in den letzten 3 Monaten weniger verkauft als im Schnitt je Quartal. Vorschlag = günstigster Powerseller aus Österreich, abgerundet auf ,50 oder ganze Euro, auch unter EK. Gibt es weniger als zwei Powerseller, zählen alle gewerblichen Händler aus Österreich, bei weniger als zwei davon auch die aus Deutschland. Ein einzelner Preis, der mehr als 25 % unter dem nächsten liegt, zählt nicht.</p>` };
@@ -249,13 +252,13 @@ const match = r => { const q = T.q.trim().toLowerCase(); return !q || (r.name + 
 export function renderTcgpreise(app, X) {
   const s = X.esc; if (!X.etronOn()) { app.innerHTML = `<div class="panel"><h1>TCG-Preise</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; X.extCheck().then(v => v && X.rerender()); return; }
   const old = extOld(X), v = old ? { html: "", L: [] } : T.tab === "set" ? setView(X) : oldView(X), loaded = T.tab === "set" ? T.rows[T.game] : T.old;
-  const todo = v.L.slice(0, 300).filter(r => r.p && !offOf(r)?.g), conf = v.L.filter(r => !r.p && r.sug?.sure);
+  const todo = v.L.slice(0, 300).filter(r => r.p && !offOf(r)?.g), conf = v.L.slice(0, 300).filter(r => !r.p && r.sug?.sure);
   app.innerHTML = `<div class="panel"><div class="row spread"><h1>TCG-Preise</h1><div class="games"><button data-tptab="set" class="${T.tab === "set" ? "on" : ""}">Set vergleichen</button><button data-tptab="alt" class="${T.tab === "alt" ? "on" : ""}">Ladenhüter</button></div></div>
     ${old ? `<div class="note bad">Dafür braucht die Chrome-Erweiterung Version ${TP_EXT} (jetzt: ${s(X.extVer())}). <a href="download/erweiterung-${TP_EXT}.zip">Erweiterung ${TP_EXT} herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : `
     ${T.tab === "set" ? `<div class="games tp-g">${Object.keys(GAMES).map(k => `<button data-tpg="${k}" class="${T.game === k ? "on" : ""}" ${T.busy ? "disabled" : ""}>${s(gname(k))}</button>`).join("")}</div>` : ""}
     <div class="row"><button class="sm ${loaded ? "" : "pri"}" id="tp-load" ${T.busy ? "disabled" : ""}>${loaded ? "↻ Neu laden" : T.tab === "set" ? "Artikel laden" : "Ladenhüter laden"}</button>
       ${loaded ? `<button class="sm pri" id="tp-all" ${T.busy || !todo.length ? "disabled" : ""}>Österreich prüfen (${todo.length})</button>${conf.length ? `<button class="sm" id="tp-conf" title="Nur Vorschläge, bei denen Art und Name fast ganz übereinstimmen">${conf.length} eindeutige Zuordnungen bestätigen</button>` : ""}<input class="search" id="tp-q" placeholder="Suchen (Name, Art.-Nr., Hersteller-Link)" value="${s(T.q)}">` : ""}
-      ${T.busy ? `<span class="muted">${s(T.busy)}</span> <button class="sm" id="tp-stop">Stopp</button>` : ""}</div>
+      ${T.busy ? `<span class="muted">${s(T.busy)}</span>${T.query ? ` <button class="sm" id="tp-stop">Stopp</button>` : ""}` : ""}</div>
     ${T.err ? `<div class="note bad">${s(T.err)}</div>` : ""}${v.html}`}</div>`;
   if (!old) bind(app, X, v.L, todo, conf);
 }
@@ -269,7 +272,7 @@ function bind(app, X, L, todo, conf) {
   on("[data-tptab]", b => { T.tab = b.dataset.tptab; T.f = "all"; T.confirm = null; T.err = ""; re(); });
   on("[data-tpg]", b => { T.game = b.dataset.tpg; T.set = ""; T.f = "all"; T.confirm = null; T.err = ""; re(); });
   on("[data-tpf]", b => { T.f = b.dataset.tpf; re(); });
-  on("#tp-load", async () => { if (T.busy) return; T.err = ""; T.confirm = null; T.busy = "Lädt …"; const old = T.tab !== "set"; try { if (old) await loadOld(X); else await loadGame(X); } catch (e) { T.err = e.message || String(e); } T.busy = ""; re(); });
+  on("#tp-load", async () => { if (T.busy) return; T.err = ""; T.confirm = null; T.msg = {}; T.busy = "Lädt …"; const old = T.tab !== "set"; try { if (old) await loadOld(X); else await loadGame(X); } catch (e) { T.err = e.message || String(e); } T.busy = ""; re(); });
   on("#tp-all", () => { if (!T.busy) { T.err = ""; T.busy = "Händler abfragen …"; offersAll(X, todo); } });
   on("#tp-stop", () => { T.stop = true; }); on("#tp-set", b => { T.set = b.value; re(); }, "onchange");
   on("#tp-pc", b => { T.pc = Math.max(0, Math.min(50, +b.value || 0)); re(); }, "onchange");
@@ -282,7 +285,7 @@ function bind(app, X, L, todo, conf) {
   on("[data-tppick]", async b => { const [id, pid] = b.dataset.tppick.split(":"), r = row(id); if (r && await saveCfg(X, { map: { [r.tmpl]: +pid } })) { T.open = ""; delete T.off[id]; again(); } });
   on("[data-tpfix]", async b => { const r = row(b.dataset.tpfix), n = Math.max(0, Math.round(+b.value || 0)); if (r && await saveCfg(X, { fix: { [r.tmpl]: n } })) re(); }, "onchange");
   on("[data-tpvkin]", b => { T.vkIn[b.dataset.tpvkin] = b.value; }, "oninput");
-  on("[data-tpvk]", b => { const r = row(b.dataset.tpvk), el = q("#tp-vk-" + b.dataset.tpvk), p = parsePrice(el?.value); if (!r) return; if (!(p > 0)) return X.toast("Bitte einen gültigen Preis eingeben."); if (Math.abs(p - r.vk) < .005) return X.toast("Das ist schon der aktuelle Preis."); T.confirm = { id: r.id, price: p }; delete T.msg[r.id]; re(); document.getElementById("tp-pin")?.focus(); });
+  on("[data-tpvk]", b => { const r = row(b.dataset.tpvk), el = q("#tp-vk-" + b.dataset.tpvk), p = parsePrice(el?.value); if (!r) return; if (!(p > 0)) return X.toast("Bitte einen gültigen Preis eingeben."); if (p >= 1 && Math.abs(p * 2 - Math.round(p * 2)) > .001) return X.toast("Bitte auf ,50 oder ganze Euro."); if (Math.abs(p - r.vk) < .005) return X.toast("Das ist schon der aktuelle Preis."); T.confirm = { id: r.id, price: p }; delete T.msg[r.id]; re(); document.getElementById("tp-pin")?.focus(); });
   on("[data-tpno]", () => { T.confirm = null; re(); });
   on("[data-tpyes]", async b => { const r = row(b.dataset.tpyes), cf = T.confirm; if (!r || !cf || cf.id !== r.id || cf.run) return; cf.run = true; b.disabled = true; const alt = r.vk;
     if (!await X.checkPin(q("#tp-pin")?.value || "")) { cf.run = false; b.disabled = false; return X.toast("PIN stimmt nicht."); }

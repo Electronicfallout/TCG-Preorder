@@ -40,3 +40,7 @@ test('Sprache auch mitten im Namen, Suche zeigt sonst ähnliche Namen', () => {
   assert.equal(M.artLang('FaB Blitz Deck - EN Heavy Hitters'), 'EN'); assert.equal(M.artLang('MTG - Nauctis Booster - DE'), 'DE'); assert.equal(M.artLang('Lorcana Portfolio B Stitch'), '');
   const P = [{ name: 'Portfolio "Stitch"' }, { name: 'Booster Box' }]; assert.equal(M.search('portfolio b stitch', P)[0].name, 'Portfolio "Stitch"'); assert.equal(M.search('xyz', P).length, 0);
 });
+test('Günstigerer Händler ohne Powerseller-Status wird gezeigt, zählt aber nicht; Sealed ohne Sprache ohne Link-Vorschlag', () => {
+  const g = M.refGroup([d(9, false), d(14), d(15)]); assert.equal(g.base, 14); assert.equal(g.other.price, 9); assert.equal(M.refGroup([d(9, false), d(14)]).other, null);
+  assert.equal(M.linkCheck('', 'Radiance Booster Display', { name: 'Radiance Booster Box' }).want, '');
+});
