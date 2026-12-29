@@ -8,6 +8,7 @@ import { renderKosten } from './kosten.js';
 import { renderMonat, lockMonat } from './monat.js';
 import { renderCardmarket } from './cardmarket.js';
 import { renderStockana, stockTick } from './stockana.js';
+import { renderTcgpreise } from './tcgpreise.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAsmkorb } from './asmkorb.js';
@@ -395,6 +396,7 @@ function renderNow(){
   else if (h==="monat") renderMonat(app, MO_CTX);
   else if (h==="cardmarket") renderCardmarket(app, CM_CTX);
   else if (h==="cmstock") renderStockana(app, SA_CTX);
+  else if (h==="tcgpreise") renderTcgpreise(app, TP_CTX);
   else if (h==="suchbegriffe") renderSuchwort(app, SW_CTX);
   else if (h==="etkunden") renderEtKunden(app, EK_CTX);
   else if (h==="abholungen") renderAbholungen(app, AB_CTX);
@@ -953,6 +955,8 @@ const KO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="kosten") render(); } };
 const MO_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="monat") render(); }, isBoss:()=>isAdmin(), isPage:()=>h0()==="monat", checkPin:async v=>{ const m=staffRec(); return !!(isAdmin()&&m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); } };
 // Cardmarket (js/cardmarket.js, Tommy 11.12.): Hersteller-Link prüfen, Preisabgleich AT/DE. Cardmarket-API nur lesend; VK setzen nur mit PIN (Tommy).
 const CM_CTX = { ...VK_CTX, provider:()=>S.provider, saveFile:(n,b)=>saveFile(n,b), rerender:()=>{ if(h0()==="cardmarket") render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), writeFile:(f,d,rev)=>S.provider.write(f,d,rev), isBoss:()=>typeof isAdmin==="function"?!!isAdmin():!!staffRec()?.pin, checkPin:async v=>{ const m=staffRec(); return !!(m&&m.pin&&v&&await pinHash(m.id,v)===m.pin); }, isPage:()=>h0()==="cardmarket", staffName:()=>staffName(), config:()=>S.config, writeConfig:(k,v)=>write("config",k,v,"set") };
+// TCG-Preise (js/tcgpreise.js, Tommy 29.12.): Vergleich mit Händlern aus Österreich je Set und für Ladenhüter; appOpen = in der App zugeteilt, noch ohne etron-Auftrag
+const TP_CTX = { ...CM_CTX, rerender:()=>{ if(h0()==="tcgpreise") render(); }, isPage:()=>h0()==="tcgpreise", appOpen:id=>{ let n=0; for(const p of Object.values(S.products||{})) if(String(p.etronArtId||"")===String(id)) for(const o of ordersOf(p.id)) if(o.status!=="Storniert"&&o.status!=="Warteliste"&&!etDone(o)) n+=+o.alloc||0; return n; } };
 // Stock-Analyse (js/stockana.js, Tommy 24.12.): Cardmarket-Bestand und Verkäufe auswerten; lädt einmal täglich automatisch, solange die App offen ist
 const SA_CTX = { ...VK_CTX, rerender:()=>{ if(h0()==="cmstock") render(); }, isPage:()=>true, isBoss:()=>!!isAdmin(), extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f), provider:()=>S.provider, saveFile:(n,b)=>saveFile(n,b), onAuto:warn=>{ S.stockWarn=warn; betaNav(); } };
 setTimeout(function saTick(){ try{ if(S.provider&&S.config&&!S.desktop) stockTick(SA_CTX).catch(()=>{}); }catch(e){} setTimeout(saTick,60*1000); },40000);
