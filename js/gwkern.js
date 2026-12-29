@@ -40,6 +40,7 @@ export function gwEdition(p, packEan, oldPc) {
   if (!p || !(p.stock > 0)) return null; const f = [], ch = p.ch || [];
   if (ch.includes("EAN") && T(p.oldEan) && T(p.oldEan) !== T(packEan)) f.push(["EAN", p.oldEan, p.newEan]);
   if (ch.includes("Lief.-Nr.") && T(p.oldCode) && ssBase(p.oldCode) !== ssBase(p.newCode)) f.push(["SS-Code", p.oldCode, p.newCode]);
+  else if (ch.includes("Herstellercode") && T(p.oldHerst) && ssBase(p.oldHerst) !== ssBase(p.newHerst)) f.push(["SS-Code", p.oldHerst, p.newHerst]);
   if (oldPc) f.push(["Artikelnummer", oldPc[0], oldPc[1]]);
   return f.length ? f : null;
 }

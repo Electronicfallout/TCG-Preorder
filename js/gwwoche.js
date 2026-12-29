@@ -2,7 +2,7 @@
 // Hochladen → Update zur Vorwoche → Änderungen in etron → neue Artikel → Planer → Bestellvorschlag → etron eintragen + Excel für GW.
 // Nichts wird ohne Klick in etron geändert, bestätigt oder verschickt wird hier nie. Achtung Kreis-Import: oben keine Werte aus app.js/artikel.js lesen.
 import { S, $, app, esc, fmtPrice, priceOf, toast, store, staffName, write, render, dlog, etronCall, etronOn, extCheck, can, isAdmin, paDownload, VK_CTX } from './app.js';
-import { ART, artLoadLists, artLink, gwDraw, gwLoad, gwReadXlsx, gwMatch, gwCompare, gwFetchOrd, gwOrdDownload, gwPoGo, artGwOrdCalc, artGwPoPlan, artGwListRows, artGwNew, artListSug, artListGo, artGwModOn, artGwModSel, artGwMinQ, artGwNoMinMap, artGwNoMin, artGwEanStored, artGwMarge, artMap, gwSet, gwSetSave, gwEanLoad, gwEanShare, gwManKey, gwManSet, gwArWhy, gwStopped, artPickSup } from './artikel.js';
+import { ART, artLoadLists, artLink, gwDraw, gwLoad, gwReadXlsx, gwMatch, gwCompare, gwFetchOrd, gwOrdDownload, gwPoGo, artGwOrdCalc, artGwPoPlan, artGwListRows, artGwNew, artListSug, artListGo, artGwModOn, artGwModSel, artGwMinQ, artGwNoMinMap, artGwNoMin, artGwEanStored, artGwMarge, artMap, gwSet, gwSetSave, gwEanLoad, gwEanShare, gwManKey, gwManSet, gwArWhy, gwStopped, artPickSup, gwFields, artGwImage, artGwImgAsk } from './artikel.js';
 import { runPlaner } from './asmkorb.js';
 import * as K from './gwkern.js';
 
@@ -12,7 +12,9 @@ const DB = { cur: undefined, prev: null, rev: null, err: "", busy: false, key: "
 const day = t => new Date(t).toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit", year: "numeric" });
 const f2 = x => x == null ? "–" : esc(fmtPrice(x));
 const wk = () => ART.G?.wk;
-const skipMap = () => S.config?.gwskip?.items || {};
+// Je Artikel ein eigenes Feld im Einstellungs-Eintrag: So geht nichts verloren, wenn zwei PCs gleichzeitig etwas setzen (die App führt pro Feld zusammen)
+const skipMap = () => gwFields("gwskip"), webMap = () => gwFields("gwweb");
+const setField = (doc, key, val) => write("config", doc, { ["k:" + key]: val }, S.config?.[doc] ? "update" : "set");
 const bad = e => `<span class="bad">✗ ${esc(e?.message || e)}</span>`;
 
 // ---------- gemerkte Liste und gemeinsame Einstellungen ----------
@@ -20,7 +22,7 @@ async function loadDb() {
   if (DB.cur !== undefined || DB.busy || !S.provider) return; DB.busy = true;
   try { const r = await S.provider.read(FILE); DB.cur = r?.data?.cur || null; DB.prev = r?.data?.prev || null; DB.rev = r?.rev || null; DB.err = ""; }
   catch (e) { DB.err = String(e.message || e); DB.cur = null; }
-  await seed(); DB.busy = false;
+  try { await seed(); } catch (e) { dlog("WARN", "GW-Woche, Einstellungen: " + (e.message || e)); } DB.busy = false;
 }
 // Tommys bisherige Einstellungen (nur auf seinem PC gespeichert) einmal für alle PCs übernehmen
 async function seed() {
@@ -50,15 +52,15 @@ async function firstBase(rows) { const P = S.provider; if (!P.readBin) return nu
 
 // ---------- Ablauf ----------
 export async function gwWkStart(o = {}) {
-  const G = ART.G; if (!G || G.busy) return; const W = G.wk = { run: "Bereite vor", at: o.at || Date.now(), d: null, base: null, warn: [], st: "", show: 200, pick: new Map(), stage: "lauf" }; gwDraw();
+  const G = ART.G; if (!G || G.busy) return; const W = G.wk = { run: "Bereite vor", at: o.at || Date.now(), d: null, base: null, warn: [], st: "", show: 200, pick: new Map(), stage: "lauf", save: !!o.neu }; gwDraw();
   const say = t => { W.run = t; gwDraw(); };
   try {
     if (!etronOn() && !await extCheck()) throw new Error("Die Chrome-Erweiterung für etron wurde nicht gefunden.");
     for (let i = 0; ART.loading && i < 200; i++) await new Promise(r => setTimeout(r, 150)); if (!ART.lists?.sup) await artLoadLists();
     if (!artPickSup(/games\s*workshop/i)) throw new Error("Lieferant „Games Workshop“ in etron nicht gefunden."); await shareTax();
     say("Vergleiche mit der letzten Liste"); const rows = K.gwSnap(G.rows);
-    if (o.neu) { try { await saveList(G); } catch (e) { W.warn.push("Die Liste konnte nicht für die nächste Woche gemerkt werden: " + (e.message || e)); } }
-    W.base = DB.prev; if (!W.base) try { W.base = await firstBase(rows); } catch (e) { dlog("WARN", "GW-Woche, Archivliste: " + (e.message || e)); }
+    if (o.neu) { try { await saveList(G); W.save = false; } catch (e) { W.warn.push("Die Liste konnte nicht für die nächste Woche gemerkt werden: " + (e.message || e)); } }
+    W.base = W.save ? DB.cur : DB.prev; if (!W.base) try { W.base = await firstBase(rows); } catch (e) { dlog("WARN", "GW-Woche, Archivliste: " + (e.message || e)); }
     if (W.base) W.d = K.gwDiff(W.base.rows, rows, m => { const s = artGwModSel(); return !s || s.includes(m); });
     say("Gleiche mit etron ab, das dauert ein paar Minuten"); if (!await gwMatch(gwDraw)) throw new Error(G.stop ? "Angehalten." : "Der Abgleich mit etron ist nicht durchgelaufen. " + String(G.st || "").replace(/<[^>]*>/g, ""));
     say("Lese Preise und Nummern aus etron"); if (!await gwCompare(gwDraw, { names: true, pack: true, show: true })) throw new Error(G.stop ? "Angehalten." : "Der Vergleich mit etron ist nicht durchgelaufen. " + String(G.st || "").replace(/<[^>]*>/g, ""));
@@ -104,15 +106,17 @@ function pickRow(G, r) { const W = G.wk, s = new Set(), p = r.pv; W.pick.set(r, 
   // Mindestbestand: von selbst angehakt nur, wenn der Artikel gerade ins Modul gekommen oder daraus verschwunden ist, sonst ist die Abweichung vermutlich gewollt
   if (has(r, "MIN")) { const i = G.rows.indexOf(r), neu = W.d?.modNeu.some(x => x.j === i), weg = W.d?.modWeg.some(x => x.j === i); if (/archivieren/.test(p.opCh || "") ? weg || artGwNoMin(r) : neu) s.add("MIN"); } }
 function picks(G) { G.wk.pick = new Map(); for (const r of G.rows) if (r.pid && r.pv) pickRow(G, r); }
-const chRows = (G, ks) => G.rows.filter(r => r.pid && r.pv && !r.wkDone && !edOpen(r) && ks.some(k => has(r, k)));
+const chRows = (G, ks) => G.rows.filter(r => r.pid && r.pv && !edOpen(r) && ks.some(k => has(r, k)));
 const MAIN = ["VK", "EK", "SS", "EAN", "MIN"], EXTRA = ["NAME", "PACK"];
-const todoRows = G => G.rows.filter(r => r.pid && r.pv && !r.wkDone && !edOpen(r) && [...(G.wk.pick.get(r) || [])].some(k => has(r, k)));
+const todoRows = G => G.rows.filter(r => r.pid && r.pv && !edOpen(r) && [...(G.wk.pick.get(r) || [])].some(k => has(r, k)));
 // Nur Angehaktes wird mitgeschickt; was fehlt, fasst etron nicht an
 const item = (r, on) => ({ id: r.pid, vk: on("VK") ? r.vk : null, ek: on("EK") ? r.ek : null, ...(on("SS") ? { code: r.supcode, setCode: true, herst: r.ss } : {}), ...(on("EAN") && r.ean ? { ean: r.ean, setEan: true } : {}), name: on("NAME") ? r.name : "", minq: on("MIN") ? artGwMinQ(r) : null, ...(on("PACK") ? { pack: r.qty } : {}) });
+// Übernommenes aus der Vorschau streichen, nicht Angehaktes bleibt stehen
+function applied(r, s) { const N = { VK: ["VK"], EK: ["EK"], SS: ["Lief.-Nr.", "Herstellercode"], EAN: ["EAN"], MIN: ["Min"], NAME: ["Name"], PACK: ["Packung"] }, weg = [...s].filter(k => has(r, k) && may(k)).flatMap(k => N[k]); r.pv.ch = r.pv.ch.filter(c => !weg.includes(c)); if (weg.includes("EK")) r.pv.lineCh = (r.pv.lineCh || []).filter(c => c !== "price"); s.clear(); }
 async function applyCh() { const G = ART.G, W = G.wk, T = todoRows(G); if (!T.length || W.run || G.busy) return; let ok = 0; const err = [];
   G.busy = true; for (let i = 0; i < T.length; i += 20) { const part = T.slice(i, i + 20); W.run = `Übernehme Änderungen in etron: ${i} von ${T.length}`; gwDraw();
     try { const res = await etronCall("art_prices", { supplier: ART.f.supplier, hf: artMap().herst || "", items: part.map(r => { const s = W.pick.get(r); return item(r, k => s.has(k) && has(r, k) && may(k)); }) });
-      for (const r of part) { const o = (res.rows || []).find(x => x.id === r.pid); if (!o || o.err || /^Fehler/.test(o.opCh || "")) { r.err = o?.err || o?.opCh || "keine Antwort"; err.push(`${r.name}: ${r.err}`); } else { r.wkDone = true; r.err = ""; ok++; } } }
+      for (const r of part) { const o = (res.rows || []).find(x => x.id === r.pid); if (!o || o.err || /^Fehler/.test(o.opCh || "")) { r.err = o?.err || o?.opCh || "keine Antwort"; err.push(`${r.name}: ${r.err}`); } else { applied(r, W.pick.get(r)); r.err = ""; ok++; } } }
     catch (e) { for (const r of part) r.err = String(e.message || e); err.push(`${part.length} Artikel: ${e.message || e}`); } }
   G.busy = false; W.run = ""; W.chSt = `<span class="${err.length ? "bad" : "ok"}">${err.length ? "⚠" : "✓"} ${ok} Artikel in etron geändert.${err.length ? " Nicht geklappt: " + esc(err.slice(0, 5).join(" · ")) : ""}</span>`; dlog("INFO", `GW-Woche: ${ok} Artikel geändert, ${err.length} Fehler`); gwDraw(); }
 
@@ -122,22 +126,21 @@ function news(G) { const W = G.wk, added = new Set((W.d?.neu || []).map(x => x.j
   G.rows.forEach((r, i) => { if (!r.checked || r.pid || r.amb || !(r.vk > 0) || r.made) return; const ed = r.ed?.done === "neu"; if (!ed && !artGwModOn(r) && !added.has(i)) return; if (!ed && K.gwSkipped(skipMap(), r)) return; r.wkAdd = added.has(i); W.neu.push(r); });
   const fresh = W.neu.filter(r => !r.lr); if (fresh.length) { const L = artGwListRows(fresh); artListSug({ rows: L }); fresh.forEach((r, i) => { r.lr = L[i]; r.nOn = artGwModOn(r) && !lrMiss(r).length; }); } }
 const neuList = G => (G.wk.neu || []).filter(r => !r.pid && !r.made && !edOpen(r) && (r.ed?.done === "neu" || !K.gwSkipped(skipMap(), r)));
-const setSkip = async (r, on, key) => { const m = { ...skipMap() }; if (on) m[K.gwSkipKey(r)] = { ss: r.ss, ean: String(r.ean || r.eanVE || ""), name: r.lr?.name || r.name, at: Date.now(), by: staffName() || "" }; else delete m[key]; return write("config", "gwskip", { items: m }, "set"); };
+const setSkip = (r, on, key) => setField("gwskip", on ? K.gwSkipKey(r) : key, on ? { ss: r.ss, ean: String(r.ean || r.eanVE || ""), name: r.lr?.name || r.name, at: Date.now(), by: staffName() || "" } : null);
 async function createNew() { const G = ART.G, W = G.wk, T = neuList(G).filter(r => r.nOn && !lrMiss(r).length); if (!T.length || W.run || G.busy) return; if (!can("art")) return toast("Dafür fehlt das Recht „Artikel anlegen“.", 5000);
   const L = { src: "Games Workshop", rows: T.map(r => ({ ...r.lr, on: true, st: "", done: false })), checked: true, catOk: true, wk: true, onDraw: () => { const n = L.rows.filter(x => x.done).length; W.run = `Lege neue Artikel an: ${n} von ${L.rows.length}`; gwDraw(); } }, keep = ART.L, pub = ART.f.publish, im = ART.f.imgOn, ap = ART.f.app, oo = ART.f.oos, op = ART.f.opOn; let e0 = "";
   G.busy = true; W.run = "Lege neue Artikel an"; gwDraw(); ART.L = L; Object.assign(ART.f, { publish: false, imgOn: true, app: false, oos: false, opOn: false }); // nie gleich im Webshop: erst wenn alle Daten da sind
   try { await artListGo(); } catch (e) { e0 = String(e.message || e); } finally { ART.L = keep; Object.assign(ART.f, { publish: pub, imgOn: im, app: ap, oos: oo, opOn: op }); }
-  const web = { ...(S.config?.gwweb?.ids || {}) }, res = []; let ok = 0;
-  for (const [i, r] of T.entries()) { const x = L.rows[i]; r.lrSt = x.st; if (!x.done || !x.resId) { res.push(`${esc(r.lr.name)}: ${x.st || "nicht angelegt"}`); continue; } r.made = true; r.pid = x.resId; r.nOn = false; ok++; web[x.resId] = { name: r.lr.name, at: Date.now() }; if (/Nachbestellregel:/.test(x.st)) res.push(`${esc(r.lr.name)}: ${x.st}`);
+  const res = []; let ok = 0;
+  for (const [i, r] of T.entries()) { const x = L.rows[i]; r.lrSt = x.st; if (!x.done || !x.resId) { res.push(`${esc(r.lr.name)}: ${x.st || "nicht angelegt"}`); continue; } r.made = true; r.pid = x.resId; r.nOn = false; ok++; await setField("gwweb", x.resId, { name: r.lr.name, ss: r.ssBare, lang: r.lang || "", at: Date.now() }); if (/Nachbestellregel:/.test(x.st)) res.push(`${esc(r.lr.name)}: ${x.st}`);
     if (r.ed?.done === "neu") { const s = await setStop({ pid: r.ed.old.id, ss: r.ed.old.code, name: r.ed.old.name }, true); if (!s) res.push(`${esc(r.ed.old.name)}: „Nicht mehr nachbestellen“ hat nicht geklappt, bitte unten noch einmal setzen`); else r.ed.stopped = true; } }
-  if (ok) await write("config", "gwweb", { ids: web }, "set"); G.busy = false; W.run = ""; W.neuSt = `<span class="${res.length || e0 ? "bad" : "ok"}">${res.length || e0 ? "⚠" : "✓"} ${ok} von ${T.length} Artikeln angelegt.</span>${e0 ? " " + bad(e0) : ""}${res.length ? "<br>" + res.join("<br>") : ""}`; dlog("INFO", `GW-Woche: ${ok} neue Artikel`); gwDraw();
+  G.busy = false; W.run = ""; W.neuSt = `<span class="${res.length || e0 ? "bad" : "ok"}">${res.length || e0 ? "⚠" : "✓"} ${ok} von ${T.length} Artikeln angelegt.</span>${e0 ? " " + bad(e0) : ""}${res.length ? "<br>" + res.join("<br>") : ""}`; dlog("INFO", `GW-Woche: ${ok} neue Artikel`); gwDraw();
   if (ok && !res.length && !e0) order(); }
 
 // ---------- Nicht mehr nachbestellen ----------
-async function setStop(a, on) { const k = String(a.pid), cur = artGwNoMinMap()[k] || {};
-  try { const r = await etronCall("gw_stop", { pid: a.pid, on, ops: cur.ops || [] }), ids = { ...artGwNoMinMap() }; if (on) ids[k] = { ss: a.ss || "", name: a.name || "", ...cur, at: Date.now(), by: staffName() || "", stop: true, had: cur.stop ? !!cur.had : !!cur.at, ops: [...new Set([...(cur.ops || []), ...(r.ops || [])])] };
-    else if (cur.had) { const { stop, ops, had, ...rest } = cur; ids[k] = rest; } else delete ids[k];
-    if (!await write("config", "gwnomin", { ids }, "set")) { if (on && r.ops?.length) await etronCall("gw_stop", { pid: a.pid, on: false, ops: r.ops }).catch(() => { }); return false; } return true; }
+async function setStop(a, on) { const k = String(a.pid), cur = gwFields("gwstop")[k] || {};
+  try { const r = await etronCall("gw_stop", { pid: a.pid, on, ops: cur.ops || [] });
+    if (!await setField("gwstop", k, on ? { ss: a.ss || "", name: a.name || "", ...cur, at: Date.now(), by: staffName() || "", stop: true, ops: [...new Set([...(cur.ops || []), ...(r.ops || [])])] } : null)) { if (on && r.ops?.length) await etronCall("gw_stop", { pid: a.pid, on: false, ops: r.ops }).catch(() => { }); return false; } return true; }
   catch (e) { toast("Nicht geklappt: " + (e.message || e), 7000); return false; } }
 
 // ---------- Bestellung ----------
@@ -157,9 +160,19 @@ async function finish() { const G = ART.G, W = G.wk; if (W.run || G.busy) return
   const dl = await gwOrdDownload(X.C); W.fin = txt + (dl ? "<br>Die Excel für GW ist heruntergeladen. Bitte die Anfrage in etron bestätigen und die Excel an GW schicken." : '<br><span class="bad">Die Excel konnte nicht erstellt werden.</span>'); W.ordStage = "fertig"; gwDraw(); }
 
 // ---------- Webshop ----------
-async function web(pub) { const G = ART, ids = Object.keys(S.config?.gwweb?.ids || {}).map(Number); if (!ids.length || G.gwWebBusy) return; G.gwWebBusy = true; gwDraw();
-  try { const r = await etronCall("gw_web", { ids, pub: pub || [], map: artMap() }); G.gwWeb = r.rows || []; const m = { ...(S.config?.gwweb?.ids || {}) }; let n = 0; for (const x of G.gwWeb) if (x.pub || x.gone) { delete m[x.id]; n++; } if (n) await write("config", "gwweb", { ids: m }, "set"); G.gwWebErr = ""; }
+async function web(pub) { const G = ART, ids = Object.keys(webMap()).map(Number); if (!ids.length || G.gwWebBusy) return; G.gwWebBusy = true; gwDraw();
+  try { const r = await etronCall("gw_web", { ids, pub: pub || [], map: artMap() }); G.gwWeb = r.rows || []; for (const x of G.gwWeb) if (x.pub || x.gone) await setField("gwweb", x.id, null); G.gwWebErr = ""; }
   catch (e) { G.gwWebErr = String(e.message || e); } G.gwWebBusy = false; gwDraw(); }
+
+// Fehlende Bilder der neuen Artikel im GW-Portal holen; sperrt GW die Suche, wartet die App und macht dann weiter
+const noImg = () => { const m = webMap(); return (ART.gwWeb || []).filter(r => !r.pub && r.miss.includes("Bild") && m[r.id]?.ss && !(ART.gwAsk || []).some(a => a.pid === r.id)); };
+async function webImgs() { const A = ART; if (A.gwImgRun) return; const T = noImg(), m = webMap(), run = A.gwImgRun = { st: "", stop: false }; let ok = 0; const bad = [];
+  for (const [i, r] of T.entries()) { if (run.stop) break; const say = t => { run.st = `${t || "Suche Bild"}: ${r.name} (${i + 1} von ${T.length})`; gwDraw(); }; say(); const x = m[r.id];
+    const img = await artGwImage(x.ss + (x.lang ? "|" + x.lang : ""), { wait: true, say, stopped: () => run.stop }); if (run.stop) break;
+    if (!img) { bad.push(`${r.name}: ${A.imgInfo?.none ? "bei GW kein Bild" : A.imgErr}`); if (A.imgInfo?.login || A.imgInfo?.limited) break; continue; }
+    if (A.imgInfo?.other) { artGwImgAsk({ pid: r.id, name: r.name, ss: x.ss, lang: x.lang, title: A.imgInfo.title, img, old: false }); continue; }
+    try { await etronCall("art_update", { id: r.id, image: img, imgReplace: false, map: artMap() }); ok++; } catch (e) { bad.push(`${r.name}: ${e.message || e}`); } }
+  A.gwImgSt = `<span class="${bad.length ? "bad" : "ok"}">${ok} Bild${ok === 1 ? "" : "er"} eingetragen.${run.stop ? " Angehalten." : ""}${bad.length ? " " + esc(bad.slice(0, 5).join(" · ")) : ""}</span>`; A.gwImgRun = null; gwDraw(); if (ok) web(); }
 
 // ---------- Anzeige ----------
 const box = (n, t, body, o = {}) => `<section class="panel gww" id="gww-${o.id || n}"><h2>${n ? `<span class="gwwn">${n}</span> ` : ""}${t}</h2>${body}</section>`;
@@ -174,18 +187,18 @@ function startHtml() { const c = DB.cur, old = c && K.gwOld(c.at), a = c && K.gw
 const advBtn = () => `<p><button type="button" class="sm" id="gww-adv">${ART.gwAdv ? "Einzelne Schritte ausblenden" : "Einzelne Schritte und Einstellungen"}</button></p>`;
 
 function diffHtml(G) { const W = G.wk, d = W.d; if (!d) return box(1, "Update zur Vorwoche", '<p class="muted">Es gibt noch keine ältere Liste zum Vergleichen. Ab der nächsten Woche steht hier, was sich geändert hat.</p>');
-  const L = (t, A, f) => `<details class="gwsec" ${A.length && A.length <= 15 ? "open" : ""}><summary><b>${A.length}</b> ${t}</summary>${A.length ? tab(["Artikel", "SS-Code", ""], A.slice(0, 300).map(f), "35vh") : ""}${A.length > 300 ? `<p class="muted">… nur die ersten 300 angezeigt.</p>` : ""}</details>`, row = (r, x) => `<tr><td>${esc(r.n)}</td><td class="mono">${esc(r.ss)}</td><td>${x}</td></tr>`;
+  const L = (t, A, f, k) => `<details class="gwsec" data-gwwd="${k}" ${W.open?.[k] ?? (A.length > 0 && A.length <= 15) ? "open" : ""}><summary><b>${A.length}</b> ${t}</summary>${A.length ? tab(["Artikel", "SS-Code", ""], A.slice(0, 300).map(f), "35vh") : ""}${A.length > 300 ? `<p class="muted">… nur die ersten 300 angezeigt.</p>` : ""}</details>`, row = (r, x) => `<tr><td>${esc(r.n)}</td><td class="mono">${esc(r.ss)}</td><td>${x}</td></tr>`;
   return box(1, "Update zur Vorwoche", `<p class="muted">Verglichen mit der Liste vom ${day(W.base.at)}.</p>
-    ${L("neu in euren Modulen", d.modNeu, x => row(x.r, x.ganz ? "neu in der Liste" : `war ${x.von ? "Modul " + esc(x.von) : "in keinem Modul"}, jetzt ${esc(x.r.m)}`))}
-    ${L("aus euren Modulen verschwunden", d.modWeg, x => row(x.r, x.ganz ? "nicht mehr in der Liste" : `war ${esc(x.von)}, jetzt ${x.r.m ? esc(x.r.m) : "in keinem Modul"}`))}
-    ${L("mit geänderten Nummern", d.num, x => row(x.r, numTxt(x.f) + (x.guess ? '<div class="muted">nur über den Namen erkannt</div>' : "")))}
+    ${L("neu in euren Modulen", d.modNeu, x => row(x.r, x.ganz ? "neu in der Liste" : `war ${x.von ? "Modul " + esc(x.von) : "in keinem Modul"}, jetzt ${esc(x.r.m)}`), "d1")}
+    ${L("aus euren Modulen verschwunden", d.modWeg, x => row(x.r, x.ganz ? "nicht mehr in der Liste" : `war ${esc(x.von)}, jetzt ${x.r.m ? esc(x.r.m) : "in keinem Modul"}`), "d2")}
+    ${L("mit geänderten Nummern", d.num, x => row(x.r, numTxt(x.f) + (x.guess ? '<div class="muted">nur über den Namen erkannt</div>' : "")), "d3")}
     <p class="muted">Insgesamt ${d.neu.length} Artikel neu in der Liste, ${d.weg.length} nicht mehr dabei.</p>`); }
 
 function edsHtml(G) { const W = G.wk, A = W.eds || []; if (!A.length) return ""; const dis = W.run ? "disabled" : "", open = A.filter(e => !e.done).length;
   const res = { neu: e => e.stopped ? "neuer Artikel angelegt, alter wird abverkauft" : "neuer Artikel (unten bei „Neue Artikel“), alter wird abverkauft", nr: () => "nur die Nummer ändern (unten bei „Änderungen“)", anders: () => "nicht derselbe Artikel" };
   return box("!", `Neue Auflage? <span class="muted">${open ? `${open} offen` : "alle entschieden"}</span>`, `<p>GW führt diese Artikel mit neuen Nummern. Liegt noch die alte Schachtel im Lager, ändert die App nichts von selbst.</p>
     ${tab(["Artikel in etron", "Lager", "Was GW geändert hat", "Was soll passieren?"], A.map((e, i) => `<tr><td>${esc(e.old.name)}${artLink(e.old.id)}${e.kind === "name" ? `<div class="muted">GW-Liste: ${esc(e.r.name)} (nur ähnlicher Name)</div>` : ""}</td><td><b class="${e.old.qty > 0 ? "bad" : ""}">${e.old.qty}</b></td><td>${numTxt(e.f)}</td>
-      <td>${e.done ? `<span class="ok">✓ ${res[e.done](e)}</span>${e.done === "anders" ? ` <button type="button" class="sm" data-gwed="${i}|" ${dis}>ändern</button>` : ""}` : `<div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="${e.old.qty > 0 ? "pri" : ""}" data-gwed="${i}|neu" ${dis}>Neuen Artikel anlegen, alten abverkaufen</button><button type="button" data-gwed="${i}|nr" ${dis}>Nur die Nummer ändern</button>${e.kind !== "gleich" ? `<button type="button" data-gwed="${i}|anders" ${dis}>Nicht derselbe Artikel</button>` : ""}</div>`}</td></tr>`), "50vh", "gww-edt")}`, { id: "ed" }); }
+      <td>${e.done ? `<span class="ok">✓ ${res[e.done](e)}</span>${e.done === "anders" ? ` <button type="button" class="sm" data-gwed="${i}|" ${dis}>ändern</button>` : ""}` : `<div class="row" style="gap:6px;flex-wrap:wrap">${e.r.viaEan && e.kind === "gleich" ? "" : `<button type="button" class="${e.old.qty > 0 ? "pri" : ""}" data-gwed="${i}|neu" ${dis}>Neuen Artikel anlegen, alten abverkaufen</button>`}<button type="button" data-gwed="${i}|nr" ${dis}>Nur die Nummer ändern</button>${e.r.viaEan && e.kind === "gleich" ? '<span class="muted">gleiche EAN, also dieselbe Schachtel</span>' : ""}${e.kind !== "gleich" ? `<button type="button" data-gwed="${i}|anders" ${dis}>Nicht derselbe Artikel</button>` : ""}</div>`}</td></tr>`), "50vh", "gww-edt")}`, { id: "ed" }); }
 
 function chHtml(G) { const W = G.wk, M = chRows(G, MAIN), X = chRows(G, EXTRA), T = todoRows(G).length, dis = W.run ? "disabled" : "";
   const cell = (r, k) => { if (!has(r, k)) return ""; const [a, b] = oldNew(r, k), on = W.pick.get(r)?.has(k); return `<label class="gwwf"><input type="checkbox" data-gwf="${G.rows.indexOf(r)}|${k}" ${on ? "checked" : ""} ${dis || (may(k) ? "" : "disabled")}> <span>${k === "SS" || k === "EAN" ? `<span class="mono">${arrow(a, b)}</span>` : a ? arrow(a, b) : b}</span></label>`; };
@@ -219,9 +232,9 @@ function ordHtml(G) { const W = G.wk, dis = W.run ? "disabled" : ""; let b = "";
     <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="pri" id="gww-fin" ${dis || wait.length || (!n.length && !red.length) ? "disabled" : ""}>In etron eintragen und Excel für GW herunterladen</button><button type="button" id="gww-ord" ${dis}>Vorschlag neu holen</button></div>`; }
   return box(4, "Bestellung", b); }
 
-function webHtml() { const ids = Object.keys(S.config?.gwweb?.ids || {}), R = ART.gwWeb || [], dis = ART.gwWebBusy ? "disabled" : ""; if (!ids.length || !can("art")) return ""; const rows = R.filter(r => ids.includes(String(r.id)) && !r.pub), ok = rows.filter(r => !r.miss.length);
+function webHtml() { const ids = Object.keys(webMap()), R = ART.gwWeb || [], dis = ART.gwWebBusy ? "disabled" : ""; if (!ids.length || !can("art")) return ""; const rows = R.filter(r => ids.includes(String(r.id)) && !r.pub), ok = rows.filter(r => !r.miss.length);
   return `<details class="panel gww" data-gwwd="web" ${ART.gwWebOpen ? "open" : ""}><summary><b>${ids.length} neue GW-Artikel noch nicht im Webshop</b></summary><p class="muted">Freigegeben wird erst, wenn Bild, Text, Kategorie, Preis und Herstellerangaben da sind. Fehlendes bitte in etron ergänzen.</p>${ART.gwWebErr ? `<p class="bad">${esc(ART.gwWebErr)}</p>` : ""}
-    ${rows.length ? tab(["Artikel", "Fehlt noch"], rows.map(r => `<tr><td>${esc(r.name)}${artLink(r.id)}</td><td>${r.miss.length ? `<span class="bad">${esc(r.miss.join(", "))}</span>` : '<span class="ok">✓ alles da</span>'}</td></tr>`)) : ""}<div class="row" style="gap:8px"><button type="button" id="gww-web" ${dis}>${dis ? "… prüfe" : "Jetzt prüfen"}</button>${ok.length ? `<button type="button" class="pri" id="gww-pub" ${dis}>${ok.length} im Webshop freigeben</button>` : ""}</div></details>`; }
+    ${rows.length ? tab(["Artikel", "Fehlt noch"], rows.map(r => `<tr><td>${esc(r.name)}${artLink(r.id)}</td><td>${r.miss.length ? `<span class="bad">${esc(r.miss.join(", "))}</span>` : '<span class="ok">✓ alles da</span>'}</td></tr>`)) : ""}${ART.gwImgRun ? `<p role="status">⏳ ${esc(ART.gwImgRun.st)} <button type="button" class="sm" id="gww-imgx">Anhalten</button></p>` : ART.gwImgSt ? `<p>${ART.gwImgSt}</p>` : ""}<div class="row" style="gap:8px">${noImg().length && !ART.gwImgRun ? `<button type="button" id="gww-imgs" ${dis}>${noImg().length} fehlende Bilder bei GW holen</button>` : ""}<button type="button" id="gww-web" ${dis}>${dis ? "… prüfe" : "Jetzt prüfen"}</button>${ok.length ? `<button type="button" class="pri" id="gww-pub" ${dis}>${ok.length} im Webshop freigeben</button>` : ""}</div></details>`; }
 function exclHtml() { const A = Object.entries(skipMap()), B = Object.entries(artGwNoMinMap()).filter(([, x]) => x.stop); if (!A.length && !B.length) return ""; const dis = wk()?.run ? "disabled" : "", info = x => `${x.at ? day(x.at) : ""}${x.by ? ", " + esc(x.by) : ""}`;
   return `<details class="panel gww" data-gwwd="ex" ${ART.gwExOpen ? "open" : ""}><summary><b>Ausgeschlossen:</b> ${A.length} nicht aufgenommen, ${B.length} nicht mehr nachbestellen</summary>${tab(["Artikel", "SS-Code", "Was", "Gesetzt", ""], [...A.map(([k, x]) => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.ss)}</td><td>nicht aufnehmen</td><td>${info(x)}</td><td><button type="button" class="sm" data-gwunskip="${esc(k)}" ${dis}>zurücknehmen</button></td></tr>`), ...B.map(([k, x]) => `<tr><td>${esc(x.name)}${artLink(+k)}</td><td class="mono">${esc(x.ss || "")}</td><td>nicht mehr nachbestellen</td><td>${info(x)}</td><td><button type="button" class="sm" data-gwst="${esc(k)}|0" ${dis}>zurücknehmen</button></td></tr>`)])}</details>`; }
 
@@ -235,12 +248,12 @@ export function gwWkHtml() { const G = ART.G, W = G?.wk; if (!G) return startHtm
 export function gwWkBind() { const G = ART.G, W = G?.wk, each = (s, f) => app.querySelectorAll(s).forEach(f), on = (s, f) => { const b = $(s); if (b) b.onclick = f; };
   if (DB.cur === undefined && !DB.busy && S.provider && S.config) loadDb().then(() => { gwDraw(); gwWkEnter(); }); else gwWkEnter();
   { const f = $("#gww-file"); if (f) f.onchange = () => upload(f.files[0]); } on("#gww-use", () => useStored(true)); on("#gww-adv", () => { ART.gwAdv = !ART.gwAdv; render(); });
-  each("[data-gwwd]", d => d.ontoggle = () => { const k = d.dataset.gwwd; if (k === "web") { const n = d.open !== !!ART.gwWebOpen; ART.gwWebOpen = d.open; if (n && d.open && !ART.gwWeb) web(); } else if (k === "ex") ART.gwExOpen = d.open; else if (W && !!W.open?.[k] !== d.open) { W.open = { ...W.open, [k]: d.open }; gwDraw(); } });
-  on("#gww-web", () => web()); on("#gww-pub", () => web((ART.gwWeb || []).filter(r => !r.pub && !r.miss.length).map(r => r.id)));
+  each("[data-gwwd]", d => d.ontoggle = () => { const k = d.dataset.gwwd; if (k === "web") { const n = d.open !== !!ART.gwWebOpen; ART.gwWebOpen = d.open; if (n && d.open && !ART.gwWeb) web(); } else if (k === "ex") ART.gwExOpen = d.open; else if (W && /^d\d$/.test(k)) W.open = { ...W.open, [k]: d.open }; else if (W && !!W.open?.[k] !== d.open) { W.open = { ...W.open, [k]: d.open }; gwDraw(); } });
+  on("#gww-web", () => web()); on("#gww-imgs", webImgs); on("#gww-imgx", () => { if (ART.gwImgRun) ART.gwImgRun.stop = true; }); on("#gww-pub", () => web((ART.gwWeb || []).filter(r => !r.pub && !r.miss.length).map(r => r.id)));
   each("[data-gwunskip]", b => b.onclick = async () => { await setSkip(null, false, b.dataset.gwunskip); if (wk()?.stage === "bereit") news(ART.G); gwDraw(); });
   each("[data-gwst]", b => b.onclick = async () => { const [p, v] = b.dataset.gwst.split("|"), g = ART.G, r = g?.rows.find(x => String(x.pid) === p), m = artGwNoMinMap()[p]; if (wk()?.run) return; b.disabled = true; if (await setStop({ pid: +p, ss: r?.ss || m?.ss || "", name: r?.pv?.name || r?.name || m?.name || "" }, v === "1")) { if (r) gwManSet([gwManKey(r)], null); toast(v === "1" ? "Wird nicht mehr nachbestellt. Kundenaufträge kommen weiter in den Vorschlag." : "Zurückgenommen, die Nachbestellregel gilt wieder.", 5000); } gwDraw(); });
   if (!W) return;
-  on("#gww-new", () => { if (W.run || G.busy) return; ART.G = null; gwDraw(); }); on("#gww-re", () => gwWkStart({ at: W.at }));
+  on("#gww-new", () => { if (W.run || G.busy) return; ART.G = null; gwDraw(); }); on("#gww-re", () => gwWkStart({ at: W.at, neu: W.save }));
   each("[data-gwwmore]", b => b.onclick = () => { W.show += 300; gwDraw(); });
   each("[data-gwed]", b => b.onclick = () => { const [i, h] = b.dataset.gwed.split("|"), e = W.eds[+i]; if (h) edPick(e, h); else { e.done = ""; gwDraw(); } });
   each("[data-gwf]", c => c.onchange = () => { const [i, k] = c.dataset.gwf.split("|"), s = W.pick.get(G.rows[+i]); if (s) c.checked ? s.add(k) : s.delete(k); gwDraw(); });
