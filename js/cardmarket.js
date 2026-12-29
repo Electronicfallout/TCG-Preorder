@@ -165,7 +165,7 @@ async function gamesFor(X, hintName, all) { const G = await games(X); if (all) r
 const arr = (j, k) => { const v = j && j[k]; return Array.isArray(v) ? v : v ? [v] : []; };
 async function games(X) { if (C.games) return C.games; if (!C.gamesP) C.gamesP = (async () => { const g = arr(await cmGet(X, "games"), "game").map(x => ({ id: +x.idGame, name: String(x.name || x.abbreviation || x.idGame) }));
   g.sort((a, b) => (a.id === 1 ? -1 : b.id === 1 ? 1 : a.id - b.id)); C.games = g; return g; })().finally(() => { C.gamesP = null; }); return C.gamesP; }
-async function ownUser(X) { if (C.own) return C.own; try { const j = await cmGet(X, "account"); C.own = String(j?.account?.username || ""); } catch (e) { X.dlog("WARN", "Cardmarket: eigenes Konto nicht lesbar: " + (e.message || e)); } return C.own; }
+export async function ownUser(X) { if (C.own) return C.own; try { const j = await cmGet(X, "account"); C.own = String(j?.account?.username || ""); } catch (e) { X.dlog("WARN", "Cardmarket: eigenes Konto nicht lesbar: " + (e.message || e)); } return C.own; }
 // exakter Name: in welchen Spielen gibt es ihn? (Magic zuerst; mit all=false Abbruch beim ersten Treffer)
 async function findExact(X, name, all, hintName, allGames) {
   const out = [];
@@ -201,7 +201,7 @@ function pidFromHits(name, hits) {
 
 // ---------- etron
 // Feld „Hersteller-Link“ am Artikel (Name je nach etron-Modul) per fields_get finden
-async function linkField(X, c) {
+export async function linkField(X, c) {
   if (C.field) return C.field;
   const fg = await X.ewCall(c, "POST", "/call/product.template/fields_get", null, { args: [], kwargs: { attributes: ["string", "type"] } }); const F = (fg?.result ?? fg) || {};
   const ok = k => F[k] && /^(char|text)$/.test(F[k].type);
@@ -239,32 +239,41 @@ function catsHtml(X) {
     <div id="cm-catbox" style="max-height:320px;overflow:auto;border:1px solid #ddd;border-radius:6px;padding:6px">${C.cats.map(x => { let d = 0; for (let p = x.parent; p && d < 12; p = byId.get(p)?.parent) d++; const on = C.catSel.has(x.id), inh = !on && inSel(x.parent);
       return `<label class="row" style="gap:4px;margin-left:${d * 16}px;${inh ? "opacity:.6" : ""}"><input type="checkbox" data-cmcat="${x.id}" ${on || inh ? "checked" : ""} ${inh ? "disabled" : ""}> ${esc(leaf(x.name))}</label>`; }).join("")}</div></details>`;
 }
-async function loadRows(X) {
-  const c = await X.ewCfg(); const f = await linkField(X, c);
-  const F = ["id", "product_tmpl_id", "name", "default_code", "qty_available", "list_price", "standard_price", "taxes_id", "create_date", f.name];
-  const known = C.cats ? new Set(C.cats.map(x => x.id)) : null, cat = catIds(X).filter(id => !known || known.has(id)), cd = cat.length ? [["categ_id", "child_of", cat]] : [];
-  const rows = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", ">", 0], ["type", "=", "product"], ...cd], fields: F, limit: 8000 }));
-  const neg = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", "<", 0], ["type", "=", "product"], ...cd], fields: ["id", "name", "qty_available", f.name], limit: 500 }));
+// etron-Zeilen → einheitliche Artikel (auch für js/tcgpreise.js); Felder: ROW_F + Hersteller-Link
+const ROW_F = ["id", "product_tmpl_id", "name", "default_code", "qty_available", "list_price", "standard_price", "taxes_id", "create_date"];
+export async function etRows(X, domain, extra = [], limit = 8000) {
+  const c = await X.ewCfg(), f = await linkField(X, c);
+  const rows = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain, fields: [...ROW_F, f.name, ...extra], limit }));
   const taxIds = [...new Set(rows.flatMap(r => r.taxes_id || []))]; const tax = new Map();
   if (taxIds.length) for (const t of X.ewList(await X.ewCall(c, "GET", "/search_read/account.tax", { domain: [["id", "in", taxIds]], fields: ["id", "amount", "price_include"], limit: 200 }))) tax.set(+t.id, t);
-  C.rows = rows.map(r => { const v = r[f.name] === false ? "" : String(r[f.name] ?? "").trim(); const t = (r.taxes_id || []).map(i => tax.get(+i)).find(Boolean);
+  const L = rows.map(r => { const v = r[f.name] === false ? "" : String(r[f.name] ?? "").trim(); const t = (r.taxes_id || []).map(i => tax.get(+i)).find(Boolean);
     // VK in etron ist brutto (Steuer „im Preis inbegriffen“). Bei Steuer exkl. ist list_price netto → Vergleich mit Brutto, VK setzen gesperrt.
     const vat = t ? (+t.amount || 0) / 100 : 0.2, net = !!t && t.price_include === false, lp = +r.list_price || 0;
     return { id: +r.id, tmpl: Array.isArray(r.product_tmpl_id) ? +r.product_tmpl_id[0] : +r.product_tmpl_id, name: String(r.name || ""), code: r.default_code || "", qty: +r.qty_available || 0,
-      vk: net ? Math.round(lp * (1 + vat) * 100) / 100 : lp, net, noTax: !t, ek: +r.standard_price || 0, vat, created: r.create_date ? String(r.create_date).replace(" ", "T") + "Z" : "", link: v, kind: linkKind(v) }; });
+      vk: net ? Math.round(lp * (1 + vat) * 100) / 100 : lp, net, noTax: !t, ek: +r.standard_price || 0, vat, created: r.create_date ? String(r.create_date).replace(" ", "T") + "Z" : "", link: v, kind: linkKind(v), raw: r }; });
+  return L;
+}
+export async function stockRows(X) { if (!C.cats) await loadCats(X); const d = catDomain(X); return etRows(X, [["qty_available", ">", 0], ["type", "=", "product"], ...d]); }
+function catDomain(X) { const known = C.cats ? new Set(C.cats.map(x => x.id)) : null, cat = catIds(X).filter(id => !known || known.has(id)); return cat.length ? [["categ_id", "child_of", cat]] : []; }
+async function loadRows(X) {
+  const c = await X.ewCfg(); const f = await linkField(X, c);
+  const cd = catDomain(X);
+  const rows = await etRows(X, [["qty_available", ">", 0], ["type", "=", "product"], ...cd]);
+  const neg = X.ewList(await X.ewCall(c, "GET", "/search_read/product.product", { domain: [["qty_available", "<", 0], ["type", "=", "product"], ...cd], fields: ["id", "name", "qty_available", f.name], limit: 500 }));
+  C.rows = rows;
   C.trunc = rows.length >= 8000;
   try { localStorage.removeItem(PID_KEY); } catch (e) {}
   C.neg = neg.map(r => ({ id: +r.id, name: String(r.name || ""), qty: +r.qty_available || 0, link: r[f.name] === false ? "" : String(r[f.name] ?? "") }));
 }
 // ausgelieferte Mengen der letzten 12 Monate (Kasse, Webshop, Cardmarket, Aufträge – alles, was an Kunden ging, minus Retouren)
-async function loadSales(X, ids) {
+export async function loadSales(X, ids, say = t => { C.busy = t; X.rerender(); }) {
   const c = await X.ewCfg(); const since = new Date(Date.now() - 366 * 864e5).toISOString().slice(0, 10) + " 00:00:00"; const by = new Map(ids.map(i => [i, []]));
   for (let i = 0; i < ids.length; i += 200) { const part = ids.slice(i, i + 200);
     for (const [dir, d] of [[1, ["location_dest_id.usage", "=", "customer"]], [-1, ["location_id.usage", "=", "customer"]]]) {
       const mv = X.ewList(await X.ewCall(c, "GET", "/search_read/stock.move", { domain: ["&", "&", "&", ["product_id", "in", part], ["state", "=", "done"], ["date", ">=", since], d], fields: ["product_id", "quantity_done", "product_qty", "date"], limit: 50000 }));
       for (const m of mv) { const pid = Array.isArray(m.product_id) ? +m.product_id[0] : +m.product_id; const L = by.get(pid); const qd = m.quantity_done != null && m.quantity_done !== false ? +m.quantity_done : +m.product_qty; if (L) L.push({ date: String(m.date).replace(" ", "T") + "Z", qty: dir * (qd || 0) }); }
     }
-    C.busy = `Verkäufe lesen … ${Math.min(i + 200, ids.length)}/${ids.length}`; X.rerender();
+    say(`Verkäufe lesen … ${Math.min(i + 200, ids.length)}/${ids.length}`);
   }
   return by;
 }
@@ -501,20 +510,27 @@ async function checkPrice(X, r) {
   } catch (e) { x.err = e.message || String(e); }
   finally { x.busy = ""; X.rerender(); }
 }
+// VK in etron schreiben: vorher frisch lesen (geänderter Preis → Abbruch), danach interne Notiz. Wirft bei Fehlern.
+export async function writeVk(X, r, price, why) {
+  if (!X.isBoss()) throw new Error("Nur Tommy (mit PIN angemeldet) kann Preise ändern.");
+  if (r.net || r.noTax) throw new Error("VK setzen gesperrt: Steuer im Artikel prüfen.");
+  if (!(price > 0)) throw new Error("Preis fehlt oder ist ungültig.");
+  const c = await X.ewCfg(), t = X.ewList(await X.ewCall(c, "GET", "/search_read/product.template", { domain: [["id", "=", r.tmpl]], fields: ["id", "list_price"], limit: 1 }))[0];
+  if (!t) throw new Error("Artikel in etron nicht gefunden");
+  const old = +t.list_price || 0; if (Math.abs(old - r.vk) > 0.004) { r.vk = old; throw new Error(`Der VK wurde inzwischen in etron geändert (jetzt ${eur(old)}). Bitte neu prüfen.`); }
+  await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: [r.tmpl], args: [{ list_price: price }], kwargs: {} });
+  const who = X.staffName();
+  try { await X.ewCall(c, "POST", "/call/product.template/message_post", null, { ids: [r.tmpl], args: [], kwargs: { body: `VK geändert von ${eur(old)} auf ${eur(price)} (${why})${who ? " – " + who : ""}`, message_type: "comment", subtype_xmlid: "mail.mt_note" } }); }
+  catch (e) { X.dlog("WARN", "Cardmarket: Notiz zum VK nicht gespeichert: " + (e.message || e)); }
+  X.dlog("INFO", `Cardmarket: VK Vorlage ${r.tmpl} ${old} → ${price}`); r.vk = price;
+}
 async function setVk(X, r, price) {
   const x = C.price[r.id] || (C.price[r.id] = {}); C.confirm = null;
   if (!X.isBoss()) { X.toast("Nur Tommy (mit PIN angemeldet) kann Preise ändern."); X.rerender(); return; }
   if (r.net || r.noTax) { X.toast("VK setzen gesperrt: Steuer im Artikel prüfen."); X.rerender(); return; }
-  try { const c = await X.ewCfg();
-    const t = X.ewList(await X.ewCall(c, "GET", "/search_read/product.template", { domain: [["id", "=", r.tmpl]], fields: ["id", "list_price"], limit: 1 }))[0];
-    if (!t) throw new Error("Artikel in etron nicht gefunden");
-    const old = +t.list_price || 0; if (Math.abs(old - r.vk) > 0.004) { r.vk = old; throw new Error(`Der VK wurde inzwischen in etron geändert (jetzt ${eur(old)}). Bitte neu prüfen.`); }
-    await X.ewCall(c, "POST", "/call/product.template/write", null, { ids: [r.tmpl], args: [{ list_price: price }], kwargs: {} });
-    const who = X.staffName(); const ek = r.ek * (1 + r.vat), top = (x.v?.top || []).map(c => eur(c.price)).join(" / ");
-    try { await X.ewCall(c, "POST", "/call/product.template/message_post", null, { ids: [r.tmpl], args: [], kwargs: { body: `VK geändert von ${eur(old)} auf ${eur(price)} (Cardmarket-Preisabgleich${top ? ", Top 3 AT/DE: " + top : ""}${price < ek ? ", unter EK" : ""})${who ? " – " + who : ""}`, message_type: "comment", subtype_xmlid: "mail.mt_note" } }); }
-    catch (e) { X.dlog("WARN", "Cardmarket: Notiz zum VK nicht gespeichert: " + (e.message || e)); }
-    X.dlog("INFO", `Cardmarket: VK Vorlage ${r.tmpl} ${old} → ${price}`);
-    r.vk = price; x.set = price; x.v = null; X.toast("VK in etron gesetzt. Die Sync-Software überträgt ihn zu Cardmarket.");
+  try { const ek = r.ek * (1 + r.vat), top = (x.v?.top || []).map(c => eur(c.price)).join(" / ");
+    await writeVk(X, r, price, `Cardmarket-Preisabgleich${top ? ", Top 3 AT/DE: " + top : ""}${price < ek ? ", unter EK" : ""}`);
+    x.set = price; x.v = null; X.toast("VK in etron gesetzt. Die Sync-Software überträgt ihn zu Cardmarket.");
   } catch (e) { x.err = e.message || String(e); }
   X.rerender();
 }

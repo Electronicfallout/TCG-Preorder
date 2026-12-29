@@ -8,6 +8,12 @@ const OPS = {
   async stock({ b64 }) { let t = "", j; try { t = await unzip(b64); j = JSON.parse(t); } catch (e) { return { size: t.length, err: "Datei unvollständig" }; } try { return { size: t.length, f: parseStock(j) }; } catch (e) { return { size: t.length, err: e.message }; } },
   // Preisliste → { at, rows: [[pid, Ø, ab, Trend, Ø30, Ø Foil, ab Foil, Trend Foil, Kategorie]] }
   async prices({ b64 }) { const j = JSON.parse(await unzip(b64)); return { at: j.createdAt || "", rows: (j.priceGuides || []).map(p => [p.idProduct, ...PK.map(k => p[k] || 0)]) }; },
+  // TCG-Preise (js/tcgpreise.js): Katalog + Preisliste eines Spiels → { at, rows: [[pid, Name, Kategorie, idEdition, angelegt, ab, Trend]] }
+  async tcg({ cat, price }) { const P = JSON.parse(await unzip(cat)).products || [], j = price ? JSON.parse(await unzip(price)) : {}, G = new Map((j.priceGuides || []).map(p => [p.idProduct, p]));
+    return { at: j.createdAt || "", rows: P.map(p => { const g = G.get(p.idProduct) || {}; return [p.idProduct, String(p.name || "").replace(/""/g, '"').replace(/\s+/g, " ").trim(), p.categoryName || "", p.idExpansion || 0, String(p.dateAdded || "").slice(0, 10), g.low || 0, g.trend || 0]; }) }; },
+  // Set-Codes aus den Einzelkarten (One Piece, Gundam: „Roronoa Zoro (OP01-001)“) → [[Code, idEdition, Anzahl]]
+  async codes({ b64 }) { const M = new Map(); for (const p of JSON.parse(await unzip(b64)).products || []) { const m = String(p.name || "").match(/\(([A-Z]{2,3})-?(\d{2})-\d+/); if (m) { const k = m[1] + m[2] + "|" + (p.idExpansion || 0); M.set(k, (M.get(k) || 0) + 1); } }
+    return [...M].map(([k, n]) => { const [c, e] = k.split("|"); return [c, +e, n]; }); },
   // Katalog → nur die gesuchten Produkte { pid: [Name, Kategorie, idEdition, Meta-ID] }
   async names({ b64, want }) { const W = new Set(want), out = {}; for (const p of JSON.parse(await unzip(b64)).products || []) if (W.has(p.idProduct)) out[p.idProduct] = [p.name, catName(p.categoryName), p.idExpansion || 0, p.idMetacard || 0]; return out; },
   // Alten Verlauf (verlauf.db und/oder einzelne Stockfiles) mit dem Stand der App zusammenführen
