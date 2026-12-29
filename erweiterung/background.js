@@ -206,6 +206,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
     const all = Array.isArray(msg.items) ? msg.items : []; if (all.length > 300) { reply({ error: 'Mehr als 300 Artikel auf einmal gehen nicht.' }); return; }
     const items = cart ? all.map((x) => ({ k: I(x.k), id: S(x.id, 9), qty: I(x.qty), min: Math.max(1, I(x.min)), step: Math.max(1, I(x.step)) })).filter((x) => /^\d+$/.test(x.id) && x.qty > 0 && x.qty <= 9999)
       : all.map((x) => ({ k: I(x.k), sku: S(x.sku, 40).toUpperCase(), ean: S(x.ean, 20).replace(/\D/g, '') })).filter((x) => /^[A-Z0-9][A-Z0-9._-]*$/.test(x.sku) || (x.ean.length >= 8 && !(x.sku = '')));
+    if (!cart && !items.length) { reply({ rows: [] }); return; } // lauter ungültige Nummern: die App kennzeichnet die Zeilen
     if (!items.length || (cart && items.length !== all.length)) { reply({ error: 'Keine gültigen Artikel für den Warenkorb.' }); return; }
     (async () => { const o = await chrome.storage.session.get('cgBusy'); if (o.cgBusy && Date.now() - o.cgBusy < 300e3) return { error: 'Der Shop wird gerade gelesen oder gefüllt, bitte kurz warten.' };
       await chrome.storage.session.set({ cgBusy: Date.now() }); try { return await (cart ? cgCart : cgCheck)(shop, items); } finally { await chrome.storage.session.remove('cgBusy'); } })().then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
@@ -445,7 +446,7 @@ async function cgLogin(tabId, shop) { await chrome.tabs.update(tabId, { url: CG_
 // Antwort: ok = angemeldet · login = Anmeldeseite ist jetzt offen · wait = noch nicht angemeldet · gone = Tab zu
 async function shopLogin(shop, open, force, appTab) {
   const asm = shop === 'asm', root = asm ? 'https://retail.asmodee.de/' : CG_ROOT[shop], key = asm ? 'asmTab' : 'cgTab_' + shop, page = root + (asm ? 'customer/account/login/' : 'login'), state = asm ? asmState : cgState;
-  let id = (await chrome.storage.session.get(key))[key], t = id ? await chrome.tabs.get(id).catch(() => null) : null; if (t && !String(t.url || '').startsWith(root)) t = null;
+  let id = (await chrome.storage.session.get(key))[key], t = id ? await chrome.tabs.get(id).catch(() => null) : null; if (t && !String(t.url || '').startsWith(root)) { if (!open) return { wait: true }; t = null; } // Anmeldung läuft evtl. über eine andere Adresse
   if (!t && !open) return { gone: true };
   if (!t) { id = (await chrome.tabs.create({ url: root + (asm ? 'quickorder/' : 'cart'), active: false })).id; await chrome.storage.session.set({ [key]: id }); }
   if (open) { t = null; for (let i = 0; i < 60; i++) { t = await chrome.tabs.get(id).catch(() => null); if (!t) return { gone: true }; if (t.status === 'complete') break; await wait(500); } if (!String(t.url || '').startsWith(root)) throw new Error('Der Shop leitet auf eine andere Seite um.'); }
@@ -453,7 +454,8 @@ async function shopLogin(shop, open, force, appTab) {
   else if (!force && (t.status !== 'complete' || /login/i.test(new URL(t.url).pathname))) return { wait: true };
   const s = await cgRun(id, state); if (!s.login && s.err && !asm) return { ok: true }; if (s.err) throw new Error(s.err);
   if (!s.login) { if (!open && appTab) { await chrome.tabs.update(appTab, { active: true }).then((a) => chrome.windows.update(a.windowId, { focused: true })).catch(() => {}); } return { ok: true }; }
-  if (open || !/login/i.test(new URL(t.url).pathname)) { const n = await chrome.tabs.update(id, { url: page, active: true }); try { await chrome.windows.update(n.windowId, { focused: true }); } catch (e) {} }
+  // Beim Nachsehen nie umleiten oder nach vorne holen (sonst ginge z. B. „Passwort vergessen“ nicht), nur beim Start und beim Knopf „Ich bin angemeldet“
+  if (open || (force && !/login/i.test(new URL(t.url).pathname))) { const n = await chrome.tabs.update(id, { url: page, active: true }); try { await chrome.windows.update(n.windowId, { focused: true }); } catch (e) {} }
   if (open) { for (let i = 0; i < 40; i++) { await wait(500); const n = await chrome.tabs.get(id).catch(() => null); if (!n || (n.status === 'complete' && /login/i.test(n.url || ''))) break; } await asmSay(id, ['Bitte hier anmelden. Danach geht es in der App von selbst weiter.', false, true]); return { login: true }; }
   return { wait: true };
 }
@@ -472,7 +474,8 @@ async function cgCart(shop, items) {
       // Nach dem ersten Artikel (und dem ersten, von dem schon etwas drin lag) nachsehen, ob er wirklich so im Warenkorb steht. Wenn nicht: sofort aufhören, statt alles blind hineinzulegen
       const had = have[x.id] || 0; if (r.ok && (!proof || (had && !proofTop))) { const s = await cgRun(tab, cgState); if (s.err || s.login) throw Object.assign(new Error('Der erste Artikel wurde hineingelegt, der Warenkorb sieht aber anders aus als erwartet. Es wurde angehalten.'), { odd: true }); const got = s.items[x.id] || 0; if (got >= x.qty) { proof = true; if (had) proofTop = true; } else if (!had && got > 0) { proof = true; msg[x.k] = msg[x.k] || 'der Shop nimmt nur ' + got + ' Stück an'; } else if (!msg[x.k]) throw Object.assign(new Error('Ein Artikel liegt mit ' + got + ' statt ' + x.qty + ' Stück im Warenkorb. Es wurde angehalten.'), { odd: true, k: x.k }); }
       await wait(250); }
-    if (added) { const s = await cgRun(tab, cgState); if (s.err || s.login) throw Object.assign(new Error('Der Warenkorb konnte am Ende nicht nachgeprüft werden.'), { odd: true }); now = s.items; }
+    if (added) { const s = await cgRun(tab, cgState); if (s.err || s.login) throw Object.assign(new Error('Der Warenkorb konnte am Ende nicht nachgeprüft werden.'), { odd: true }); now = s.items; const own = new Set(items.map((x) => x.id));
+      if (!items.some((x) => (now[x.id] || 0) > (have[x.id] || 0)) && Object.keys(now).some((k) => !own.has(k) && now[k] > (have[k] || 0))) throw Object.assign(new Error('Die Artikel liegen unter anderen Nummern im Warenkorb als erwartet. Bitte dort von Hand prüfen.'), { odd: true }); }
     await chrome.tabs.update(tab, { url: CG_ROOT[shop] + 'cart' }); await wait(300); for (let i = 0; i < 20; i++) { const q = await chrome.tabs.get(tab).catch(() => null); if (!q || q.status === 'complete') break; await wait(500); }
     const ok = items.filter((x) => (now[x.id] || 0) >= x.qty).length, mine = new Set(items.map((x) => x.id)); await say(ok + ' von ' + items.length + ' Artikeln liegen im Warenkorb. Bitte prüfen und selbst bestellen.' + (ok < items.length ? ' Was fehlt, steht in der App.' : ''), false, true);
     return { rows: items.map((x) => ({ k: x.k, want: x.qty, got: now[x.id] || 0, msg: msg[x.k] || '' })), other: Object.keys(now).filter((k) => !mine.has(k)).length };
