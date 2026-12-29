@@ -7,7 +7,7 @@ import { runPlaner } from './asmkorb.js';
 import * as K from './gwkern.js';
 
 const EXT_GW = "1.68", extOld = () => { const v = String(S.extOk || ""), m = /^(\d+)\.(\d+)/.exec(v), n = EXT_GW.split("."); return !!m && (+m[1] < +n[0] || (+m[1] === +n[0] && +m[2] < +n[1])); };
-const FILE = "gw-liste.json", DIR = "gw-liste", ARDIR = "gw-bestellungen", XMIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const FILE = "gw-liste.json", MEM = "gw-stand.json", XLDIR = "preisaenderungen", DIR = "gw-liste", ARDIR = "gw-bestellungen", XMIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const DB = { cur: undefined, prev: null, rev: null, err: "", busy: false, key: "" }; // gemerkte Listen (Dropbox)
 const day = t => new Date(t).toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit", year: "numeric" });
 const f2 = x => x == null ? "–" : esc(fmtPrice(x));
@@ -35,11 +35,12 @@ async function seed() {
 // Steuer steht sonst nur im Browser des PCs, auf dem sie gewählt wurde: mit der letzten Wahl von Tommy arbeiten
 async function shareTax() { const t = String(ART.f.tax || ""); if (isAdmin() && t && String(gwSet().tax || "") !== t) await gwSetSave({ tax: t }); if (!t && gwSet().tax) ART.f.tax = String(gwSet().tax); }
 
+const listId = c => c?.id || c?.at || 0;
 async function saveList(G) {
   const rows = K.gwSnap(G.rows), W = G.wk; let cur, prev, bin = "", oldBin = "";
   if (S.provider.writeBin && G.xlsx?.buf) { const t = new Date(), z = n => String(n).padStart(2, "0"); bin = String(await S.provider.writeBin(`${DIR}/${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())}_${z(t.getHours())}${z(t.getMinutes())}${z(t.getSeconds())}_${String(G.src || "GW.xlsx").replace(/[\\/:*?"<>|]/g, "_")}`, new Blob([G.xlsx.buf], { type: XMIME }))).replace(/^\//, "").split("/").pop(); }
   for (let k = 0; ; k++) {
-    const r = await S.provider.read(FILE); cur = r?.data?.cur || null; prev = r?.data?.prev || null; const same = K.gwSame(cur?.rows, rows), next = { at: Date.now(), file: G.src || "", bin, by: staffName() || "", rows };
+    const r = await S.provider.read(FILE); cur = r?.data?.cur || null; prev = r?.data?.prev || null; const same = K.gwSame(cur?.rows, rows), next = { at: Date.now(), id: same ? listId(cur) : Date.now(), file: G.src || "", bin, by: staffName() || "", rows, ...(same && cur.xl ? { xl: cur.xl } : {}) };
     const data = same ? { v: 1, cur: next, prev } : { v: 1, cur: next, prev: cur }; oldBin = same ? cur?.bin : prev?.bin;
     try { const w = await S.provider.write(FILE, data, r?.rev); Object.assign(DB, { cur: data.cur, prev: data.prev, rev: w.rev }); break; } catch (e) { if (!e.conflict || k > 2) throw e; }
   }
@@ -67,7 +68,8 @@ export async function gwWkStart(o = {}) {
     if (W.base) W.d = K.gwDiff(W.base.rows, rows, m => { const s = artGwModSel(); return !s || s.includes(m); });
     say("Gleiche mit etron ab, das dauert ein paar Minuten"); if (!await gwMatch(gwDraw)) throw new Error(G.stop ? "Angehalten." : "Der Abgleich mit etron ist nicht durchgelaufen. " + String(G.st || "").replace(/<[^>]*>/g, ""));
     say("Lese Preise und Nummern aus etron"); if (!await gwCompare(gwDraw, { names: true, pack: true, show: true })) throw new Error(G.stop ? "Angehalten." : "Der Vergleich mit etron ist nicht durchgelaufen. " + String(G.st || "").replace(/<[^>]*>/g, ""));
-    await findEds(G); picks(G); news(G); W.stage = "bereit";
+    await memLoad(W); await findEds(G); picks(G); for (const e of W.eds) { const m = String(W.mem.f["e|" + oneKey(e.r)] || "").split(":"); if (m[1] && +m[0] === e.old.id) await edDo(e, m[1]); } news(G); W.stage = "bereit";
+    W.run = "Erstelle die Änderungsliste"; gwDraw(); await autoXl(G);
   } catch (e) { W.err = String(e.message || e); W.stage = "fehler"; dlog("WARN", "GW-Woche: " + W.err); }
   W.run = ""; gwDraw();
 }
@@ -79,6 +81,46 @@ async function useStored(force) {
 async function upload(file) { if (!file || ART.G?.busy) return; if (ONE.make) return toast(WAIT1, 4000);
   try { const x = /\.xls[xm]?$/i.test(file.name) ? await gwReadXlsx(file) : null; if (!x) return toast("Das ist keine GW-Order-Pad-Excel (Spalten „SS Code“ und „Qty in Pack“ fehlen).", 7000); gwOneReset(); gwLoad(x.gw, file.name, x.xlsx); gwWkStart({ neu: true }); } catch (e) { toast("Datei nicht lesbar: " + (e.message || e), 7000); } }
 
+// ---------- Stand merken: Haken, Entscheidungen und Eingaben je Liste in der Dropbox, damit man später oder an einem anderen PC weitermachen kann (Tommy, 29.12.) ----------
+// Je Eintrag ein Feld (Art|Artikel|was), beim Speichern mit dem Stand anderer PCs zusammengeführt. Neue Liste = neuer Stand.
+async function memLoad(W) { W.mem = { id: W.save ? 0 : listId(DB.cur), f: {}, pend: {}, err: "" }; if (!W.mem.id) return;
+  try { const d = (await S.provider.read(MEM))?.data; if (d?.id === W.mem.id) W.mem.f = d.f || {}; } catch (e) { W.mem.err = String(e.message || e); } }
+function memSet(W, key, val) { const M = W?.mem; if (!M) return; if (val == null) delete M.f[key]; else M.f[key] = val; if (!M.id) return; M.pend[key] = val ?? null; clearTimeout(M.t); M.t = setTimeout(() => memSave(M), 800); }
+async function memSave(M) { if (M.busy) { clearTimeout(M.t); M.t = setTimeout(() => memSave(M), 800); return; } const P = M.pend; if (!Object.keys(P).length) return; M.pend = {}; M.busy = true; const was = M.err;
+  try { for (let k = 0; ; k++) { const r = await S.provider.read(MEM), d = r?.data; if (d?.id > M.id) break; // an einem anderen PC läuft schon eine neuere Liste
+      const f = d?.id === M.id ? { ...d.f } : {}; for (const [a, v] of Object.entries(P)) if (v === null) delete f[a]; else f[a] = v;
+      try { await S.provider.write(MEM, { v: 1, id: M.id, f }, r?.rev); break; } catch (e) { if (!e.conflict || k > 3) throw e; } } M.err = ""; }
+  catch (e) { M.err = String(e.message || e); M.pend = { ...P, ...M.pend }; M.n = (M.n || 0) + 1; if (M.n < 6) { clearTimeout(M.t); M.t = setTimeout(() => memSave(M), 5000 * M.n); } }
+  M.busy = false; if (!M.err) M.n = 0; if (was !== M.err) gwDraw(); }
+const memPick = (W, r, s) => { for (const [k] of FIELDS) { const v = W.mem?.f[`p|${oneKey(r)}|${k}`]; if (v != null && has(r, k) && may(k)) v ? s.add(k) : s.delete(k); } };
+// Eingaben bei neuen Artikeln zurückholen
+function memNeu(W, r) { const g = k => W.mem?.f[`n|${oneKey(r)}|${k}`], was = lrMiss(r).length; for (const k of ["name", "ean", "pub"]) if (g(k) != null) { r.lr[k] = g(k); if (k === "ean") r.wkE = true; if (k === "pub") r.wkP = true; }
+  if (was && !lrMiss(r).length) r.nOn = artGwModOn(r) || r.ed?.done === "neu"; if (g("on") != null) r.nOn = !!g("on"); }
+
+// ---------- Änderungsliste als Excel, für den Überblick und das Nacharbeiten (Tommy, 29.12.) ----------
+const num = v => v == null || v === "" || isNaN(+v) ? "" : Math.round(+v * 100) / 100;
+function xlSheets(G) { const W = G.wk, d = W.d, pc = r => String(r.pcode || ""), out = [], add = (name, head, rows) => { if (rows.length) out.push({ name, head: ["erledigt", ...head], rows: rows.map(x => ["", ...x]) }); };
+  const val = (r, k) => { const p = r.pv; return k === "VK" ? [num(p.oldVk), num(p.newVk)] : k === "EK" ? [num(p.oldEk), num(p.newEk)] : k === "SS" ? (p.ch.includes("Lief.-Nr.") ? [p.oldCode || "", p.newCode || ""] : [p.oldHerst || "", p.newHerst || ""]) : k === "EAN" ? [p.oldEan || "", p.newEan || ""] : k === "NAME" ? [p.name || "", p.newName || ""] : k === "PACK" ? [p.oldPack ?? "", p.newPack ?? ""] : (m => m ? [+m[1], +m[2]] : ["", p.opCh || ""])(/^Min\.? (\d+) → (\d+)$/.exec(p.opCh || "")); }, H = ["SS-Code", "Artikelnummer", "Artikel", "Lager", "Was", "alt", "neu"];
+  const rows = ks => chRows(G, ks).flatMap(r => ks.filter(k => has(r, k)).map(k => [r.ss, pc(r), r.pv.name, r.pv.stock ?? "", FIELDS.find(f => f[0] === k)[1], ...val(r, k)]));
+  add("Änderungen in etron", H, rows(MAIN));
+  add("Neue Auflage", H, (W.eds || []).filter(e => !e.done).flatMap(e => e.f.map(([k, a, b]) => [e.r.ss, pc(e.r), e.old.name, e.old.qty, k, a || "", b || ""])));
+  add("Neue Artikel", ["SS-Code", "Artikelnummer", "Artikel", "EAN", "Modul", "EK", "VK", "Fehlt noch"], neuList(G).map(r => [r.ss, pc(r), r.lr.name, r.lr.ean || "", r.mod || "", num(r.lr.ek), num(r.lr.vk), lrMiss(r).join(", ")]));
+  if (d) { add("Module", ["SS-Code", "Artikelnummer", "Artikel", "Was", "Modul alt", "Modul neu"], [...d.modNeu.map(x => [x.r.ss, x.r.pc, x.r.n, x.ganz ? "neu in der Liste" : "neu im Modul", x.von || "", x.r.m || ""]), ...d.modWeg.map(x => [x.r.ss, x.r.pc, x.r.n, x.ganz ? "nicht mehr in der Liste" : "aus dem Modul", x.von || "", x.ganz ? "" : x.r.m || ""])]);
+    add("Geänderte Nummern", ["SS-Code", "Artikelnummer", "Artikel", "Was", "alt", "neu", "Hinweis"], d.num.flatMap(x => x.f.map(([k, a, b]) => [x.r.ss, x.r.pc, x.r.n, k, a || "", b || "", x.guess ? "nur über den Namen erkannt" : ""]))); }
+  add("Name und Packung", H, rows(EXTRA)); return out; }
+function xlBlob(A) { const X = window.XLSX, wb = X.utils.book_new(); for (const x of A) { const ws = X.utils.aoa_to_sheet([x.head, ...x.rows]); ws["!cols"] = x.head.map((h, i) => ({ wch: Math.min(60, Math.max(h.length + 3, ...x.rows.slice(0, 400).map(z => String(z[i] ?? "").length + 1))) })); ws["!autofilter"] = { ref: ws["!ref"] }; X.utils.book_append_sheet(wb, ws, x.name); } return new Blob([X.write(wb, { bookType: "xlsx", type: "array" })], { type: XMIME }); }
+const xlName = () => { const d = new Date(), z = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}_GW-Aenderungen.xlsx`; };
+// Einmal je Liste von selbst: vor dem Übernehmen, damit alte und neue Werte drinstehen
+async function autoXl(G) { const W = G.wk; if (!W.save && DB.cur?.xl) { W.xl = DB.cur.xl; return; }
+  try { const A = xlSheets(G); if (!A.length) { W.xlSt = "Keine Änderungen, deshalb keine Excel."; return; } const fn = xlName(), blob = xlBlob(A); paDownload(blob, fn); W.xl = fn; W.xlSt = "";
+    if (S.provider.writeBin) try { await S.provider.writeBin(`${XLDIR}/${fn}`, blob); } catch (e) { W.xlSt = "Heruntergeladen, aber nicht in der Dropbox archiviert: " + (e.message || e); return; } else W.xlSt = "Heruntergeladen. Archiviert wird nur mit Dropbox.";
+    if (!W.save) await markXl(W.mem.id, fn); dlog("INFO", "GW-Änderungsliste: " + fn); }
+  catch (e) { W.xlSt = "Die Änderungsliste konnte nicht erstellt werden: " + (e.message || e); dlog("WARN", "GW-Woche, Excel: " + (e.message || e)); } }
+async function markXl(id, fn) { for (let k = 0; ; k++) { const r = await S.provider.read(FILE), d = r?.data; if (!d?.cur || listId(d.cur) !== id) return; const data = { ...d, cur: { ...d.cur, xl: fn } };
+    try { const w = await S.provider.write(FILE, data, r.rev); if (listId(DB.cur) === id) Object.assign(DB, { cur: data.cur, rev: w.rev }); return; } catch (e) { if (!e.conflict || k > 2) throw e; } } }
+function xlNow() { const G = ART.G; try { const A = xlSheets(G); if (!A.length) return toast("Es ist nichts mehr offen."); paDownload(xlBlob(A), xlName()); } catch (e) { toast("Excel nicht erstellt: " + (e.message || e), 6000); } }
+const xlHtml = W => `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><button type="button" class="sm" id="gww-xl" ${W.run ? "disabled" : ""}>Änderungen als Excel herunterladen</button><span class="muted">${W.xlSt ? esc(W.xlSt) : W.xl ? `Die ganze Liste wurde beim ersten Abgleich von selbst heruntergeladen und liegt in der Dropbox (${esc(XLDIR)}/${esc(W.xl)}). Der Knopf zeigt, was jetzt noch offen ist.` : ""}</span></div>${W.mem?.err ? `<p class="bad" role="status">Haken und Eingaben sind noch nicht gespeichert: ${esc(W.mem.err)}</p>` : W.mem?.id ? '<p class="muted">Haken und Eingaben merkt sich die App. Du kannst später oder an einem anderen PC weitermachen.</p>' : ""}`;
+
 // „Neue Auflage?“: gleiche Ware mit neuen Nummern, aber die alte Schachtel liegt noch im Lager
 async function findEds(G) { const W = G.wk, snap = K.gwSnap(G.rows); W.eds = [];
   G.rows.forEach((r, i) => { r.ed = null; if (!r.pid || !r.pv) return; const pc = W.d?.pc?.[i], f = K.gwEdition(r.pv, r.eanVE, pc ? [pc, snap[i].pc] : null); if (f) W.eds.push(r.ed = { r, f, old: { id: r.pid, name: r.pv.name, code: r.pv.oldCode, qty: r.pv.stock }, kind: "gleich" }); });
@@ -89,13 +131,14 @@ async function findEds(G) { const W = G.wk, snap = K.gwSnap(G.rows); W.eds = [];
   // Nur Module und Artikel, die es in etron gibt, sind für uns wichtig: Vermutungen zu fremden Artikeln weglassen
   W.eds = W.eds.filter(e => e.kind !== "name" || artGwModOn(e.r) || e.old.qty > 0 || (e.r.ed = null)); }
 const edOpen = r => !!r.ed && !r.ed.done;
-async function edPick(e, how) { const G = ART.G, W = G.wk, r = e.r; if (G.busy || W.run) return;
-  if (how === "neu") { if (r.pid) { r.pid = null; r.pv = null; r.linked = false; } r.eanCand = null; e.done = "neu"; r.lr = null; news(G); if (r.lr) r.nOn = !lrMiss(r).length; W.open = { ...W.open, neu: true }; toast("Steht jetzt oben bei den neuen Artikeln zum Anlegen.", 4000); }
-  else if (how === "anders") { e.done = "anders"; r.eanCand = null; news(G); }
-  else { e.done = "nr"; if (r.pid !== e.old.id) { if (G.rows.some(x => x !== r && x.pid === e.old.id)) { e.done = ""; return toast("Dieser etron-Artikel ist schon einer anderen Zeile zugeordnet.", 6000); } r.pid = e.old.id; r.linked = true; r.eanCand = null; r.nOn = false; const o = (G.gone || []).find(x => x.id === e.old.id); if (o) o.linked = true;
-      W.run = "Lese den Artikel aus etron"; gwDraw(); try { const res = await etronCall("art_prices", { dry: true, show: true, supplier: ART.f.supplier, hf: artMap().herst || "", items: [item(r, () => true)] }); r.pv = res.rows?.[0]?.err ? null : res.rows?.[0] || null; } catch (x) { r.pv = null; } W.run = ""; if (!r.pv) { e.done = ""; r.pid = null; r.linked = false; toast("Artikel nicht aus etron lesbar, bitte noch einmal.", 5000); } }
-    if (e.done) { pickRow(G, r); for (const k of ["SS", "EAN"]) if (has(r, k)) W.pick.get(r).add(k); } }
-  gwDraw(); }
+async function edPick(e, how) { const G = ART.G, W = G.wk; if (G.busy || W.run) return; W.run = how === "nr" ? "Lese den Artikel aus etron" : ""; if (W.run) gwDraw(); const er = await edDo(e, how); W.run = ""; if (er) toast(er, 6000); else { memSet(W, "e|" + oneKey(e.r), e.old.id + ":" + how); if (how === "neu") { W.open = { ...W.open, neu: true }; toast("Steht jetzt oben bei den neuen Artikeln zum Anlegen.", 4000); } } gwDraw(); }
+async function edDo(e, how) { const G = ART.G, W = G.wk, r = e.r;
+  if (how === "neu") { if (r.pid) { r.pid = null; r.pv = null; r.linked = false; } r.eanCand = null; e.done = "neu"; r.lr = null; news(G); if (r.lr && W.mem?.f[`n|${oneKey(r)}|on`] == null) r.nOn = !lrMiss(r).length; return ""; }
+  if (how === "anders") { e.done = "anders"; r.eanCand = null; news(G); return ""; }
+  if (how !== "nr") return "";
+  e.done = "nr"; if (r.pid !== e.old.id) { if (G.rows.some(x => x !== r && x.pid === e.old.id)) { e.done = ""; return "Dieser etron-Artikel ist schon einer anderen Zeile zugeordnet."; } r.pid = e.old.id; r.linked = true; r.eanCand = null; r.nOn = false; const o = (G.gone || []).find(x => x.id === e.old.id); if (o) o.linked = true;
+    try { const res = await etronCall("art_prices", { dry: true, show: true, supplier: ART.f.supplier, hf: artMap().herst || "", items: [item(r, () => true)] }); r.pv = res.rows?.[0]?.err ? null : res.rows?.[0] || null; } catch (x) { r.pv = null; } if (!r.pv) { e.done = ""; r.pid = null; r.linked = false; if (o) o.linked = false; return "Artikel nicht aus etron lesbar, bitte noch einmal."; } }
+  pickRow(G, r); const s = W.pick.get(r); for (const k of ["SS", "EAN"]) if (has(r, k)) s.add(k); memPick(W, r, s); return ""; }
 
 // ---------- Änderungen in etron ----------
 const FIELDS = [["VK", "VK"], ["EK", "EK"], ["SS", "SS-Code"], ["EAN", "EAN"], ["MIN", "Mindestbestand"], ["NAME", "Name"], ["PACK", "Packungsgröße"]];
@@ -107,7 +150,8 @@ function pickRow(G, r) { const W = G.wk, s = new Set(), p = r.pv; W.pick.set(r, 
   if (has(r, "SS") && r.viaEan) s.add("SS"); // gleiche EAN = sicher derselbe Artikel
   if (has(r, "EAN") && !p.oldEan) s.add("EAN");
   // Mindestbestand: von selbst angehakt nur, wenn der Artikel gerade ins Modul gekommen oder daraus verschwunden ist, sonst ist die Abweichung vermutlich gewollt
-  if (has(r, "MIN")) { const i = G.rows.indexOf(r), neu = W.d?.modNeu.some(x => x.j === i), weg = W.d?.modWeg.some(x => x.j === i); if (/archivieren/.test(p.opCh || "") ? weg || artGwNoMin(r) : neu) s.add("MIN"); } }
+  if (has(r, "MIN")) { const i = G.rows.indexOf(r), neu = W.d?.modNeu.some(x => x.j === i), weg = W.d?.modWeg.some(x => x.j === i); if (/archivieren/.test(p.opCh || "") ? weg || artGwNoMin(r) : neu) s.add("MIN"); } 
+  memPick(W, r, s); }
 function picks(G) { G.wk.pick = new Map(); for (const r of G.rows) if (r.pid && r.pv) pickRow(G, r); }
 const chRows = (G, ks) => G.rows.filter(r => r.pid && r.pv && !edOpen(r) && ks.some(k => has(r, k)));
 const MAIN = ["VK", "EK", "SS", "EAN", "MIN"], EXTRA = ["NAME", "PACK"];
@@ -115,7 +159,7 @@ const todoRows = G => G.rows.filter(r => r.pid && r.pv && !edOpen(r) && [...(G.w
 // Nur Angehaktes wird mitgeschickt; was fehlt, fasst etron nicht an
 const item = (r, on) => ({ id: r.pid, vk: on("VK") ? r.vk : null, ek: on("EK") ? r.ek : null, ...(on("SS") ? { code: r.supcode, setCode: true, herst: r.ss } : {}), ...(on("EAN") && r.ean ? { ean: r.ean, setEan: true } : {}), name: on("NAME") ? r.name : "", minq: on("MIN") ? artGwMinQ(r) : null, ...(on("PACK") ? { pack: r.qty } : {}) });
 // Übernommenes aus der Vorschau streichen, nicht Angehaktes bleibt stehen
-function applied(r, s) { const N = { VK: ["VK"], EK: ["EK"], SS: ["Lief.-Nr.", "Herstellercode"], EAN: ["EAN"], MIN: ["Min"], NAME: ["Name"], PACK: ["Packung"] }, weg = [...s].filter(k => has(r, k) && may(k)).flatMap(k => N[k]); r.pv.ch = r.pv.ch.filter(c => !weg.includes(c)); if (weg.includes("EK")) r.pv.lineCh = (r.pv.lineCh || []).filter(c => c !== "price"); s.clear(); }
+function applied(r, s) { const N = { VK: ["VK"], EK: ["EK"], SS: ["Lief.-Nr.", "Herstellercode"], EAN: ["EAN"], MIN: ["Min"], NAME: ["Name"], PACK: ["Packung"] }, weg = [...s].filter(k => has(r, k) && may(k)).flatMap(k => N[k]); r.pv.ch = r.pv.ch.filter(c => !weg.includes(c)); if (weg.includes("EK")) r.pv.lineCh = (r.pv.lineCh || []).filter(c => c !== "price"); for (const k of s) memSet(wk(), `p|${oneKey(r)}|${k}`, null); s.clear(); }
 async function applyCh() { const G = ART.G, W = G.wk, T = todoRows(G); if (!T.length || W.run || G.busy) return; let ok = 0; const err = [];
   G.busy = true; for (let i = 0; i < T.length; i += 20) { const part = T.slice(i, i + 20); W.run = `Übernehme Änderungen in etron: ${i} von ${T.length}`; gwDraw();
     try { const res = await etronCall("art_prices", { supplier: ART.f.supplier, hf: artMap().herst || "", items: part.map(r => { const s = W.pick.get(r); return item(r, k => s.has(k) && has(r, k) && may(k)); }) });
@@ -127,7 +171,7 @@ async function applyCh() { const G = ART.G, W = G.wk, T = todoRows(G); if (!T.le
 const lrMiss = r => { const x = r.lr, m = []; if (!x) return ["Angaben"]; if (!x.name) m.push("Name"); if (String(x.name).length > 100) m.push("Name zu lang (höchstens 100 Zeichen)"); if (!/^\d{8,14}$/.test(String(x.ean || ""))) m.push("EAN"); if (!x.pub) m.push("Webshop-Kategorie"); if (!x.categ) m.push("Produktkategorie"); if (!(x.vk > 0)) m.push("VK"); if (!(x.ek > 0)) m.push("EK"); if (x.book ? !x.tax : !ART.f.tax) m.push("Steuer"); return m; };
 function news(G) { const W = G.wk, added = new Set((W.d?.neu || []).map(x => x.j)); W.neu = [];
   G.rows.forEach((r, i) => { if (!r.checked || r.pid || r.amb || !(r.vk > 0) || r.made) return; const ed = r.ed?.done === "neu"; if (!ed && !artGwModOn(r) && !added.has(i)) return; if (!ed && K.gwSkipped(skipMap(), r)) return; r.wkAdd = added.has(i); W.neu.push(r); });
-  const fresh = W.neu.filter(r => !r.lr); if (fresh.length) { const L = artGwListRows(fresh); artListSug({ rows: L }); fresh.forEach((r, i) => { r.lr = L[i]; r.nOn = artGwModOn(r) && !lrMiss(r).length; }); } }
+  const fresh = W.neu.filter(r => !r.lr); if (fresh.length) { const L = artGwListRows(fresh); artListSug({ rows: L }); fresh.forEach((r, i) => { r.lr = L[i]; r.nOn = artGwModOn(r) && !lrMiss(r).length; memNeu(W, r); }); } }
 const neuList = G => (G.wk.neu || []).filter(r => !r.pid && !r.made && !edOpen(r) && (r.ed?.done === "neu" || !K.gwSkipped(skipMap(), r)));
 const setSkip = (r, on, key) => setField("gwskip", on ? K.gwSkipKey(r) : key, on ? { ss: r.ss, ean: String(r.ean || r.eanVE || ""), name: r.lr?.name || r.name, at: Date.now(), by: staffName() || "" } : null);
 const mayMake = () => { if (ART.gwImgRun) toast("Es werden gerade Bilder bei GW geholt. Bitte warten oder unten anhalten.", 5000); else if (!can("art")) toast("Dafür fehlt das Recht „Artikel anlegen“.", 5000); else return true; return false; };
@@ -304,7 +348,7 @@ export function gwWkHtml() { const G = ART.G, W = G?.wk; if (!G) return oneHtml(
     ${W.run && W.run !== "planer" ? `<div class="note gwwrun" role="status"><b>⏳ ${esc(W.run)}</b>${G.busy && G.st && W.stage === "lauf" ? `<br><span class="muted">${G.st}</span>` : ""}</div>` : ""}`;
   if (W.stage === "fehler") return top + `<div class="note bad"><b>Der Abgleich ist abgebrochen.</b> ${esc(W.err)} In etron wurde nichts geändert.<div class="row" style="margin-top:8px"><button type="button" class="pri" id="gww-re">Noch einmal starten</button></div></div>`;
   if (W.stage !== "bereit") return top + diffHtml(G);
-  return top + diffHtml(G) + edsHtml(G) + chHtml(G) + ordHtml(G) + webHtml() + exclHtml(); }
+  return top + xlHtml(W) + diffHtml(G) + edsHtml(G) + chHtml(G) + ordHtml(G) + webHtml() + exclHtml(); }
 
 export function gwWkBind() { const G = ART.G, W = G?.wk, each = (s, f) => app.querySelectorAll(s).forEach(f), on = (s, f) => { const b = $(s); if (b) b.onclick = f; };
   if (DB.cur === undefined && !DB.busy && S.provider && S.config) loadDb().then(() => { gwDraw(); gwWkEnter(); }); else gwWkEnter();
@@ -316,15 +360,15 @@ export function gwWkBind() { const G = ART.G, W = G?.wk, each = (s, f) => app.qu
   { const q = $("#gww-1q"); if (q) q.oninput = () => { gwOneReset(); ONE.q = q.value; ONE.t = setTimeout(() => { const H = oneHits(); H.length === 1 && flat(ONE.q).length > 2 ? onePick(H[0].k) : gwDraw(); }, 450); }; }
   on("#gww-1x", () => { gwOneReset(); ONE.q = ""; gwDraw(); $("#gww-1q")?.focus({ preventScroll: true }); }); on("#gww-1go", oneGo);
   each("[data-gw1]", b => b.onclick = () => { const h = oneHits()[+b.dataset.gw1]; if (h) onePick(h.k); }); each("[data-gw1e]", b => b.onclick = () => { if (ONE.r?.ed) ONE.r.ed.done = b.dataset.gw1e; gwDraw(); });
-  each("[data-gwnf]", c => c.onchange = () => { const [i, k] = c.dataset.gwnf.split("|"), one = i === "one", r = one ? ONE.r : G.rows[+i]; if (!r) return; const was = lrMiss(r).length; r.lr[k] = k === "ean" ? c.value.replace(/\D/g, "") : c.value.trim(); if (k === "ean") r.wkE = true; if (k === "pub") r.wkP = true; if (!one && was && !lrMiss(r).length) r.nOn = artGwModOn(r) || r.ed?.done === "neu"; setTimeout(gwDraw, 0); });
+  each("[data-gwnf]", c => c.onchange = () => { const [i, k] = c.dataset.gwnf.split("|"), one = i === "one", r = one ? ONE.r : G.rows[+i]; if (!r) return; const was = lrMiss(r).length; r.lr[k] = k === "ean" ? c.value.replace(/\D/g, "") : c.value.trim(); if (k === "ean") r.wkE = true; if (k === "pub") r.wkP = true; if (!one) memSet(W, `n|${oneKey(r)}|${k}`, r.lr[k]); if (!one && was && !lrMiss(r).length) r.nOn = artGwModOn(r) || r.ed?.done === "neu"; setTimeout(gwDraw, 0); });
   if (!W) return;
   on("#gww-new", () => { if (W.run || G.busy) return; gwOneReset(); ART.G = null; gwDraw(); }); on("#gww-re", () => gwWkStart({ at: W.at, neu: W.save }));
   each("[data-gwwmore]", b => b.onclick = () => { W.show += 300; gwDraw(); });
-  each("[data-gwed]", b => b.onclick = () => { const [i, h] = b.dataset.gwed.split("|"), e = W.eds[+i]; if (h) edPick(e, h); else { e.done = ""; gwDraw(); } });
-  each("[data-gwf]", c => c.onchange = () => { const [i, k] = c.dataset.gwf.split("|"), s = W.pick.get(G.rows[+i]); if (s) c.checked ? s.add(k) : s.delete(k); gwDraw(); });
-  each("[data-gwfa]", c => c.onchange = () => { const k = c.dataset.gwfa; for (const r of chRows(G, [k])) { const s = W.pick.get(r); if (s) c.checked && r.pv.active !== false ? s.add(k) : s.delete(k); } gwDraw(); });
-  on("#gww-ch", applyCh);
-  each("[data-gwna]", c => c.onchange = () => { G.rows[+c.dataset.gwna].nOn = c.checked; gwDraw(); });
+  each("[data-gwed]", b => b.onclick = () => { const [i, h] = b.dataset.gwed.split("|"), e = W.eds[+i]; if (h) edPick(e, h); else { e.done = ""; memSet(W, "e|" + oneKey(e.r), null); gwDraw(); } });
+  each("[data-gwf]", c => c.onchange = () => { const [i, k] = c.dataset.gwf.split("|"), s = W.pick.get(G.rows[+i]); if (s) { c.checked ? s.add(k) : s.delete(k); memSet(W, `p|${oneKey(G.rows[+i])}|${k}`, c.checked); } gwDraw(); });
+  each("[data-gwfa]", c => c.onchange = () => { const k = c.dataset.gwfa; for (const r of chRows(G, [k])) { const s = W.pick.get(r); if (s) { const v = c.checked && r.pv.active !== false; v ? s.add(k) : s.delete(k); memSet(W, `p|${oneKey(r)}|${k}`, v); } } gwDraw(); });
+  on("#gww-ch", applyCh); on("#gww-xl", xlNow);
+  each("[data-gwna]", c => c.onchange = () => { const r = G.rows[+c.dataset.gwna]; r.nOn = c.checked; memSet(W, `n|${oneKey(r)}|on`, c.checked); gwDraw(); });
   each("[data-gwskip]", b => b.onclick = async () => { const r = G.rows[+b.dataset.gwskip]; b.disabled = true; if (await setSkip(r, true)) { r.nOn = false; if (r.ed?.done === "neu") r.ed.done = ""; toast("Kommt nicht mehr in die Liste. Zurücknehmen geht unten bei „Ausgeschlossen“.", 4000); } gwDraw(); });
   on("#gww-neu", createNew); on("#gww-ord", () => order()); on("#gww-ordx", () => order(true)); on("#gww-fin", finish);
   each("[data-gwq]", i => i.onchange = () => { gwManSet([i.dataset.gwq], i.value.trim() === "" ? null : Math.max(0, parseInt(i.value, 10) || 0)); W.fin = ""; setTimeout(gwDraw, 0); });
