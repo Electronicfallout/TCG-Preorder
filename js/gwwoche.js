@@ -73,11 +73,11 @@ export async function gwWkStart(o = {}) {
 }
 async function useStored(force) {
   if (ART.G?.busy || DB.loading) return; if (ONE.make) return toast(WAIT1, 4000); const c = DB.cur; if (!c || (!force && K.gwOld(c.at))) return; if (!c.bin || !S.provider.readBin) return toast("Die gemerkte Liste liegt nicht als Excel vor. Bitte die Datei noch einmal hochladen.", 6000);
-  DB.loading = true; gwDraw(); try { const x = await gwReadXlsx(await S.provider.readBin(`${DIR}/${c.bin}`)); if (!x) throw new Error("Datei nicht lesbar"); gwLoad(x.gw, c.file || c.bin, x.xlsx); DB.loading = false; gwWkStart({ at: c.at }); }
+  DB.loading = true; gwDraw(); try { const x = await gwReadXlsx(await S.provider.readBin(`${DIR}/${c.bin}`)); if (!x) throw new Error("Datei nicht lesbar"); gwOneReset(); gwLoad(x.gw, c.file || c.bin, x.xlsx); DB.loading = false; gwWkStart({ at: c.at }); }
   catch (e) { DB.loading = false; DB.err = "Gemerkte Liste nicht ladbar: " + (e.message || e) + ". Bitte neu hochladen."; gwDraw(); }
 }
 async function upload(file) { if (!file || ART.G?.busy) return; if (ONE.make) return toast(WAIT1, 4000);
-  try { const x = /\.xls[xm]?$/i.test(file.name) ? await gwReadXlsx(file) : null; if (!x) return toast("Das ist keine GW-Order-Pad-Excel (Spalten „SS Code“ und „Qty in Pack“ fehlen).", 7000); gwLoad(x.gw, file.name, x.xlsx); gwWkStart({ neu: true }); } catch (e) { toast("Datei nicht lesbar: " + (e.message || e), 7000); } }
+  try { const x = /\.xls[xm]?$/i.test(file.name) ? await gwReadXlsx(file) : null; if (!x) return toast("Das ist keine GW-Order-Pad-Excel (Spalten „SS Code“ und „Qty in Pack“ fehlen).", 7000); gwOneReset(); gwLoad(x.gw, file.name, x.xlsx); gwWkStart({ neu: true }); } catch (e) { toast("Datei nicht lesbar: " + (e.message || e), 7000); } }
 
 // „Neue Auflage?“: gleiche Ware mit neuen Nummern, aber die alte Schachtel liegt noch im Lager
 async function findEds(G) { const W = G.wk, snap = K.gwSnap(G.rows); W.eds = [];
@@ -143,11 +143,15 @@ async function createNew() { const G = ART.G, W = G.wk, T = neuList(G).filter(r 
 
 // ---------- Artikel neu anlegen: SS-Code eintippen, genau dieser Artikel wird in etron geprüft und angelegt (Tommy, 29.12.: kommt öfter vor als eine Bestellung) ----------
 const ONE = { q: "", r: null, why: "", busy: "", make: false, st: "", tok: 0, rows: null, bin: "" }, WAIT1 = "Bitte warten, der neue Artikel wird gerade angelegt.";
+// Andere Liste geöffnet oder geschlossen: Treffer und laufende Prüfung aus der alten Liste verwerfen
+export const gwOneReset = () => { ONE.tok++; clearTimeout(ONE.t); Object.assign(ONE, { r: null, why: "", st: "", busy: "" }); };
+const oneGiven = r => ART.G?.rows?.find(x => (x.pid || x.made) && oneKey(x) === oneKey(r)); // im Wochenablauf schon angelegt oder verknüpft
+const oneThere = (H, amb) => `<b>${amb ? "Dazu gibt es in etron schon mehrere Artikel:" : "Den Artikel gibt es schon in etron:"}</b><br>${H.map(x => `${esc(x.name)}${artLink(x.id)}${x.active === false ? ' <span class="bad">archiviert</span>' : ""}${x.why ? ` <span class="muted">(${esc(x.why)})</span>` : ""}`).join("<br>")}`;
 const oneKey = r => { const s = K.gwSnap([r])[0]; return [s.ss, s.ean, s.pc].join("|"); };
 // Gesucht wird in der offenen Liste, sonst in der gemerkten. Für die Trefferliste reicht deren schlanke Fassung.
 const oneSrc = () => ART.G?.rows ? ART.G.rows.map(r => ({ k: r, ss: r.ss, name: r.name, ean: r.ean, eanVE: r.eanVE, mod: r.mod, vk: r.vk })) : (DB.cur?.rows || []).map(s => ({ k: s, ss: s.ss, name: s.n, ean: s.ean, mod: s.m, vk: s.vk }));
 const flat = x => K.ssBase(x).replace(/[^A-Z0-9]/g, "");
-function oneHits() { if (!ONE.q) return []; const A = oneSrc().filter(r => K.gwFind(ONE.q, r)), ex = A.filter(r => flat(r.ss) === flat(ONE.q)); return ex.length ? ex : A; }
+function oneHits() { if (!ONE.q.trim()) return []; const A = oneSrc().filter(r => K.gwFind(ONE.q, r)), ex = A.filter(r => flat(r.ss) === flat(ONE.q)); return ex.length ? ex : A; }
 // Ganze Zeilen (Preise, Steuer, Kategorie) stehen nur in der Excel: bei Bedarf einmal aus der Dropbox lesen, ohne den Wochenablauf zu starten
 async function oneRows() { if (ART.G?.rows) return ART.G.rows; const c = DB.cur; if (ONE.rows && ONE.bin === c?.bin) return ONE.rows; if (!c?.bin || !S.provider.readBin) throw new Error("Die gemerkte GW-Liste liegt nicht als Excel vor. Bitte die Datei noch einmal hochladen.");
   const x = await gwReadXlsx(await S.provider.readBin(`${DIR}/${c.bin}`)); if (!x) throw new Error("Die gemerkte GW-Liste ist nicht lesbar. Bitte noch einmal hochladen."); if (ART.G?.rows) return ART.G.rows;
@@ -160,17 +164,21 @@ async function oneOld(r, rows) { const g = ART.G?.rows?.find(x => oneKey(x) === 
   const o = L.filter(o => o.sug === 0 && (+o.qty > 0 || artGwModOn(r)))[0]; return o ? { f: [["SS-Code", o.code, r.ss], ...(o.ean && r.ean && o.ean !== r.ean ? [["EAN", o.ean, r.ean]] : [])], old: { id: o.id, name: o.name, code: o.code, qty: +o.qty || 0 } } : null; }
 async function onePick(k) { if (ONE.make || wk()?.run || ART.G?.busy) return; const tok = ++ONE.tok, key = "n" in k ? [k.ss, k.ean, k.pc].join("|") : oneKey(k), stop = () => tok !== ONE.tok; Object.assign(ONE, { r: null, why: "", st: "", busy: "Öffne die GW-Liste" }); gwDraw();
   try { await prep(); if (stop()) return; const rows = await oneRows(); if (stop()) return; const src = rows.find(r => oneKey(r) === key); if (!src) throw new Error("Zeile in der GW-Liste nicht gefunden."); if (!(src.vk > 0)) throw new Error("Der Artikel steht ohne Preis in der GW-Liste.");
+    const g = oneGiven(src); if (g && (g.made || g.linked)) { ONE.why = oneThere([{ name: g.lr?.name || g.pv?.name || g.name, id: g.pid }]); ONE.busy = ""; return gwDraw(); }
     ONE.busy = "Prüfe, ob es den Artikel in etron schon gibt"; gwDraw(); const r = { ...src, ed: null, made: false, pid: null, lr: null, nOn: true, wkE: false, wkP: false }, H = gwHit(r, (await artDupes([r], { keepArch: true }))[0]); if (stop()) return;
     // gleicher SS-Code ohne Sprachzusatz, aber andere EAN: liegt die alte Schachtel noch im Lager, ist es eine neue Auflage und kein vorhandener Artikel
     let alt = null, eanNote = ""; const h0 = H[0], bc = String(h0?.barcode || ""); if (r.pid && !r.viaEan && r.qty === 1 && r.ean && bc && bc !== String(r.ean)) { const o = (await etronCall("art_prices", { dry: true, supplier: ART.f.supplier, items: [{ id: h0.id }] })).rows?.[0]; if (stop()) return;
       if (o?.stock > 0) { alt = { f: [["EAN", bc, r.ean]], old: { id: h0.id, name: h0.name, code: r.ss, qty: o.stock }, same: true }; r.pid = null; } else eanNote = `<br>GW hat die EAN geändert: <span class="mono">${esc(bc)} → ${esc(r.ean)}</span>. Übernehmen geht im Wochenablauf bei „Änderungen in etron“.`; }
-    if (r.pid || r.amb) ONE.why = `<b>${r.amb ? "Dazu gibt es in etron schon mehrere Artikel:" : "Den Artikel gibt es schon in etron:"}</b><br>${H.map(x => `${esc(x.name)}${artLink(x.id)}${x.active === false ? ' <span class="bad">archiviert</span>' : ""} <span class="muted">(${esc(x.why)})</span>`).join("<br>")}${eanNote}`;
+    if (r.pid || r.amb) ONE.why = oneThere(H, r.amb) + eanNote;
     else { const o = alt || await oneOld(r, rows); if (stop()) return; if (o) r.ed = { ...o, r, done: "" }; const L = artGwListRows([r]); artListSug({ rows: L }); r.lr = L[0]; ONE.r = r; } }
   catch (e) { if (stop()) return; ONE.why = bad(e); dlog("WARN", "GW-Einzelanlage: " + (e.message || e)); }
   ONE.busy = ""; gwDraw(); }
+const artHardNew = (H, r) => H.filter(x => x.id !== r.ed?.old?.id); // die alte Auflage selbst zählt nicht
 async function oneGo() { const r = ONE.r, G = ART.G; if (!r || ONE.busy || ONE.make || G?.busy || G?.wk?.run || edOpen(r) || lrMiss(r).length || !mayMake()) return;
-  ONE.make = true; ONE.busy = "Lege den Artikel an"; if (G) G.busy = true; gwDraw(); let m; try { m = await make([r], () => gwDraw()); } catch (e) { m = { ok: 0, good: false, html: bad(e) }; } ONE.make = false; ONE.busy = ""; if (G) G.busy = false;
-  if (r.made) { const g = ART.G?.rows?.find(x => oneKey(x) === oneKey(r)); if (g) { g.made = true; g.pid = r.pid; g.nOn = false; if (g.ed) g.ed.done = r.ed?.done || "anders"; } Object.assign(ONE, { r: null, q: "" }); ONE.st = `${m.good ? `<span class="ok">✓ Angelegt:</span> <b>${esc(r.lr.name)}</b>` : m.html}${artLink(r.pid)}<br><span class="muted">Noch nicht im Webshop. Du kannst gleich den nächsten SS-Code eintippen.</span>`; } else ONE.st = m.html;
+  ONE.make = true; ONE.busy = "Lege den Artikel an"; if (G) G.busy = true; gwDraw(); let m, there = "";
+  try { const g = oneGiven(r), z = { ...r, ean: r.lr.ean || r.ean }, H = g && (g.made || g.linked) ? [{ name: g.lr?.name || g.pv?.name || g.name, id: g.pid }] : artHardNew(gwHit(z, (await artDupes([z], { keepArch: true }))[0]), r); // seit der Suche schon angelegt?
+    if (H.length) { there = oneThere(H, H.length > 1); m = { ok: 0, good: false, html: "" }; } else m = await make([r], () => gwDraw()); } catch (e) { m = { ok: 0, good: false, html: bad(e) }; } ONE.make = false; ONE.busy = ""; if (G) G.busy = false;
+  if (r.made) { const g = ART.G?.rows?.find(x => oneKey(x) === oneKey(r)); if (g) { g.made = true; g.pid = r.pid; g.nOn = false; if (g.ed) g.ed.done = r.ed?.done || "anders"; } Object.assign(ONE, { r: null, q: "" }); ONE.st = `${m.good ? `<span class="ok">✓ Angelegt:</span> <b>${esc(r.lr.name)}</b>` : m.html}${artLink(r.pid)}<br><span class="muted">Noch nicht im Webshop. Du kannst gleich den nächsten SS-Code eintippen.</span>`; } else if (there) Object.assign(ONE, { r: null, st: "", why: there }); else ONE.st = m.html;
   dlog("INFO", `GW-Einzelanlage: ${m.ok} angelegt`); gwDraw(); if (r.made) $("#gww-1q")?.focus({ preventScroll: true }); }
 
 // ---------- Nicht mehr nachbestellen ----------
@@ -202,7 +210,7 @@ async function web(pub) { const G = ART, ids = Object.keys(webMap()).map(Number)
 
 // Fehlende Bilder der neuen Artikel im GW-Portal holen; sperrt GW die Suche, wartet die App und macht dann weiter
 const noImg = () => { const m = webMap(); return (ART.gwWeb || []).filter(r => !r.pub && r.miss.includes("Bild") && m[r.id]?.ss && !m[r.id].imgNo && !(ART.gwAsk || []).some(a => a.pid === r.id)); };
-async function webImgs() { const A = ART; if (A.gwImgRun) return; if (A.G?.busy || A.G?.wk?.run) return toast("Bitte warten, bis der laufende Schritt fertig ist.", 4000); const T = noImg(), m = webMap(), run = A.gwImgRun = { st: "", stop: false }; let ok = 0; const bad = [];
+async function webImgs() { const A = ART; if (A.gwImgRun) return; if (A.G?.busy || A.G?.wk?.run || ONE.make) return toast("Bitte warten, bis der laufende Schritt fertig ist.", 4000); const T = noImg(), m = webMap(), run = A.gwImgRun = { st: "", stop: false }; let ok = 0; const bad = [];
   for (const [i, r] of T.entries()) { if (run.stop) break; const say = t => { run.st = `${t || "Suche Bild"}: ${r.name} (${i + 1} von ${T.length})`; gwDraw(); }; say(); const x = m[r.id];
     const img = await artGwImage(x.ss + (x.lang ? "|" + x.lang : ""), { wait: true, say, stopped: () => run.stop }); if (run.stop) break;
     if (!img) { bad.push(`${r.name}: ${A.imgInfo?.none ? "bei GW kein Bild" : A.imgErr}`); if (A.imgInfo?.login || A.imgInfo?.limited || /1\.66/.test(A.imgErr)) break; continue; }
@@ -251,14 +259,14 @@ function neuCells(r, i, dis) { const x = r.lr, m = lrMiss(r), mg = artGwMarge({ 
       <td>${m.includes("EAN") || r.wkE ? `<label>EAN <input data-gwnf="${i}|ean" id="gwnf-${i}-ean" value="${esc(x.ean || "")}" inputmode="numeric" style="width:10em" ${dis}></label> ` : ""}${m.includes("Webshop-Kategorie") || r.wkP ? `<label>Webshop <select data-gwnf="${i}|pub" id="gwnf-${i}-pub" style="max-width:16em" ${dis}><option value="">– wählen –</option>${pubOpts(x)}</select></label> ` : ""}${m.filter(y => y !== "EAN" && y !== "Webshop-Kategorie").map(y => `<span class="bad">${esc(y)}</span>`).join(", ")}${m.length ? "" : '<span class="ok">✓ alles da</span>'}</td>`; }
 const NEUH = ["Artikel", "EK", "VK", "Marge", "Fehlt noch"];
 
-function oneHtml() { const G = ART.G, W = G?.wk, c = DB.cur, has = !!G?.rows || !!c?.rows, art = can("art"), wait = !!W?.run || !!G?.busy && !ONE.make || DB.loading, dis = wait || ONE.make ? "disabled" : "", r = ONE.r, H = ONE.q && !r && !ONE.busy && !ONE.why ? oneHits() : [], miss = r ? lrMiss(r) : [];
+function oneHtml() { const G = ART.G, W = G?.wk, c = DB.cur, has = !!G?.rows || !!c?.rows, art = can("art"), wait = !!W?.run || !!G?.busy && !ONE.make || DB.loading, dis = wait || ONE.make ? "disabled" : "", r = ONE.r, H = ONE.q.trim() && !r && !ONE.busy && !ONE.why ? oneHits() : [], miss = r ? lrMiss(r) : [];
   let b = "";
   if (ONE.busy) b = `<div class="note" role="status">⏳ ${esc(ONE.busy)}</div>`;
   if (r) { const e = r.ed; b += `${e ? `<div class="note${e.done ? "" : " bad"}"><b>Ist das die neue Auflage von diesem Artikel?</b><br>${esc(e.old.name)}${artLink(e.old.id)}, Lager <b>${e.old.qty}</b>${numTxt(e.f)}<div class="row" style="gap:8px;margin-top:8px">${[["neu", "Ja, alte nur noch abverkaufen"], ...(e.same ? [] : [["anders", "Nein, anderer Artikel"]])].map(([h, t]) => `<button type="button" class="sm ${e.done === h ? "pri" : ""}" data-gw1e="${h}" aria-pressed="${e.done === h}" ${dis}>${t}</button>`).join("")}</div><div class="muted">Soll nur die Nummer geändert werden, geht das im Wochenablauf bei „Neue Auflage?“.</div></div>` : ""}${K.gwSkipped(skipMap(), r) ? '<p class="muted">Dieser Artikel steht unten bei „Ausgeschlossen“ (nicht aufnehmen).</p>' : ""}
     ${tab(NEUH, [`<tr>${neuCells(r, "one", dis)}</tr>`], "none")}<p class="muted">${artGwMinQ(r) > 0 ? `Wird mit Mindestbestand ${artGwMinQ(r)} angelegt, weil das Modul gewählt ist.` : "Wird ohne Mindestbestand angelegt."} Noch nicht im Webshop.</p>
     <div class="row"><button type="button" class="pri" id="gww-1go" ${dis || ONE.busy || !art || miss.length || edOpen(r) ? "disabled" : ""}>Diesen Artikel anlegen</button></div>`; }
   else if (ONE.why) b = `<div class="note">${ONE.why}</div>`;
-  else if (ONE.q && !ONE.busy) b = H.length ? tab(["Artikel", "SS-Code", "VK", "Modul", ""], H.slice(0, 12).map((x, i) => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.ss)}</td><td>${f2(x.vk)}</td><td>${esc(x.mod || "–")}</td><td><button type="button" class="sm" data-gw1="${i}" ${dis}>Auswählen</button></td></tr>`), "none") + (H.length > 12 ? `<p class="muted">12 von ${H.length} Treffern. Tippe den SS-Code weiter.</p>` : "") : `<div class="note">Steht nicht in der GW-Liste${G ? "" : ` vom ${day(c.at)}`}. ${G ? "" : "Gibt es schon eine neuere, lade sie unten hoch."}</div>`;
+  else if (ONE.q.trim() && !ONE.busy) b = H.length ? tab(["Artikel", "SS-Code", "VK", "Modul", ""], H.slice(0, 12).map((x, i) => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.ss)}</td><td>${f2(x.vk)}</td><td>${esc(x.mod || "–")}</td><td><button type="button" class="sm" data-gw1="${i}" ${dis}>Auswählen</button></td></tr>`), "none") + (H.length > 12 ? `<p class="muted">12 von ${H.length} Treffern. Tippe den SS-Code weiter.</p>` : "") : `<div class="note">Steht nicht in der GW-Liste${G || !c ? "" : ` vom ${day(c.at)}`}. ${G || !c ? "" : "Gibt es schon eine neuere, lade sie unten hoch."}</div>`;
   return box("", "Artikel neu anlegen", `${art ? "" : '<p class="note">Zum Anlegen fehlt das Recht „Artikel anlegen“. Tommy kann es unter Einstellungen → Mitarbeiter freischalten.</p>'}
     ${has ? `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><label for="gww-1q"><b>SS-Code</b></label><input type="search" id="gww-1q" value="${esc(ONE.q)}" placeholder="z. B. 48-30" autocomplete="off" style="width:min(16em,100%);font-size:18px" ${dis}>${ONE.q ? `<button type="button" class="sm" id="gww-1x" ${dis}>Leeren</button>` : ""}<span class="muted">${wait ? "Geht wieder, sobald der laufende Schritt fertig ist." : `Name oder EAN gehen auch.${G ? "" : ` GW-Liste vom ${day(c.at)}.`}`}</span></div>` : `<p class="muted">${DB.cur === undefined ? "… suche die letzte GW-Liste" : "Lade zuerst unten die GW-Liste hoch, daraus kommen Name, Preise und EAN."}</p>`}
     ${ONE.st ? `<div class="note" role="status">${ONE.st}</div>` : ""}${b}${W?.stage === "bereit" ? neuHtml(G) : ""}`, { id: 3 }); }
@@ -305,12 +313,12 @@ export function gwWkBind() { const G = ART.G, W = G?.wk, each = (s, f) => app.qu
   on("#gww-web", () => web()); on("#gww-imgs", webImgs); on("#gww-imgx", () => { if (ART.gwImgRun) ART.gwImgRun.stop = true; }); on("#gww-pub", () => web((ART.gwWeb || []).filter(r => !r.pub && !r.miss.length).map(r => r.id)));
   each("[data-gwunskip]", b => b.onclick = async () => { await setSkip(null, false, b.dataset.gwunskip); if (wk()?.stage === "bereit") news(ART.G); gwDraw(); });
   each("[data-gwst]", b => b.onclick = async () => { const [p, v] = b.dataset.gwst.split("|"), g = ART.G, r = g?.rows.find(x => String(x.pid) === p), m = artGwNoMinMap()[p]; if (wk()?.run) return; b.disabled = true; if (await setStop({ pid: +p, ss: r?.ss || m?.ss || "", name: r?.pv?.name || r?.name || m?.name || "" }, v === "1")) { if (r) gwManSet([gwManKey(r)], null); toast(v === "1" ? "Wird nicht mehr nachbestellt. Kundenaufträge kommen weiter in den Vorschlag." : "Zurückgenommen, die Nachbestellregel gilt wieder.", 5000); } gwDraw(); });
-  { const q = $("#gww-1q"); if (q) q.oninput = () => { ONE.q = q.value.trim(); ONE.tok++; Object.assign(ONE, { r: null, why: "", st: "", busy: "" }); clearTimeout(ONE.t); ONE.t = setTimeout(() => { const H = oneHits(); H.length === 1 && flat(ONE.q).length > 2 ? onePick(H[0].k) : gwDraw(); }, 450); }; }
-  on("#gww-1x", () => { ONE.tok++; Object.assign(ONE, { q: "", r: null, why: "", st: "", busy: "" }); gwDraw(); $("#gww-1q")?.focus({ preventScroll: true }); }); on("#gww-1go", oneGo);
+  { const q = $("#gww-1q"); if (q) q.oninput = () => { gwOneReset(); ONE.q = q.value; ONE.t = setTimeout(() => { const H = oneHits(); H.length === 1 && flat(ONE.q).length > 2 ? onePick(H[0].k) : gwDraw(); }, 450); }; }
+  on("#gww-1x", () => { gwOneReset(); ONE.q = ""; gwDraw(); $("#gww-1q")?.focus({ preventScroll: true }); }); on("#gww-1go", oneGo);
   each("[data-gw1]", b => b.onclick = () => { const h = oneHits()[+b.dataset.gw1]; if (h) onePick(h.k); }); each("[data-gw1e]", b => b.onclick = () => { if (ONE.r?.ed) ONE.r.ed.done = b.dataset.gw1e; gwDraw(); });
   each("[data-gwnf]", c => c.onchange = () => { const [i, k] = c.dataset.gwnf.split("|"), one = i === "one", r = one ? ONE.r : G.rows[+i]; if (!r) return; const was = lrMiss(r).length; r.lr[k] = k === "ean" ? c.value.replace(/\D/g, "") : c.value.trim(); if (k === "ean") r.wkE = true; if (k === "pub") r.wkP = true; if (!one && was && !lrMiss(r).length) r.nOn = artGwModOn(r) || r.ed?.done === "neu"; setTimeout(gwDraw, 0); });
   if (!W) return;
-  on("#gww-new", () => { if (W.run || G.busy) return; ART.G = null; gwDraw(); }); on("#gww-re", () => gwWkStart({ at: W.at, neu: W.save }));
+  on("#gww-new", () => { if (W.run || G.busy) return; gwOneReset(); ART.G = null; gwDraw(); }); on("#gww-re", () => gwWkStart({ at: W.at, neu: W.save }));
   each("[data-gwwmore]", b => b.onclick = () => { W.show += 300; gwDraw(); });
   each("[data-gwed]", b => b.onclick = () => { const [i, h] = b.dataset.gwed.split("|"), e = W.eds[+i]; if (h) edPick(e, h); else { e.done = ""; gwDraw(); } });
   each("[data-gwf]", c => c.onchange = () => { const [i, k] = c.dataset.gwf.split("|"), s = W.pick.get(G.rows[+i]); if (s) c.checked ? s.add(k) : s.delete(k); gwDraw(); });
@@ -324,6 +332,6 @@ export function gwWkBind() { const G = ART.G, W = G?.wk, each = (s, f) => app.qu
   if (W.run === "planer") { clearInterval(W.tick); const t = () => { const e = document.getElementById("gww-sec"); if (!e) return clearInterval(W.tick); const s = Math.floor((Date.now() - W.t0) / 1000); e.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }; t(); W.tick = setInterval(t, 1000); } }
 
 // Aufruf vom grünen Knopf in etron: gemerkte Liste nehmen, wenn sie höchstens 7 Tage alt ist, sonst nach der neuen fragen
-export function gwWkEnter() { const w = ART.gwWish; if (!w || DB.cur === undefined || DB.busy) return; if (DB.key === w.key) { if (wk()) wk().po = w.po; return; } if (!etronOn()) return; DB.key = w.key;
-  const G = ART.G; if (G?.wk) { G.wk.po = w.po; if (!G.wk.run && !K.gwOld(G.wk.at) && G.wk.stage === "bereit") { G.wk.ordStage = ""; G.wk.fin = ""; G.wk.ordErr = ""; setTimeout(gwDraw, 0); return; } if (G.wk.run) return; ART.G = null; }
+export function gwWkEnter() { const w = ART.gwWish; if (!w || DB.cur === undefined || DB.busy || ONE.make || ART.G?.busy && !ART.G.wk?.run) return; if (DB.key === w.key) { if (wk()) wk().po = w.po; return; } if (!etronOn()) return; DB.key = w.key;
+  const G = ART.G; if (G?.wk) { G.wk.po = w.po; if (!G.wk.run && !K.gwOld(G.wk.at) && G.wk.stage === "bereit") { G.wk.ordStage = ""; G.wk.fin = ""; G.wk.ordErr = ""; setTimeout(gwDraw, 0); return; } if (G.wk.run) return; gwOneReset(); ART.G = null; }
   if (DB.cur && !K.gwOld(DB.cur.at)) setTimeout(() => useStored(), 0); else setTimeout(gwDraw, 0); }

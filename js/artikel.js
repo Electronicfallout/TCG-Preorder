@@ -5,7 +5,7 @@ import { S, $, app, esc, priceOf, fmtPrice, toast, store, staffRec, staffName, N
 import { APP_VERSION } from './version.js';
 import { norm } from './namen.js';
 import { gwStopNeed } from './gwkern.js';
-import { gwWkHtml, gwWkBind, gwWkStart } from './gwwoche.js';
+import { gwWkHtml, gwWkBind, gwWkStart, gwOneReset } from './gwwoche.js';
 
 export const ART = { pid:undefined, f:{}, lists:null, loading:false, supX:[], dup:null, force:false, busy:false, res:"", scrSt:"", L:null };
 const artDef = () => { let o={}; try{ o=JSON.parse(store("vb.artdef")||"{}")||{}; }catch(e){} const r={}; for(const k of ART_KEEP) if(o[k]!=null) r[k]=o[k]; return r; };
@@ -1410,7 +1410,7 @@ function bindArtikel(){ const f=ART.f; bindSupFix(); bindSetFix(); bindTaxFix();
       { const cg=cgParse(rows); if(cg) return cgLoad(cg.rows,file.name,!!ART.L?.cg); }
       { const bs=bsParse(rows); if(bs) return bsOpen(bs,file.name); } /* Burst-Artikelliste (Tommy, 08.12.) */
       const ap=artApParse(rows); if(ap){ ART.AP={src:file.name,...ap,all:false}; if(!artPickSup(/asmodee/i)) toast("Bitte oben den Lieferanten Asmodee wählen."); render(); setTimeout(()=>$("#art-ap")?.scrollIntoView({block:"start"}),50); return; }
-      const gw=artGwParse(rows); if(gw&&gw.rows.length){ gwLoad(gw,file.name,rows.xlsx||null); if(location.hash!=="#gw"){ location.hash="#gw"; } else render(); if(rows.xlsx) gwWkStart({neu:true}); return; }
+      const gw=artGwParse(rows); if(gw&&gw.rows.length){ gwOneReset(); gwLoad(gw,file.name,rows.xlsx||null); if(location.hash!=="#gw"){ location.hash="#gw"; } else render(); if(rows.xlsx) gwWkStart({neu:true}); return; }
       artListLoad(rows, file.name); }catch(err){ toast("Datei nicht lesbar: "+(err.message||err)); } };
   const ws=$("#art-wpnsb"); if(ws) ws.onclick=async()=>{ const url=$("#art-wpnset").value.trim(); if(!isWpn(url)) return toast("Bitte einen Link von wpn.wizards.com/…/products/… einfügen.");
     ws.disabled=true; ART.wpnSt="… WPN-Seite wird im Hintergrund gelesen (bis zu 30 Sekunden)"; $("#art-wpnst").textContent=ART.wpnSt;
@@ -1926,7 +1926,7 @@ export function gwDraw(){ const el=$("#art-gw"); if(!el) return;
     if(fk){ const f=el.querySelector(fk); if(f&&!f.disabled){ try{ f.focus({preventScroll:true}); if(f.select&&f.dataset.gwo!=null) f.select(); else if(car!=null&&f.setSelectionRange) f.setSelectionRange(car,car); }catch(e){} } } }
 function bindGw(){ const draw=gwDraw; if(ART.tab==="gw"){ gwWkBind(); gwAskBind(); } const G=ART.G; if(!G) return; { const d=$("#gw-adv"); if(d) d.ontoggle=()=>{ if(d.open===!!ART.gwAdv) return; ART.gwAdv=d.open; app.classList.toggle("gwsimple",!d.open); draw(); }; } if(ART.tab==="gw"&&!ART.gwAdv) return;
   const sv=$("#gw-vk"), se=$("#gw-ek"); if(sv) sv.onchange=()=>{ G.vkCol=sv.value; artGwApply(); G.compared=false; draw(); }; if(se) se.onchange=()=>{ G.ekCol=se.value; artGwApply(); G.compared=false; draw(); };
-  const x=$("#gw-x"); if(x) x.onclick=()=>{ ART.G=null; draw(); };
+  const x=$("#gw-x"); if(x) x.onclick=()=>{ gwOneReset(); ART.G=null; draw(); };
   artGwEnBind(G,draw);
   { const ga=$("#gw-air"); if(ga) ga.onchange=async()=>{ store("vb.gwair",ga.checked?"1":"0"); await gwSetSave({air:ga.checked}); if(G.compared){ G.compared=false; G.st=`<span class="muted">Air-Einstellung geändert: bitte „Preise vergleichen“ noch einmal.</span>`; } draw(); }; }
   const gn=$("#gw-names"), gm=$("#gw-minm"); if(gn) gn.onchange=()=>{ G.names=gn.checked; G.compared=false; draw(); }; if(gm) gm.onchange=()=>{ G.minMode=gm.value; G.compared=false; draw(); }; const gp=$("#gw-pmin"); if(gp) gp.onchange=()=>{ G.paintMin=Math.max(1,parseInt(gp.value,10)||1); store("vb.gwpaintmin",String(G.paintMin)); gwSetSave({pmin:G.paintMin}); G.compared=false; draw(); }; const st=$("#gw-stop"); if(st) st.onclick=()=>{ G.stop=true; };
