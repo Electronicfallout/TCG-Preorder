@@ -127,7 +127,7 @@ function news(G) { const W = G.wk, added = new Set((W.d?.neu || []).map(x => x.j
   const fresh = W.neu.filter(r => !r.lr); if (fresh.length) { const L = artGwListRows(fresh); artListSug({ rows: L }); fresh.forEach((r, i) => { r.lr = L[i]; r.nOn = artGwModOn(r) && !lrMiss(r).length; }); } }
 const neuList = G => (G.wk.neu || []).filter(r => !r.pid && !r.made && !edOpen(r) && (r.ed?.done === "neu" || !K.gwSkipped(skipMap(), r)));
 const setSkip = (r, on, key) => setField("gwskip", on ? K.gwSkipKey(r) : key, on ? { ss: r.ss, ean: String(r.ean || r.eanVE || ""), name: r.lr?.name || r.name, at: Date.now(), by: staffName() || "" } : null);
-async function createNew() { const G = ART.G, W = G.wk, T = neuList(G).filter(r => r.nOn && !lrMiss(r).length); if (!T.length || W.run || G.busy) return; if (!can("art")) return toast("Dafür fehlt das Recht „Artikel anlegen“.", 5000);
+async function createNew() { const G = ART.G, W = G.wk, T = neuList(G).filter(r => r.nOn && !lrMiss(r).length); if (!T.length || W.run || G.busy) return; if (ART.gwImgRun) return toast("Es werden gerade Bilder bei GW geholt. Bitte warten oder oben anhalten.", 5000); if (!can("art")) return toast("Dafür fehlt das Recht „Artikel anlegen“.", 5000);
   const L = { src: "Games Workshop", rows: T.map(r => ({ ...r.lr, on: true, st: "", done: false })), checked: true, catOk: true, wk: true, onDraw: () => { const n = L.rows.filter(x => x.done).length; W.run = `Lege neue Artikel an: ${n} von ${L.rows.length}`; gwDraw(); } }, keep = ART.L, pub = ART.f.publish, im = ART.f.imgOn, ap = ART.f.app, oo = ART.f.oos, op = ART.f.opOn; let e0 = "";
   G.busy = true; W.run = "Lege neue Artikel an"; gwDraw(); ART.L = L; Object.assign(ART.f, { publish: false, imgOn: true, app: false, oos: false, opOn: false }); // nie gleich im Webshop: erst wenn alle Daten da sind
   try { await artListGo(); } catch (e) { e0 = String(e.message || e); } finally { ART.L = keep; Object.assign(ART.f, { publish: pub, imgOn: im, app: ap, oos: oo, opOn: op }); }
@@ -165,11 +165,11 @@ async function web(pub) { const G = ART, ids = Object.keys(webMap()).map(Number)
   catch (e) { G.gwWebErr = String(e.message || e); } G.gwWebBusy = false; gwDraw(); }
 
 // Fehlende Bilder der neuen Artikel im GW-Portal holen; sperrt GW die Suche, wartet die App und macht dann weiter
-const noImg = () => { const m = webMap(); return (ART.gwWeb || []).filter(r => !r.pub && r.miss.includes("Bild") && m[r.id]?.ss && !(ART.gwAsk || []).some(a => a.pid === r.id)); };
-async function webImgs() { const A = ART; if (A.gwImgRun) return; const T = noImg(), m = webMap(), run = A.gwImgRun = { st: "", stop: false }; let ok = 0; const bad = [];
+const noImg = () => { const m = webMap(); return (ART.gwWeb || []).filter(r => !r.pub && r.miss.includes("Bild") && m[r.id]?.ss && !m[r.id].imgNo && !(ART.gwAsk || []).some(a => a.pid === r.id)); };
+async function webImgs() { const A = ART; if (A.gwImgRun) return; if (A.G?.busy || A.G?.wk?.run) return toast("Bitte warten, bis der laufende Schritt fertig ist.", 4000); const T = noImg(), m = webMap(), run = A.gwImgRun = { st: "", stop: false }; let ok = 0; const bad = [];
   for (const [i, r] of T.entries()) { if (run.stop) break; const say = t => { run.st = `${t || "Suche Bild"}: ${r.name} (${i + 1} von ${T.length})`; gwDraw(); }; say(); const x = m[r.id];
     const img = await artGwImage(x.ss + (x.lang ? "|" + x.lang : ""), { wait: true, say, stopped: () => run.stop }); if (run.stop) break;
-    if (!img) { bad.push(`${r.name}: ${A.imgInfo?.none ? "bei GW kein Bild" : A.imgErr}`); if (A.imgInfo?.login || A.imgInfo?.limited) break; continue; }
+    if (!img) { bad.push(`${r.name}: ${A.imgInfo?.none ? "bei GW kein Bild" : A.imgErr}`); if (A.imgInfo?.login || A.imgInfo?.limited || /1\.66/.test(A.imgErr)) break; continue; }
     if (A.imgInfo?.other) { artGwImgAsk({ pid: r.id, name: r.name, ss: x.ss, lang: x.lang, title: A.imgInfo.title, img, old: false }); continue; }
     try { await etronCall("art_update", { id: r.id, image: img, imgReplace: false, map: artMap() }); ok++; } catch (e) { bad.push(`${r.name}: ${e.message || e}`); } }
   A.gwImgSt = `<span class="${bad.length ? "bad" : "ok"}">${ok} Bild${ok === 1 ? "" : "er"} eingetragen.${run.stop ? " Angehalten." : ""}${bad.length ? " " + esc(bad.slice(0, 5).join(" · ")) : ""}</span>`; A.gwImgRun = null; gwDraw(); if (ok) web(); }
