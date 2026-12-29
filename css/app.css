@@ -223,3 +223,6 @@ td.etd-diff,tr.etd-keep td.etd-diff{background:rgba(234,179,8,.22)}
 #gww-ed .gwwn{background:var(--bad)}
 .gwwf{display:flex;gap:6px;align-items:flex-start}.gwwf input{flex:none;margin-top:3px}
 .gwwrun{position:sticky;top:calc(var(--hdr,100px) + 4px);z-index:3}
+
+/* Cubegolem-Warenkorb (js/cgkorb.js): Hinweise in der Liste deutlich, aufgerundete Zeilen markiert */
+.cgt td .bad{color:var(--bad)}.cgt td .ok{color:var(--ok);font-weight:600}.cgt td:nth-child(2) .bad,.cgt td:nth-child(2) .muted{display:block;font-size:13px}.cgt tr.up td{background:var(--warn-soft)}

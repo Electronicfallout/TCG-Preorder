@@ -28,6 +28,6 @@ test('Nicht mehr nachbestellen: Kundenauftrag bleibt', () => {
   assert.equal(K.gwStopNeed({ cust: 3, stock: 1, back: 0, backAll: 0 }), 2); assert.equal(K.gwStopNeed({ cust: 0, stock: 0 }), 0); assert.equal(K.gwStopNeed({ cust: 2, stock: 0, back: 0, backAll: 2 }), 0);
 });
 test('Neue Auflage auch bei geändertem Herstellercode ohne Lieferantennummer', () => {
-  assert.deepEqual(gwEdition({ stock: 2, ch: ['Herstellercode'], oldHerst: '48-12', newHerst: '48-99' }), [['SS-Code', '48-12', '48-99']]);
-  assert.equal(gwEdition({ stock: 0, ch: ['Herstellercode'], oldHerst: '48-12', newHerst: '48-99' }), null);
+  assert.deepEqual(K.gwEdition({ stock: 2, ch: ['Herstellercode'], oldHerst: '48-12', newHerst: '48-99' }), [['SS-Code', '48-12', '48-99']]);
+  assert.equal(K.gwEdition({ stock: 0, ch: ['Herstellercode'], oldHerst: '48-12', newHerst: '48-99' }), null);
 });

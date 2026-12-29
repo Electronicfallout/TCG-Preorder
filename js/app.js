@@ -11,6 +11,7 @@ import { renderStockana, stockTick } from './stockana.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAsmkorb } from './asmkorb.js';
+import { renderCgkorb } from './cgkorb.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
 import { ausPanel, bindAus, ausDaily, ausHtml, bindAusAsk } from './webshopaus.js';
 import { tcgPanel, bindTcg, tcgDaily, tcgForNew, tcgWordsWrite } from './tcg.js';
@@ -347,7 +348,7 @@ const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slic
 const h0=()=>(location.hash||"#produkte").slice(1);
 // Knopf in etron auf GW-Bestellungen: #gw-<Bestellung>.<Zeit>
 function gwWish(){ const m=/^#gw-(\d{1,9})\.(\d+)$/.exec(location.hash||""); if(!m) return; ART.gwWish={po:+m[1],key:m[2]}; history.replaceState(null,"",location.pathname+location.search+"#gw"); }
-function route(){ gwWish(); const h=(location.hash||"#produkte").slice(1); if(h!=="gw"&&typeof app!=="undefined"&&app) app.classList.remove("gwtab"); document.querySelectorAll("#nav a").forEach(a=>{const v=a.dataset.v; a.classList.toggle("on", h===v || (v==="produkte"&&(h.startsWith("produkt-")||h.startsWith("serie-"))) || (v==="kunden"&&h.startsWith("kunde-")) || (v==="etartikel"&&h.startsWith("etartikel")) || (v==="asmkorb"&&h.startsWith("asmkorb")));}); document.querySelectorAll("#nav .navdd").forEach(d=>{ d.classList.remove("open"); d.querySelector(".navbtn").classList.toggle("on",!!d.querySelector("a.on")); }); render(); }
+function route(){ gwWish(); const h=(location.hash||"#produkte").slice(1); if(h!=="gw"&&typeof app!=="undefined"&&app) app.classList.remove("gwtab"); document.querySelectorAll("#nav a").forEach(a=>{const v=a.dataset.v; a.classList.toggle("on", h===v || (v==="produkte"&&(h.startsWith("produkt-")||h.startsWith("serie-"))) || (v==="kunden"&&h.startsWith("kunde-")) || (v==="etartikel"&&h.startsWith("etartikel")) || (v==="asmkorb"&&h.startsWith("asmkorb")) || (v==="cgkorb"&&h.startsWith("cgkorb")));}); document.querySelectorAll("#nav .navdd").forEach(d=>{ d.classList.remove("open"); d.querySelector(".navbtn").classList.toggle("on",!!d.querySelector("a.on")); }); render(); }
 // Dropdown-Menüs oben (Tommy, 30.11.): „etron ▾“ und „Mehr ▾“
 document.addEventListener("click",e=>{ const b=e.target.closest&&e.target.closest("#nav .navbtn"); document.querySelectorAll("#nav .navdd").forEach(d=>{ if(b&&d.contains(b)) d.classList.toggle("open"); else d.classList.remove("open"); }); });
 // Ruhig neu zeichnen (Tommy, 26.11.): Während die Maustaste gedrückt ist, wird nicht neu gezeichnet (sonst geht der Klick verloren).
@@ -400,6 +401,7 @@ function renderNow(){
   else if (h==="etkunden") renderEtKunden(app, EK_CTX);
   else if (h==="abholungen") renderAbholungen(app, AB_CTX);
   else if (h==="asmkorb"||h.startsWith("asmkorb-")) renderAsmkorb(app, AK_CTX, h.slice(8));
+  else if (h==="cgkorb"||h.startsWith("cgkorb-")) renderCgkorb(app, CG_CTX, h.slice(7));
   else if (h==="gw") { ART.tab="gw"; renderArtikel(""); }
   else if (h==="etartikel"||h.startsWith("etartikel-")) { ART.tab=""; renderArtikel(h.slice(10)); }
   else renderProducts();
@@ -967,6 +969,8 @@ const AB_CTX = { ewCall:(...a)=>ewCall(...a), ewCfg:(...a)=>ewCfg(...a), ewList:
   extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), readFile:f=>S.provider.read(f) };
 // Asmodee-Warenkorb (js/asmkorb.js, Tommy 23.12.): etron-Bestellung mit VE-Vorschlag über die Erweiterung in den Asmodee-Shop legen
 const AK_CTX = { ...VK_CTX, rerender:()=>{ if(h0().startsWith("asmkorb")) render(); }, extSend:m=>extSend(m), extVer:()=>String(S.extOk||""), config:()=>S.config, patchConfig:(k,v)=>WEB_CTX.patchConfig(k,v), freshConfig:()=>WEB_CTX.freshConfig(), readFile:f=>S.provider.read(f), writeFile:(f,d,rev)=>S.provider.write(f,d,rev) };
+// Cubegolem-Warenkorb (js/cgkorb.js, Tommy 29.12.): dasselbe für cubegolem.de und cubegolem.si
+const CG_CTX = { ...AK_CTX, rerender:()=>{ if(h0().startsWith("cgkorb")) render(); } };
 // Zähler „Abholungen“ im Menü: einmal kurz nach dem Start und dann alle 30 Minuten im Hintergrund aus etron lesen
 // Webshop „vorbestellbar“ (js/webshop.js, Tommy 11.12.): Band + „Verkauf fortsetzen“ abgleichen, einmal täglich automatisch
 const WEB_CTX = { ...VK_CTX, config:()=>S.config,
