@@ -137,7 +137,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 // 1.59 (Tommy, 23.12.): Knopf „In Asmodee-Warenkorb“ in etron → App-Seite mit dieser Bestellung öffnen
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== 'asm_open' || sender.id !== chrome.runtime.id || !/^\d{1,9}$/.test(String(msg.po || ''))) return;
-  (async () => { const hash = (msg.page === 'cgkorb' ? '#cgkorb-' : '#asmkorb-') + msg.po + '.' + Date.now(), t = (await chrome.tabs.query({ url: APP_URL + '*' }))[0];
+  (async () => { const hash = (['cgkorb', 'bskorb'].includes(msg.page) ? '#' + msg.page + '-' : '#asmkorb-') + msg.po + '.' + Date.now(), t = (await chrome.tabs.query({ url: APP_URL + '*' }))[0];
     if (t) { await chrome.tabs.update(t.id, { url: t.url.split('#')[0] + hash, active: true }); try { await chrome.windows.update(t.windowId, { focused: true }); } catch (e) {} } else await chrome.tabs.create({ url: APP_URL + hash });
     reply({ ok: true }); })().catch((e) => reply({ error: String(e && e.message || e) })); return true;
 });
@@ -212,12 +212,13 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   if (msg && (msg.type === 'cgcheck' || msg.type === 'cgcart')) {
     const shop = msg.shop, cart = msg.type === 'cgcart', S = (v, n) => String(v == null ? '' : v).trim().slice(0, n), I = (v) => Math.round(Number(v)) || 0; if (!Object.hasOwn(CG_ROOT, shop)) { reply({ error: 'Shop unbekannt' }); return; }
     const all = Array.isArray(msg.items) ? msg.items : []; if (all.length > 300) { reply({ error: 'Mehr als 300 Artikel auf einmal gehen nicht.' }); return; }
-    const items = cart ? all.map((x) => ({ k: I(x.k), id: S(x.id, 9), qty: I(x.qty), min: Math.max(1, I(x.min)), step: Math.max(1, I(x.step)) })).filter((x) => /^\d+$/.test(x.id) && x.qty > 0 && x.qty <= 9999)
+    const okId = shop === 'burst' ? (id) => /^[^\s,;]{2,40}$/.test(id) && !/^\d+$/.test(id) : (id) => /^\d+$/.test(id); // Burst: Artikelnummer statt interner Nummer (rein numerisch wäre beim Import von der Menge nicht zu unterscheiden)
+    const items = cart ? all.map((x) => ({ k: I(x.k), id: S(x.id, 41), qty: I(x.qty), min: Math.max(1, I(x.min)), step: Math.max(1, I(x.step)) })).filter((x) => okId(x.id) && x.qty > 0 && x.qty <= 9999)
       : all.map((x) => ({ k: I(x.k), sku: S(x.sku, 40).toUpperCase(), ean: S(x.ean, 20).replace(/\D/g, '') })).filter((x) => /^[A-Z0-9][A-Z0-9._-]*$/.test(x.sku) || (x.ean.length >= 8 && !(x.sku = '')));
     if (!cart && !items.length) { reply({ rows: [] }); return; } // lauter ungültige Nummern: die App kennzeichnet die Zeilen
     if (!items.length || (cart && items.length !== all.length)) { reply({ error: 'Keine gültigen Artikel für den Warenkorb.' }); return; }
     (async () => { const o = await chrome.storage.session.get('cgBusy'); if (o.cgBusy && Date.now() - o.cgBusy < 300e3) return { error: 'Der Shop wird gerade gelesen oder gefüllt, bitte kurz warten.' };
-      await chrome.storage.session.set({ cgBusy: Date.now() }); try { return await (cart ? cgCart : cgCheck)(shop, items); } finally { await chrome.storage.session.remove('cgBusy'); } })().then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
+      await chrome.storage.session.set({ cgBusy: Date.now() }); try { return await (shop === 'burst' ? (cart ? bsCart : bsCheck) : cart ? cgCart : cgCheck)(shop, items); } finally { await chrome.storage.session.remove('cgBusy'); } })().then(reply, (e) => reply({ error: String(e && e.message || e) })); return true;
   }
   // 1.59: etron-Planer läuft (für den Knopf in etron: solange gesperrt)
   if (msg && msg.type === 'asm_state') { chrome.storage.local.set({ asmPl: msg.on ? Date.now() : 0 }).then(() => reply({ ok: true }), (e) => reply({ error: String(e) })); return true; }
@@ -409,7 +410,9 @@ async function asmCart1(items, st) {
 }
 // 1.65 (Tommy, 29.12.): Warenkorb von cubegolem.de und cubegolem.si (gleiche Shop-Software). Zwei Schritte, beide laufen in einem Tab des Shops mit der Anmeldung dort:
 // cgcheck = Artikel suchen (Bestellnummer, Mindestmenge, Schritt, Preis), nur lesen · cgcart = fehlende Mengen einzeln in den Warenkorb legen und nachprüfen. Bestellt nie.
-const CG_ROOT = { de: 'https://cubegolem.de/', si: 'https://cubegolem.si/' };
+const CG_ROOT = { de: 'https://cubegolem.de/', si: 'https://cubegolem.si/', burst: 'https://www.burstspiele.de/shop2/' };
+const BS_CART = 'index.php?page=article&action=shoppingcart', BS_IMP = 'index.php?page=article&action=importshoppingcart';
+const cgCartUrl = (shop) => CG_ROOT[shop] + (shop === 'burst' ? BS_CART + '&vb=' : 'cart?vb=') + Date.now(), cgLoginUrl = (shop) => CG_ROOT[shop] + (shop === 'burst' ? 'index.php' : 'login'); // Burst: Anmeldung ist ein Fenster auf jeder Seite
 async function cgLook(items) { // läuft in der Shop-Seite: liest nur die Suche
   const ek = (s) => String(s || '').replace(/\D/g, '').replace(/^0+/, ''), wait = (ms) => new Promise((r) => setTimeout(r, ms)), out = [];
   const find = async (q) => { const r = await fetch('/search/' + encodeURIComponent(q), { credentials: 'same-origin', cache: 'no-store' }); if (!r.ok) throw new Error('Suche antwortet nicht (HTTP ' + r.status + ')');
@@ -444,28 +447,83 @@ async function cgAdd(id, qty, tok) { // läuft in der Shop-Seite: wie der Knopf 
 }
 const cgRun = async (tabId, func, args) => { const [r] = await chrome.scripting.executeScript({ target: { tabId }, func, args: args || [] }); if (!r || !r.result) throw new Error('Der Shop antwortet nicht.'); return r.result; };
 async function cgTab(shop, active) { // eigenen Tab vom letzten Mal wiederverwenden, nie einen von Tommy geöffneten oder einen in der Kassa
-  const root = CG_ROOT[shop], key = 'cgTab_' + shop, old = (await chrome.storage.session.get(key))[key], prev = old ? await chrome.tabs.get(old).catch(() => null) : null, mine = prev && String(prev.url || '').startsWith(root) && /^\/(cart|login|account|search\/?.*)?\/?$/.test(new URL(prev.url).pathname);
-  const url = root + 'cart?vb=' + Date.now(), tab = mine ? await chrome.tabs.update(old, { url, ...(active ? { active: true } : {}) }) : await chrome.tabs.create({ url, active: !!active });
+  const root = CG_ROOT[shop], key = 'cgTab_' + shop, old = (await chrome.storage.session.get(key))[key], prev = old ? await chrome.tabs.get(old).catch(() => null) : null, mine = prev && String(prev.url || '').startsWith(root) && (shop === 'burst' ? /[?&]action=(import)?shoppingcart(&|$)|\/index\.php$/.test(prev.url) : /^\/(cart|login|account|search\/?.*)?\/?$/.test(new URL(prev.url).pathname));
+  const url = cgCartUrl(shop), tab = mine ? await chrome.tabs.update(old, { url, ...(active ? { active: true } : {}) }) : await chrome.tabs.create({ url, active: !!active });
   await chrome.storage.session.set({ [key]: tab.id }); if (active) try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {}
   await wait(300); for (let i = 0; i < 60; i++) { await wait(500); const t = await chrome.tabs.get(tab.id).catch(() => null); if (!t) throw new Error('Der Shop-Tab wurde geschlossen.'); if (t.status === 'complete') { if (!String(t.url || '').startsWith(root)) throw new Error('Der Shop leitet auf eine andere Seite um.'); return tab.id; } }
   throw new Error('Der Shop lädt nicht.');
 }
-async function cgLogin(tabId, shop) { await chrome.tabs.update(tabId, { url: CG_ROOT[shop] + 'login', active: true }); return { login: true }; }
+async function cgLogin(tabId, shop) { await chrome.tabs.update(tabId, { url: cgLoginUrl(shop), active: true }); return { login: true }; }
 // Antwort: ok = angemeldet · login = Anmeldeseite ist jetzt offen · wait = noch nicht angemeldet · gone = Tab zu
 async function shopLogin(shop, open, force, appTab) {
-  const asm = shop === 'asm', root = asm ? 'https://retail.asmodee.de/' : CG_ROOT[shop], key = asm ? 'asmTab' : 'cgTab_' + shop, page = root + (asm ? 'customer/account/login/' : 'login'), state = asm ? asmState : cgState;
+  const asm = shop === 'asm', root = asm ? 'https://retail.asmodee.de/' : CG_ROOT[shop], key = asm ? 'asmTab' : 'cgTab_' + shop, bs = shop === 'burst', page = asm ? root + 'customer/account/login/' : cgLoginUrl(shop), state = asm ? asmState : bs ? bsState : cgState;
   let id = (await chrome.storage.session.get(key))[key], t = id ? await chrome.tabs.get(id).catch(() => null) : null; if (t && !String(t.url || '').startsWith(root)) { if (!open) return { wait: true }; t = null; } // Anmeldung läuft evtl. über eine andere Adresse
   if (!t && !open) return { gone: true };
-  if (!t) { id = (await chrome.tabs.create({ url: root + (asm ? 'quickorder/' : 'cart'), active: false })).id; await chrome.storage.session.set({ [key]: id }); }
+  if (!t) { id = (await chrome.tabs.create({ url: asm ? root + 'quickorder/' : cgCartUrl(shop), active: false })).id; await chrome.storage.session.set({ [key]: id }); }
   if (open) { t = null; for (let i = 0; i < 60; i++) { t = await chrome.tabs.get(id).catch(() => null); if (!t) return { gone: true }; if (t.status === 'complete') break; await wait(500); } if (!String(t.url || '').startsWith(root)) throw new Error('Der Shop leitet auf eine andere Seite um.'); }
   // Solange die Anmeldeseite offen ist, nichts abfragen (stört sonst evtl. das Einloggen); force = Knopf „Ich bin angemeldet“
   else if (!force && (t.status !== 'complete' || /login/i.test(new URL(t.url).pathname))) return { wait: true };
   const s = await cgRun(id, state); if (!s.login && s.err && !asm) return { ok: true }; if (s.err) throw new Error(s.err);
   if (!s.login) { if (!open && appTab) { await chrome.tabs.update(appTab, { active: true }).then((a) => chrome.windows.update(a.windowId, { focused: true })).catch(() => {}); } return { ok: true }; }
   // Beim Nachsehen nie umleiten oder nach vorne holen (sonst ginge z. B. „Passwort vergessen“ nicht), nur beim Start und beim Knopf „Ich bin angemeldet“
-  if (open || (force && !/login/i.test(new URL(t.url).pathname))) { const n = await chrome.tabs.update(id, { url: page, active: true }); try { await chrome.windows.update(n.windowId, { focused: true }); } catch (e) {} }
-  if (open) { for (let i = 0; i < 40; i++) { await wait(500); const n = await chrome.tabs.get(id).catch(() => null); if (!n || (n.status === 'complete' && /login/i.test(n.url || ''))) break; } await asmSay(id, ['Bitte hier anmelden. Danach geht es in der App von selbst weiter.', false, true]); return { login: true }; }
+  if (open || (force && !bs && !/login/i.test(new URL(t.url).pathname))) { const n = await chrome.tabs.update(id, { url: page, active: true }); try { await chrome.windows.update(n.windowId, { focused: true }); } catch (e) {} }
+  if (open) { for (let i = 0; i < 40; i++) { await wait(500); const n = await chrome.tabs.get(id).catch(() => null); if (!n || (n.status === 'complete' && (bs || /login/i.test(n.url || '')))) break; } if (bs) await cgRun(id, bsLoginOpen).catch(() => {}); await asmSay(id, ['Bitte hier anmelden. Danach geht es in der App von selbst weiter.', false, true]); return { login: true }; }
   return { wait: true };
+}
+// 1.69 (Tommy, 29.12.): Burst. Artikel, Abgabemenge (= Schritt im Shop) und lieferbare Menge kommen aus der Artikelliste (CSV) von Burst, der Rückstand aus dem Kundenkonto.
+// In den Warenkorb kommt alles auf einmal über Bursts eigene Seite „Importieren“ (je Zeile Artikelnummer und Menge). Bestellt nie.
+async function bsLook(items) { // läuft in der Shop-Seite: nur lesen
+  try { const doc = async (u) => { const r = await fetch(u, { credentials: 'same-origin', cache: 'no-store' }); if (!r.ok) throw new Error('Burst antwortet nicht (HTTP ' + r.status + ')'); return new DOMParser().parseFromString(await r.text(), 'text/html'); };
+    const b = await doc('/shop2/index.php?page=account&action=backorder'); if (!b.querySelector('a[href*="action=logout"]')) return { login: true };
+    const back = {}; let odd = !!b.querySelector('table'); for (const t of b.querySelectorAll('table')) { const H = [...t.querySelectorAll('th')].map((e) => e.textContent.trim()), a = H.indexOf('Artikelnummer'), q = H.indexOf('Rückstand'); if (a < 0 || q < 0) continue; odd = false;
+      for (const tr of t.querySelectorAll('tr')) { const c = tr.querySelectorAll('td'); if (c.length <= Math.max(a, q)) continue; const k = c[a].textContent.trim().toUpperCase(), n = parseInt(c[q].textContent, 10) || 0; if (k && n > 0) back[k] = (back[k] || 0) + n; } }
+    const r = await fetch('/burst/files/Artikelliste.csv', { credentials: 'same-origin', cache: 'no-cache' }); if (!r.ok) throw new Error('Die Artikelliste von Burst ist nicht erreichbar (HTTP ' + r.status + ')'); const t = (await r.text()).replace(/^\uFEFF/, '');
+    const up = (s) => String(s || '').trim().toUpperCase(), ek = (s) => String(s || '').replace(/\D/g, '').replace(/^0+/, ''), bySku = new Map(), byEan = new Map(), put = (m, k, v) => { if (k) { const L = m.get(k); if (L) L.push(v); else m.set(k, [v]); } };
+    let H = null, row = [], c = '', q = false; const wantS = new Set(items.map((x) => up(x.sku)).filter(Boolean)), wantE = new Set(items.map((x) => ek(x.ean)).filter(Boolean)), need = ['Artikelnummer', 'EAN/ISBN', 'Abgabemenge', 'Lieferbare Menge', 'Aktueller Preis'];
+    const num = (s) => { const v = String(s || '').replace(/[^\d.,-]/g, ''); return Number(v.includes(',') ? v.replace(/\./g, '').replace(',', '.') : v) || 0; };
+    const end = () => { row.push(c); c = ''; const R = row; row = []; if (!H) { H = {}; R.forEach((n, i) => { H[n.trim()] = i; }); if (need.some((n) => H[n] == null)) throw new Error('Die Artikelliste von Burst sieht anders aus als erwartet.'); return; }
+      const sku = String(R[H['Artikelnummer']] || '').trim(), ean = String(R[H['EAN/ISBN']] || '').trim(), s = up(sku), e = ek(ean); if (!sku || (!wantS.has(s) && !(e && wantE.has(e)))) return;
+      const st = Math.max(1, Math.round(num(R[H['Abgabemenge']])) || 1), fr = String(R[H['Lieferbare Menge']] || '').trim(), h = { sku: s, id: sku, ean, min: st, step: st, price: num(R[H['Aktueller Preis']]), ...(/^\d+$/.test(fr) ? { free: Number(fr), stock: Number(fr) > 0 ? 'full' : 'empty' } : {}), back: odd ? -1 : back[s] || 0 }; put(bySku, s, h); put(byEan, e, h); };
+    for (let i = 0; i < t.length; i++) { const x = t[i]; if (q) { if (x === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += x; } else if (x === '"') q = true; else if (x === ',') { row.push(c); c = ''; } else if (x === '\n') end(); else if (x !== '\r') c += x; } if (c || row.length) end();
+    return { rows: items.map((x) => { const S = (x.sku && bySku.get(up(x.sku))) || [], E = (x.ean && byEan.get(ek(x.ean))) || []; let hit = null, msg = '';
+      if (S.length === 1) hit = S[0]; else if (S.length > 1) msg = 'Nummer gibt es bei Burst ' + S.length + '-mal, bitte dort von Hand'; else if (E.length === 1) hit = E[0]; else if (E.length) msg = E.length + ' passende Artikel bei Burst, bitte dort von Hand'; else msg = 'bei Burst nicht gefunden';
+      if (hit && (bySku.get(hit.sku) || []).length > 1) { hit = null; msg = 'Nummer gibt es bei Burst mehrmals, bitte dort von Hand'; } // die Import-Seite kennt nur die Nummer
+      if (hit && (/[\s,;]/.test(hit.id) || /^\d+$/.test(hit.id))) { hit = { ...hit, id: '' }; msg = 'diese Nummer kann der Burst-Import nicht lesen, bitte dort von Hand'; }
+      return { k: x.k, ...(hit || {}), msg }; }) };
+  } catch (e) { return { err: String(e && e.message || e) }; }
+}
+async function bsState(ids) { // läuft in der Shop-Seite: angemeldet? was liegt im Warenkorb? ids = unsere Artikelnummern
+  const r = await fetch('/shop2/index.php?page=article&action=shoppingcart', { credentials: 'same-origin', cache: 'no-store' }); if (!r.ok) return { err: 'Warenkorb nicht lesbar (HTTP ' + r.status + ')' };
+  const d = new DOMParser().parseFromString(await r.text(), 'text/html'); if (!d.querySelector('a[href*="action=logout"]')) return { login: true };
+  const badge = parseInt((d.querySelector('#shoppingcartnumber') || {}).textContent, 10), F = [...d.querySelectorAll('input[name^="amount"],input.shoppingcartamount')].filter((i) => Number(i.getAttribute('value')) > 0), up = (s) => String(s).toUpperCase();
+  if (!F.length) return badge === 0 && /Warenkorb ist leer/i.test(d.body.textContent) ? { items: {}, n: 0, other: 0 } : { unread: true, n: badge || 0 };
+  const own = new Map((ids || []).map((x) => [up(x), x])), items = {}; let other = 0;
+  for (const i of F) { let e = i.closest('tr') || i.parentElement, hit = ''; // Zeile des Mengenfelds: die Artikelnummer steht als eigenes Wort darin
+    for (let n = 0; e && n < 6; n++, e = e.parentElement) { if (F.some((o) => o !== i && e.contains(o))) break; const w = new Set(up([...e.querySelectorAll('*')].map((x) => [...x.childNodes].filter((y) => y.nodeType === 3).map((y) => y.nodeValue).join(' ')).join(' ') + ' ' + [...e.childNodes].filter((y) => y.nodeType === 3).map((y) => y.nodeValue).join(' ')).split(/[\s,;:()|]+/)); const H = [...own.keys()].filter((k) => w.has(k)); if (H.length === 1) { hit = own.get(H[0]); break; } if (H.length) break; }
+    if (hit) items[hit] = (items[hit] || 0) + Number(i.getAttribute('value')); else other++; }
+  return { items, n: F.length, other };
+}
+function bsLoginOpen() { const a = document.querySelector('a[href="#LoginModal"]'); if (a) a.click(); return { ok: true }; } // läuft in der Shop-Seite: Anmeldefenster öffnen
+function bsImport(text) { // läuft auf der Seite „Importieren“: Liste eintragen und Bursts eigenen Knopf drücken
+  const a = document.querySelector('textarea[name="import"]'), f = a && a.form, b = f && f.querySelector('button[type="submit"],input[type="submit"]'); if (!b) return { err: 'Die Import-Seite von Burst sieht anders aus als erwartet. Es wurde nichts in den Warenkorb gelegt.' };
+  a.value = text; setTimeout(() => b.click(), 50); return { ok: true };
+}
+function bsMsg() { return { ok: true, at: performance.timeOrigin, imp: !!document.querySelector('textarea[name="import"]'), txt: [...document.querySelectorAll('.alert')].filter((e) => e.offsetParent).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' · ').slice(0, 300) }; }
+async function bsCheck(shop, items) { const tab = await cgTab(shop, false), r = await cgRun(tab, bsLook, [items]); if (r.login) return cgLogin(tab, shop); if (r.err) throw new Error(r.err); return { rows: r.rows }; }
+async function bsCart(shop, items) {
+  const tab = await cgTab(shop, true), say = (t, bad, done) => asmSay(tab, [t, !!bad, !!done]), ids = items.map((x) => x.id); let sent = false;
+  const load = async () => { for (let i = 0; i < 60; i++) { await wait(500); const t = await chrome.tabs.get(tab).catch(() => null); if (!t) throw new Error('Der Shop-Tab wurde geschlossen.'); if (t.status === 'complete') return t; } throw new Error('Der Shop lädt nicht.'); };
+  try { if (new Set(ids).size !== ids.length) throw new Error('Eine Artikelnummer ist doppelt in der Liste.'); const wrong = items.find((x) => x.qty % x.step); if (wrong) throw new Error(wrong.id + ': Menge ' + wrong.qty + ' geht nur in ' + wrong.step + 'er-Schritten.');
+    const s0 = await cgRun(tab, bsState, [ids]); if (s0.login) return cgLogin(tab, shop); if (s0.err) throw new Error(s0.err);
+    if (s0.unread && !s0.n) throw new Error('Der Warenkorb von Burst konnte nicht gelesen werden (steht der Shop auf Deutsch?). Es wurde nichts hineingelegt.'); if (s0.n || s0.unread) throw new Error('Im Warenkorb von Burst liegt schon etwas. Bitte dort zuerst bestellen oder den Warenkorb leeren, dann noch einmal klicken. Es wurde nichts hineingelegt.');
+    await chrome.tabs.update(tab, { url: CG_ROOT[shop] + BS_IMP }); await load(); await say('⏳ Warenkorb wird gefüllt, bitte warten und nichts anklicken …');
+    const m0 = await cgRun(tab, bsMsg), r = await cgRun(tab, bsImport, [items.map((x) => x.id + ';' + x.qty).join('\n')]); if (r.err) throw new Error(r.err); sent = true;
+    let m = null; for (let i = 0; i < 60; i++) { await wait(500); const t = await chrome.tabs.get(tab).catch(() => null); if (!t) throw new Error('Der Shop-Tab wurde geschlossen.'); if (t.status !== 'complete') continue; m = await cgRun(tab, bsMsg).catch(() => null); if (m && m.at !== m0.at) break; m = null; } // neue Seite geladen = Burst hat die Liste verarbeitet
+    const s = await cgRun(tab, bsState, [ids]); if (s.err || s.login || s.unread || !s.n || !m) throw new Error('Die Liste wurde an Burst geschickt, der Warenkorb konnte aber nicht nachgeprüft werden.' + (m && m.txt ? ' Burst meldet: ' + m.txt : ''));
+    const now = s.items, ok = items.filter((x) => (now[x.id] || 0) >= x.qty).length; if (s.other) throw new Error('Die Liste wurde an Burst geschickt, bei ' + s.other + ' Zeilen im Warenkorb konnte die Artikelnummer aber nicht gelesen werden. Bitte dort von Hand prüfen.'); // vorher leer, also sind es unsere
+    await chrome.tabs.update(tab, { url: CG_ROOT[shop] + BS_CART }); await load(); await say(ok + ' von ' + items.length + ' Artikeln liegen im Warenkorb. Bitte prüfen und selbst bestellen.' + (ok < items.length ? ' Was fehlt, steht in der App.' : ''), false, true);
+    return { rows: items.map((x) => ({ k: x.k, want: x.qty, got: now[x.id] || 0, msg: (now[x.id] || 0) < x.qty && m.txt ? 'Burst meldet: ' + m.txt : '' })), other: s.other };
+  } catch (e) { const m = String(e && e.message || e); await say('✗ ' + m, true); return { error: m + ' (burstspiele.de)', odd: sent, k: 0, added: sent ? 1 : 0 }; }
 }
 async function cgCheck(shop, items) {
   const tab = await cgTab(shop, false), rows = []; for (let i = 0; i < items.length; i += 5) { const r = await cgRun(tab, cgLook, [items.slice(i, i + 5)]); if (r.login) return cgLogin(tab, shop); if (r.err) throw new Error(r.err); rows.push(...r.rows); }
