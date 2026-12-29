@@ -142,6 +142,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     reply({ ok: true }); })().catch((e) => reply({ error: String(e && e.message || e) })); return true;
 });
 
+// 1.66 (Tommy, 29.12.): Knopf „GW-Bestellung der Woche“ in etron → App-Seite „Games Workshop“ mit dieser Bestellung öffnen
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.type !== 'gw_open' || sender.id !== chrome.runtime.id || !/^\d{1,9}$/.test(String(msg.po || ''))) return;
+  (async () => { const hash = '#gw-' + msg.po + '.' + Date.now(), t = (await chrome.tabs.query({ url: APP_URL + '*' }))[0];
+    if (t) { await chrome.tabs.update(t.id, { url: t.url.split('#')[0] + hash, active: true }); try { await chrome.windows.update(t.windowId, { focused: true }); } catch (e) {} } else await chrome.tabs.create({ url: APP_URL + hash });
+    reply({ ok: true }); })().catch((e) => reply({ error: String(e && e.message || e) })); return true;
+});
+
 chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   const origin = sender.origin || (sender.url ? new URL(sender.url).origin : '');
   if (!ALLOWED_ORIGINS.includes(origin)) { reply({ error: 'Herkunft nicht erlaubt' }); return; }
