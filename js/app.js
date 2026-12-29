@@ -12,6 +12,7 @@ import { renderTcgpreise } from './tcgpreise.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAsmkorb } from './asmkorb.js';
+import { bestellBar } from './bestell.js';
 import { renderCgkorb, renderBskorb, renderBfkorb, renderPgkorb } from './cgkorb.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
 import { ausPanel, bindAus, ausDaily, ausHtml, bindAusAsk } from './webshopaus.js';
@@ -3356,6 +3357,7 @@ async function boot(){
   setInterval(() => { if (document.visibilityState === "visible" && !S.doc.dirty) S.doc.sync(); if (document.visibilityState === "visible") openLog().then(d => d.sync()); }, S.desktop ? 10000 : 15000);
   let lastFocusSync = 0; const focusSync = () => { if (document.visibilityState !== "visible" || S.doc.dirty || Date.now() - lastFocusSync < 3000) return; lastFocusSync = Date.now(); S.doc.sync(); };
   addEventListener("focus", focusSync); document.addEventListener("visibilitychange", focusSync);
+  { const el=document.createElement("div"); el.className="wrap"; el.id="bestellbar"; el.hidden=true; app.before(el); const chk=bestellBar(el,AK_CTX); setTimeout(chk,4000); addEventListener("focus",()=>setTimeout(chk,1500)); } // Lieferantenbestellung in etron bestätigt? (Tommy 29.12.)
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { S.doc.sync(); S.log?.doc.sync(); } });
 }
 window.addEventListener("hashchange", () => { S.oq = ""; S.osort = ""; route(); }); // Standard: chronologisch

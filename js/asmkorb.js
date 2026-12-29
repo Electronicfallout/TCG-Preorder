@@ -1,3 +1,4 @@
+import { restOf, backPlan, writeBack, backHtml, restBind } from './bestell.js';
 import { ampel, isBoard, isRare, rareHtml, soldCell, reach, perYear, stopBtn, stopHtml, stopBind } from './ampel.js';
 import { verLess } from './cardmarket.js';
 // Asmodee-Warenkorb (Tommy, 23.12.): offene Asmodee-Bestellung aus etron lesen, Mengen auf volle VE vorschlagen
@@ -113,12 +114,12 @@ export async function loadOrders(X, shop, poWish, poCur, headOnly) { // headOnly
   const all = async (m, dom, fields) => { const out = []; let last = 0; for (let i = 0; i < 100; i++) { const r = await get(m, [...dom, ["id", ">", last]], fields, 1000, "id"); out.push(...r); if (r.length < 1000) break; last = Math.max(...r.map(x => +x.id || 0)); } return out; };
   const sup = await get("res.partner", [["name", "ilike", shop.find], ["supplier_rank", ">", 0]], ["id", "name"], 10);
   if (!sup.length) throw new Error(`Lieferant „${shop.name}“ in etron nicht gefunden.`);
-  const sids = sup.map(x => x.id), F = ["id", "name", "state", "date_order", "partner_id"];
+  const sids = sup.map(x => x.id), F = ["id", "name", "state", "date_order", "partner_id", "origin"];
   const pos = await get("purchase.order", [["partner_id", "in", sids], ["state", "in", OPEN]], F, 50, "id desc");
   if (poWish && !pos.some(p => p.id === poWish)) { const p = (await get("purchase.order", [["id", "=", poWish]], F, 1))[0];
     if (!p) throw new Error("Diese Bestellung gibt es in etron nicht."); if (!sids.includes(idOf(p.partner_id))) throw new Error(`${p.name} ist keine ${shop.name}-Bestellung.`); pos.unshift(p); }
   if (poWish && pos.find(p => p.id === poWish)?.state === "cancel") throw new Error("Diese Bestellung ist in etron storniert.");
-  const po = pos.find(p => p.id === poWish) || pos.find(p => p.id === poCur) || pos[0]; let lines = [];
+  const po = pos.find(p => p.id === poWish) || pos.find(p => p.id === poCur) || pos.find(p => !restOf(p.origin)) || pos[0]; let lines = [];
   if (po && !headOnly) {
     const pl = (await all("purchase.order.line", [["order_id", "=", po.id]], ["id", "product_id", "product_qty", "price_unit"])).filter(l => idOf(l.product_id) && +l.product_qty > 0);
     const pids = [...new Set(pl.map(l => idOf(l.product_id)))], P = {}, SI = [], sold = {}, when = {}, sales = {};
@@ -150,9 +151,9 @@ export async function loadOrders(X, shop, poWish, poCur, headOnly) { // headOnly
         (l.disp ||= []).push({ n, ean: String(p.barcode || ""), sku: String(DS.find(s => s.product_code && idOf(s.product_tmpl_id) === idOf(p.product_tmpl_id))?.product_code || "").trim() }); } }
     lines = [...by.values()].sort((a, b) => a.name.localeCompare(b.name, "de"));
   }
-  return { pos: pos.map(p => ({ id: p.id, name: p.name, state: p.state, date: String(p.date_order || "").slice(0, 10), partner: nameOf(p.partner_id), pid: idOf(p.partner_id) })), po: po ? po.id : 0, lines, sup: sids };
+  return { pos: pos.map(p => ({ id: p.id, name: p.name, rest: restOf(p.origin), state: p.state, date: String(p.date_order || "").slice(0, 10), partner: nameOf(p.partner_id), pid: idOf(p.partner_id) })), po: po ? po.id : 0, lines, sup: sids };
 }
-async function load(X, poWish) { const r = await loadOrders(X, { find: "asmodee", name: "Asmodee" }, poWish, K.po); if (r.po !== K.po) { K.man = {}; K.off = {}; K.res = null; } Object.assign(K, r); }
+async function load(X, poWish) { const r = await loadOrders(X, { find: "asmodee", name: "Asmodee" }, poWish, K.po); if (r.po !== K.po) { K.man = {}; K.off = {}; K.res = null; K.back = null; } Object.assign(K, r); }
 
 // Geänderte Mengen in die etron-Bestellung schreiben: vorher frisch prüfen (Lieferant, Status, Menge unverändert)
 export async function writeQty(X, poId, sup, D, shopName) {
@@ -167,7 +168,7 @@ export async function writeQty(X, poId, sup, D, shopName) {
 }
 
 function resHtml(X) { const R = K.res, esc = X.esc; if (!R) return "";
-  const nm = s => K.lines.find(l => shopSku(l.sku) === s)?.name || s, bad = R.rows.filter(r => r.got < r.want);
+  const nm = s => K.lines.find(l => shopSku(l.sku) === s)?.name || R.names?.[s] || s, bad = R.rows.filter(r => r.got < r.want);
   return `<div class="note${bad.length ? "" : " ok"}"><b>${bad.length < R.rows.length ? "✓ " : ""}${bad.length ? `${R.rows.length - bad.length} von ${R.rows.length} Artikeln liegen im Asmodee-Warenkorb.` : `Alle ${R.rows.length} Artikel liegen im Asmodee-Warenkorb.`}</b> Bitte im Asmodee-Tab prüfen und selbst bestellen.${bad.length ? " Das fehlt noch:" : ""}
     ${bad.length ? `<ul>${bad.map(r => `<li>${esc(nm(r.sku))} <span class="mono">${esc(r.sku)}</span>: ${Math.max(0, r.got)} statt ${r.want}${r.msg ? ` (${esc(r.msg)})` : ""}${minOf(r.msg) > r.want ? ` <button type="button" class="sm" data-akmin="${esc(r.sku)}" data-n="${minOf(r.msg)}">${minOf(r.msg)} Stück nehmen</button>` : ""}</li>`).join("")}</ul>` : ""}
     ${R.other ? `<p>Im Warenkorb liegen außerdem ${R.other} andere Artikel, die nicht aus dieser Bestellung sind.</p>` : ""}</div>`; }
@@ -178,7 +179,7 @@ export function renderAsmkorb(app, X, arg) {
   const read = w => run("Lese die Bestellung aus etron …", async () => { await loadList(X); await load(X, w); });
   const old = () => !K.pl?.t || Date.now() - K.pl.t > PLAN_VALID;
   // Neuer Bestellvorgang: erst Planer, dann frisch lesen. Scheitert der Planer, wird nichts still mit alten Mengen weitergemacht.
-  const start = async (w, force) => { if (K.busy) return; K.pl = { on: true, t: Date.now(), wish: w }; K.res = null; K.wrote = ""; K.sure = ""; Object.assign(K, { lines: [], pos: null, man: {}, off: {} }); /* alte Mengen nie stehen lassen */ const tell = on => X.extSend({ type: "asm_state", on }).catch(() => {});
+  const start = async (w, force) => { if (K.busy) return; K.pl = { on: true, t: Date.now(), wish: w }; K.res = null; K.back = null; K.wrote = ""; K.sure = ""; Object.assign(K, { lines: [], pos: null, man: {}, off: {} }); /* alte Mengen nie stehen lassen */ const tell = on => X.extSend({ type: "asm_state", on }).catch(() => {});
     await run("planer", async () => { try { if (!await X.extCheck()) throw new Error("Die Chrome-Erweiterung ist nicht installiert oder ausgeschaltet."); tell(true); /* Knopf in etron schon jetzt sperren: ein zweiter Klick ginge sonst verloren */ K.pl.chk = true; draw(); await ensureLogin(X, K, "asm", "retail.asmodee.de", draw); const c = await X.ewCfg(); if (!c) throw new Error("etron-Zugang fehlt (Einstellungen → etron-Schnittstelle)."); await X.freshConfig().catch(() => {}); const ran = force ? 0 : await planerFresh(X, c);
       if (!ran) { K.pl.chk = false; K.pl.t = Date.now(); draw(); tell(true); await runPlaner(X, c); } K.pl = { ok: true, t: Date.now(), ran, wish: w }; X.dlog("INFO", `Asmodee-Warenkorb: etron-Planer ${ran ? "lief gerade erst, nicht neu gestartet" : "fertig"}`); }
       catch (e) { if (e.login) { K.pl = null; if (w) K.po = w; throw e; } K.pl = { err: String(e.message || e), t: Date.now(), wish: w }; X.dlog("WARN", "Asmodee-Warenkorb: Planer " + K.pl.err); } finally { tell(false); } });
@@ -193,7 +194,7 @@ export function renderAsmkorb(app, X, arg) {
   ${!X.etronOn() ? '<div class="note bad">etron ist nicht verbunden (Einstellungen → etron-Schnittstelle).</div>' : ""}
   ${extOld ? `<div class="note bad">Zum Befüllen braucht die Chrome-Erweiterung Version ${ASM_EXT} (jetzt: ${esc(ext)}). <a href="download/erweiterung-${ASM_EXT}.zip">Erweiterung ${ASM_EXT} herunterladen</a>, den Inhalt über den alten Ordner kopieren und unter chrome://extensions auf „Neu laden“ klicken.</div>` : ""}
   <div class="panel"><div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
-    ${K.pos?.length ? `<label>Bestellung <select id="ak-po" ${dis}>${K.pos.map(p => `<option value="${p.id}" ${p.id === K.po ? "selected" : ""}>${esc(p.name)}${OPEN.includes(p.state) ? "" : " (bestätigt)"}</option>`).join("")}</select></label>` : ""}
+    ${K.pos?.length ? `<label>Bestellung <select id="ak-po" ${dis}>${K.pos.map(p => `<option value="${p.id}" ${p.id === K.po ? "selected" : ""}>${esc(p.name)}${p.rest ? ` (Rest aus ${esc(p.rest)})` : ""}${OPEN.includes(p.state) ? "" : " (bestätigt)"}</option>`).join("")}</select></label>` : ""}
     <button type="button" id="ak-load" class="${K.pos ? "" : "pri"}" ${dis} title="Startet zuerst den etron-Planer, damit auch heute verkaufte Artikel dabei sind">${K.pos ? "Planer starten und neu lesen" : "Bestellung holen"}</button>
     <label>Asmodee-Sortimentsliste (Excel) <input type="file" id="ak-file" accept=".xlsx,.xls,.csv" ${dis}></label></div>
     <p class="muted">${K.list ? `VE und Lieferstatus aus der Liste vom ${stand ? stand.toLocaleDateString("de-AT") : "?"} (${Object.keys(K.list.rows).length} Artikel).${oldDays > 45 ? ` <span class="bad">Die Liste ist ${oldDays} Tage alt, bitte eine neue hochladen.</span>` : ""}` : K.list === null ? `<span class="bad">${K.listErr ? "Sortimentsliste nicht lesbar: " + esc(K.listErr) : "Noch keine Sortimentsliste geladen. Ohne sie kennt die App die VE nicht und rundet nichts auf."}</span>` : ""}</p>
@@ -203,20 +204,21 @@ export function renderAsmkorb(app, X, arg) {
   ${K.pl?.on && !K.pl.chk && !K.login ? `<div class="note" id="ak-plan" role="status" style="font-size:17px;padding:16px;border:2px solid var(--warn)"><b>⏳ Der etron-Planer läuft (<span id="ak-sec">0:00</span>)</b><br>Er sucht alle Artikel, die nachbestellt werden müssen, auch die von heute. Bitte warten und dieses Fenster offen lassen. Danach erscheint die Bestellung von selbst.</div>` : ""}
   ${K.pl?.err ? `<div class="note bad" style="font-size:16px"><b>Der etron-Planer ist nicht durchgelaufen.</b> Artikel, die heute verkauft wurden, können in der Bestellung fehlen.<br><span class="muted">${esc(K.pl.err)}</span><div class="row" style="gap:8px;margin-top:8px"><button type="button" class="pri" id="ak-plre" ${dis}>Planer noch einmal starten</button><button type="button" id="ak-plskip" ${dis}>Ohne Planer weitermachen</button></div></div>` : ""}
   ${K.pl?.ok && K.pos ? planOkHtml(K.pl) : K.pl?.skip ? '<p class="bad">Ohne Planer gelesen: Artikel von heute können fehlen.</p>' : ""}
-  ${K.busy && !K.pl?.on && !K.login ? `<div class="note">… ${esc(K.busy)}</div>` : ""}${K.st ? `<div class="note">${K.st}</div>` : ""}${K.wrote ? `<div class="note${K.wrote.includes('class="ok"') ? " ok" : ""}">${K.wrote}</div>` : ""}${resHtml(X)}
+  ${K.busy && !K.pl?.on && !K.login ? `<div class="note">… ${esc(K.busy)}</div>` : ""}${K.st ? `<div class="note">${K.st}</div>` : ""}${K.wrote ? `<div class="note${K.wrote.includes('class="ok"') ? " ok" : ""}">${K.wrote}</div>` : ""}${resHtml(X)}${backHtml(K, esc, dis, po?.name || "etron")}
   ${stopHtml(X, "asmkorb", esc, dis)}
   ${K.pos && !K.pos.length ? '<div class="note">In etron gibt es gerade keine offene Asmodee-Angebotsanfrage.</div>' : ""}
   ${K.lines.length ? `<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><button type="button" class="pri" id="ak-go" ${K.busy || !ready || !items.length || extOld || lock ? "disabled" : ""}>${K.sure === "go" ? "Wirklich noch einmal hineinlegen?" : `${items.length} Artikel in den Asmodee-Warenkorb legen`}</button>
     ${po && WRITE.includes(po.state) ? `<button type="button" id="ak-write" ${K.busy || !D.length ? "disabled" : ""}>${D.length ? `${D.length} geänderte Mengen in ${esc(po.name)} eintragen${D.some(e => e.zero) ? ` (${D.filter(e => e.zero).length} davon auf 0)` : ""}` : "Mengen stimmen mit etron überein"}</button>` : ""}
     <span class="muted">Einkauf ca. ${eur(cost)} netto (11 % Rabatt, volle VE 14 %)</span></div>
   ${lock ? `<div class="note bad">${esc(lock)}</div>` : ""}${ask ? `<p class="bad">${last ? `Diese Bestellung wurde am ${new Date(last).toLocaleString("de-AT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} schon in den Warenkorb gelegt.` : `${esc(po.name)} ist in etron schon bestätigt.`} Bitte nur weitermachen, wenn sie bei Asmodee noch nicht bestellt ist.</p>` : ""}
-  ${C.some(e => e.zero) ? `<p class="muted">${C.filter(e => e.zero).length} Artikel werden nicht bestellt. Damit sie in etron nicht als bestellt gelten, bitte vor dem Bestätigen „geänderte Mengen eintragen“ klicken, dann stehen sie dort auf 0.</p>` : ""}
+  ${C.some(e => e.zero) ? `<p class="muted">${C.filter(e => e.zero).length} Artikel werden nicht bestellt. Damit sie in etron nicht als bestellt gelten, setzt die App sie nach dem Übertragen dort auf 0.</p>` : ""}
   <div class="tablebox scroll" style="max-height:65vh"><table><thead><tr><th></th><th>Artikel</th><th>Asmodee-Nr.</th><th>Lager</th><th>Verkauft 12 Monate</th><th>VE</th><th>Menge etron</th><th>Menge Warenkorb</th><th>Lieferstatus</th></tr></thead><tbody>
     ${C.map(e => `<tr${e.on ? "" : ' class="dim"'}><td><input type="checkbox" data-akon="${e.pid}" aria-label="${esc(e.name)} mitnehmen" ${e.on ? "checked" : ""} ${e.blocked || K.busy ? "disabled" : ""}></td><td>${esc(e.name)}${e.blocked ? ` <span class="bad">${esc(e.blocked)}</span>` : ""}${e.rare ? rareHtml(e, esc) + stopBtn(e, X, dis) : ""}${e.left ? ' <span class="muted">Steht weiter in der etron-Bestellung, bei Bedarf dort von Hand ändern.</span>' : ""}</td><td class="mono">${esc(e.sku)}</td><td>${e.stock}</td><td>${soldCell(e, esc)}</td><td>${e.s.ve || '<span class="muted">?</span>'}</td><td>${e.qty}</td>
       <td><input data-akq="${e.pid}" id="ak-q-${e.pid}" value="${e.qtyKorb}" inputmode="numeric" style="width:4em" ${dis}>${e.full ? ' <span class="ok" title="volle VE">14 %</span>' : ""} <span class="muted">${e.isMan ? "von Hand" : esc(e.s.why)}${reach(e.qtyKorb * e.s.unit, perYear(e)) && !/reicht/.test(e.isMan ? "" : e.s.why) ? `<br>${reach(e.qtyKorb * e.s.unit, perYear(e))}` : ""}</span>${e.isMan ? ` <button type="button" class="sm" data-akr="${e.pid}" title="Zurück auf den Vorschlag" ${dis}>↺</button>` : ""}</td>
       <td>${e.a ? esc(e.a[2] || "–") : K.list ? '<span class="muted">nicht in der Liste</span>' : "–"}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   stopBind(app, X, { K, page: "asmkorb", run, po, canCut: !!po && WRITE.includes(po.state), note: (ok, t) => { K.wrote = `<span class="${ok ? "ok" : "bad"}">${ok ? "✓" : "⚠"} ${esc(t)}</span>`; }, reload: () => load(X, K.po),
     take: async l => { const r = await writeQty(X, K.po, K.sup, [{ ...l, zero: true, qtyKorb: 0 }], "Asmodee"); return r.err.join(" · "); } });
+  restBind(app, X, K, { page: "asmkorb", run, note: t => { K.wrote = `<span class="ok">✓ ${esc(t)}</span>`; }, reload: () => load(X, K.po) });
   loginBind(K, app); const $ = s => app.querySelector(s), each = (s, f) => app.querySelectorAll(s).forEach(f);
   { const b = $("#ak-load"); if (b) b.onclick = () => start(K.po, !!K.pos); } { const s = $("#ak-po"); if (s) s.onchange = () => { K.sure = ""; if (old()) start(+s.value); else read(+s.value); }; }
   { const b = $("#ak-plre"); if (b) b.onclick = () => start(K.pl.wish, true); } { const b = $("#ak-plskip"); if (b) b.onclick = () => { const w = K.pl.wish; K.pl = { skip: true, t: Date.now(), wish: w }; read(w); }; }
@@ -236,7 +238,7 @@ export function renderAsmkorb(app, X, arg) {
       K.wrote = `<span class="${r.err.length ? "bad" : "ok"}">${r.err.length ? "⚠" : "✓"} ${r.ok} Mengen in etron geändert.${r.err.length ? " " + r.err.map(esc).join(" · ") : ""}</span>`; }); }; }
   { const g = $("#ak-go"); if (g) g.onclick = () => { if (K.busy) return; const L = cartItems(calc(X)), poId = K.po; if (!L.length) return;
     if (old()) { X.toast("Die Bestellung wurde vor über 30 Minuten gelesen. Sie wird neu gelesen, bitte danach kurz prüfen."); return start(poId); }
-    if (ask && K.sure !== "go") { K.sure = "go"; g.textContent = "Wirklich noch einmal hineinlegen?"; return; } K.sure = ""; K.res = null;
+    if (ask && K.sure !== "go") { K.sure = "go"; g.textContent = "Wirklich noch einmal hineinlegen?"; return; } K.sure = ""; K.res = null; K.back = null; const plan0 = calc(X), can = WRITE.includes(po?.state);
     run("Fülle den Asmodee-Warenkorb, das dauert ein paar Sekunden. Bitte nichts anklicken.", async () => {
       if (!await X.extCheck()) throw new Error("Die Chrome-Erweiterung ist nicht installiert oder ausgeschaltet."); const mark = k => X.patchConfig("asmkorb", { [k + poId]: Date.now() }); let r; try { r = await X.extSend({ type: "asmcart", items: L }); if (r?.login && await ensureLogin(X, K, "asm", "retail.asmodee.de", draw)) { draw(); r = await X.extSend({ type: "asmcart", items: L }); } } catch (e) { if (e.login) throw e; await mark("l"); throw new Error("Die Verbindung zur Chrome-Erweiterung ist abgebrochen. Bitte im Asmodee-Warenkorb nachsehen, was schon drin liegt. Ein zweiter Klick ergänzt nur, was fehlt."); }
       if (r?.odd) { await mark("o"); await mark("l"); return; }
@@ -245,5 +247,7 @@ export function renderAsmkorb(app, X, arg) {
       K.res = r; X.dlog("INFO", `Asmodee-Warenkorb: ${r.rows.filter(x => x.got >= x.want).length} von ${r.rows.length} Artikeln im Warenkorb`);
       { const mn = Object.fromEntries(r.rows.filter(x => minOf(x.msg) > 1).map(x => ["m_" + x.sku, minOf(x.msg)])); if (Object.keys(mn).length) await X.patchConfig("asmkorb", mn); }
       if (r.rows.some(x => x.got > 0) && await mark("l") === false) X.toast("Konnte nicht speichern, dass diese Bestellung schon im Warenkorb liegt.");
+      if (r.rows.some(x => x.got > 0)) { r.names = Object.fromEntries(K.lines.map(l => [shopSku(l.sku), l.name])); K.busy = "Trage die Mengen in etron ein …"; draw();
+        await writeBack(X, K, { page: "asmkorb", can, plan: backPlan(plan0, { row: e => r.rows.find(x => x.sku === shopSku(e.sku)), unit: e => e.s.unit, sure: e => e.s.unit === 1 }), writeQty: D => writeQty(X, poId, K.sup, D, "Asmodee"), reload: () => load(X, poId) }); }
     }); }; }
 }
