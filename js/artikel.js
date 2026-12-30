@@ -1583,6 +1583,8 @@ function artGwEanMapRead(wb){ const map={}; let n=0, any=false; const dg=v=>Stri
     const keys=H.map((h,i)=>/pack (sku|code|barcode)/i.test(h)?i:-1).filter(i=>i>=0);
     for(const r of R.slice(hi+1)){ const e=dg(r[ind]); if(!/^\d{8,14}$/.test(e)) continue; let k=0; for(const i of keys){ const v=dg(r[i]); if(v.length>=8){ map[v]=e; k++; } } if(k) n++; } }
   return any?{map,n}:null; }
+// Farben, Sprays, Pinsel (Qty in Pack > 1): die Preisliste kennt nur den Barcode der Packung → bei vorhandenen Artikeln nie eine EAN-Änderung vorschlagen (Tommy, 30.12.)
+export const gwPackRow = r => (+r.qty||1)>1||!!r.eanVE;
 export const artGwEanFor = (r, map) => { if(!map||!(r.qty>1||r.eanVE)) return ""; const dg=v=>String(v??"").replace(/\D/g,""); return map[dg(r.pcode)]||map[dg(r.eanVE)]||""; };
 export const artGwEanStored = () => { if(ART.gwEanDb) return ART.gwEanDb; try{ return JSON.parse(store("vb.gwean")||"null"); }catch(e){ return null; } };
 // Einzel-EANs für alle PCs (Dropbox gw-einzel-eans.json)
@@ -1903,7 +1905,7 @@ export function artGwNew(){ const G=ART.G; return G?G.rows.filter(r=>r.checked&&
 // Treffer aus etron einer Listenzeile zuordnen; gibt die gefundenen Artikel zurück
 export function gwHit(r,d){ const H=artHard(d), he=H.filter(x=>/EAN/.test(x.why)); let h=[...new Set((he.length?he:H).map(x=>x.id))];
   // gleicher SS Code mit Sprache (DE/EN), aber andere EAN: kein Treffer. Ohne Sprache (z. B. Farben 21-01) zählt der SS Code (Tommy, 29.11.)
-  r.eanCand=null; r.linked=false; r.eanOn=false; r.codeOn=false; if(!he.length&&r.lang&&r.ean&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)){ r.eanCand=H.map(x=>({id:x.id,name:x.name,barcode:String(x.barcode||"")})); h=[]; }
+  r.eanCand=null; r.linked=false; r.eanOn=false; r.codeOn=false; if(!he.length&&r.lang&&r.ean&&!gwPackRow(r)&&H.length&&H.every(x=>x.barcode&&String(x.barcode)!==r.ean)){ r.eanCand=H.map(x=>({id:x.id,name:x.name,barcode:String(x.barcode||"")})); h=[]; }
   r.checked=true; r.pid=h.length===1?h[0]:null; r.amb=h.length>1; r.viaEan=!!he.length; r.pv=null; r.done=false; return H.filter((x,i)=>h.includes(x.id)&&H.findIndex(y=>y.id===x.id)===i); }
 export async function gwMatch(draw){ const G=ART.G; let good=false;  G.busy=true; G.stop=false; G.compared=false; draw(); let n=0;
     try{ for(let i=0;i<G.rows.length&&!G.stop;i+=120){ const part=G.rows.slice(i,i+120); G.st=`… gleiche ab: ${i} von ${G.rows.length}`; draw(); const d=await artDupes(part,{keepArch:true});
@@ -1914,7 +1916,7 @@ export async function gwMatch(draw){ const G=ART.G; let good=false;  G.busy=true
     catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); return good; }
 export async function gwCompare(draw,o={}){ const G=ART.G; let good=false;  const hits=G.rows.filter(r=>r.pid); G.busy=true; G.stop=false; draw();
     try{ for(let i=0;i<hits.length&&!G.stop;i+=50){ const part=hits.slice(i,i+50); G.st=`… lese Preise aus etron: ${i} von ${hits.length}`; draw();
-        const res=await etronCall("art_prices",{dry:true,show:!!o.show,supplier:ART.f.supplier||"",hf:artMap().herst||"",deField:artGwDeField(),items:part.map(r=>({id:r.pid,vk:r.vk,ek:r.ek,code:r.supcode,ean:r.ean||"",name:artGwUseEn(r)?r.en:G.names||o.names?r.name:"",deName:artGwUseEn(r)?r.name:"",herst:r.ss,minq:artGwMinQ(r),...(o.pack?{pack:r.qty}:{})}))}); G.xbc=res.xbc||""; for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ r.pv=o.err?null:o; r.on=o.active!==false; if(o.ch?.includes("EAN")) r.eanOn=!!G.xbc; } } }
+        const res=await etronCall("art_prices",{dry:true,show:!!o.show,supplier:ART.f.supplier||"",hf:artMap().herst||"",deField:artGwDeField(),items:part.map(r=>({id:r.pid,vk:r.vk,ek:r.ek,code:r.supcode,ean:gwPackRow(r)?"":r.ean||"",name:artGwUseEn(r)?r.en:G.names||o.names?r.name:"",deName:artGwUseEn(r)?r.name:"",herst:r.ss,minq:artGwMinQ(r),...(o.pack?{pack:r.qty}:{})}))}); G.xbc=res.xbc||""; for(const o of res.rows||[]){ const r=part.find(x=>x.pid===o.id); if(r){ r.pv=o.err?null:o; r.on=o.active!==false; if(o.ch?.includes("EAN")) r.eanOn=!!G.xbc; } } }
       G.compared=true; const ch=hits.filter(r=>r.pv&&(r.pv.ch.length||r.pv.lineCh.length)).length; G.st=`<span class="ok">✓ Verglichen: ${ch} von ${hits.length} Artikeln haben andere Preise.</span> Bitte prüfen, dann „Preise übernehmen“.`; good=!G.stop; }
     catch(e){ G.st=`<span class="bad">✗ ${esc(e.message||e)}</span>`; } G.busy=false; draw(); return good; }
 export function gwDraw(){ const el=$("#art-gw"); if(!el) return;

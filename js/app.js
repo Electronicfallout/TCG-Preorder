@@ -12,6 +12,7 @@ import { renderTcgpreise } from './tcgpreise.js';
 import { norm, lev, similar, telKey } from './namen.js';
 import { renderEtKunden } from './etkunden.js';
 import { renderAsmkorb } from './asmkorb.js';
+import { bestellBar } from './bestell.js';
 import { renderCgkorb, renderBskorb, renderBfkorb, renderPgkorb } from './cgkorb.js';
 import { renderAbholungen, loadPickups, updateBadge as abBadge } from './abholung.js';
 import { ausPanel, bindAus, ausDaily, ausHtml, bindAusAsk } from './webshopaus.js';
@@ -385,6 +386,7 @@ function renderNow(){
   const keepFocus = document.activeElement && document.activeElement.id; const sel = keepFocus && document.activeElement.selectionStart;
   S.waqPage = h.startsWith("produkt-") || h.startsWith("serie-"); betaNav();
   try{ const nk=document.querySelector('#nav a[data-v="kunden"]'); if(nk){ const nd=Object.values(S.customers).filter(c=>dupesOf(c).length).length; nk.innerHTML=`Kunden${nd?` <span class="pill s-Warteliste" title="${nd} Kunden sehen nach Dublette aus (Name, etron-Nr., Telefon oder E-Mail)" style="font-size:11px;padding:0 6px">${nd}</span>`:""}`; } }catch(e){}
+  app.classList.toggle("grau",/^[a-z]+korb(-|$)/.test(h)); // Lieferanten-Listen ohne bunte Kästen
   if (h.startsWith("produkt-")) renderProduct(h.slice(8));
   else if (h.startsWith("kunde-")) renderCustomer(h.slice(6));
   else if (h.startsWith("serie-")) renderSeries(h.slice(6));
@@ -3317,6 +3319,8 @@ async function boot(){
   S.provider = cred.kind === "disk" ? new DiskProvider() : cred.kind === "dropbox" ? new DropboxProvider(cred) : new LocalProvider();
   addEventListener("error", e => dlog("ERROR", `${e.message} (${(e.filename||"").split("/").pop()}:${e.lineno})`));
   addEventListener("unhandledrejection", e => dlog("ERROR", "Unbehandelt: " + (e.reason?.message || e.reason)));
+  // vb-v403: Was die Quellenliste in index.html nicht erlaubt, steht im Protokoll (je Adresse einmal; "eval" ist nur eine Probe der PDF-Bibliothek)
+  const cspSeen = new Set(); document.addEventListener("securitypolicyviolation", e => { const u = String(e.blockedURI || "").split("?")[0].slice(0, 200), k = e.effectiveDirective + " " + u; if (u === "eval" || cspSeen.has(k) || cspSeen.size > 30) return; cspSeen.add(k); dlog("WARN", `Nicht erlaubte Quelle blockiert: ${k}`); });
   dlog("INFO", `Fenster geöffnet, Version ${APP_VERSION}, ${S.desktop ? "Programm" : "Web"}, Kürzel ${staff() || "-"}`);
   if (!S.desktop) extCheck().then(v => { if (v) { dlog("INFO", "etron-Erweiterung aktiv " + v); if (S.loaded?.p) render(); } });
   if (S.desktop) { document.title = "TCG Vorbestellungen";
@@ -3356,6 +3360,7 @@ async function boot(){
   setInterval(() => { if (document.visibilityState === "visible" && !S.doc.dirty) S.doc.sync(); if (document.visibilityState === "visible") openLog().then(d => d.sync()); }, S.desktop ? 10000 : 15000);
   let lastFocusSync = 0; const focusSync = () => { if (document.visibilityState !== "visible" || S.doc.dirty || Date.now() - lastFocusSync < 3000) return; lastFocusSync = Date.now(); S.doc.sync(); };
   addEventListener("focus", focusSync); document.addEventListener("visibilitychange", focusSync);
+  { const el=document.createElement("div"); el.className="wrap grau noprint"; el.id="bestellbar"; el.hidden=true; app.before(el); const chk=bestellBar(el,AK_CTX); setTimeout(chk,4000); addEventListener("focus",()=>setTimeout(chk,1500)); } // Lieferantenbestellung in etron bestätigt? (Tommy 29.12.)
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { S.doc.sync(); S.log?.doc.sync(); } });
 }
 window.addEventListener("hashchange", () => { S.oq = ""; S.osort = ""; route(); }); // Standard: chronologisch
