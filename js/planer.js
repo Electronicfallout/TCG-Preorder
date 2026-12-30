@@ -4,6 +4,7 @@ import { LS, LocalProvider, DropboxProvider, redirectUri } from './storage.js';
 import { SyncDoc } from './store.js';
 import * as K from './planer-kern.js';
 import * as W from './planer-wa.js';
+import * as P from './planer-woche.js';
 import { freieTickets } from './planer-etron.js';
 import { ANLEITUNG, FAQ } from './planer-hilfe.js';
 import { APP_VERSION } from './version.js';
@@ -11,7 +12,7 @@ import { APP_VERSION } from './version.js';
 const DATEI = 'event-planer.json', BILDER = 'event-bilder', TEST = 'ep.test', ICH = 'ep.ich';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie', wa: { text: {}, gen: {}, gez: {}, offen: {}, wenige: {}, rest: {}, frueh: '', stand: 0, fehler: '', laedt: false } };
+const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, wo: '', luft: true, urls: {}, umfang: 'serie', wa: { text: {}, gen: {}, gez: {}, offen: {}, wenige: {}, rest: {}, frueh: '', stand: 0, fehler: '', laedt: false } };
 const o = () => S.doc.obj;
 // Wer sitzt hier? Zuerst gilt, wer in den Vorbestellungen angemeldet ist (vb.staff im Fenster, vb.keep mit PIN). Hier gewählt wird nur für dieses Fenster,
 // und nur solange sich in der App niemand anderer anmeldet. An der Anmeldung der App ändert der Planer nichts, sonst ginge die PIN zu umgehen.
@@ -241,6 +242,40 @@ async function waBild(p) {
   } catch { toast('Das Kopieren hat nicht geklappt. Bitte mit der rechten Maustaste auf das Bild klicken und „Bild kopieren“ wählen.', 6000); }
 }
 
+// ---------- Wochenplan: Text für Canva und Begleittext
+const woMo = () => S.wo ||= P.naechste(K.heute()), woX = () => P.woche(o(), woMo());
+const woBis = m => `${+m.slice(8)}.${+m.slice(5, 7)}. bis ${dTag(K.plus(m, 5)).replace(/^\S+ /, '')}`;
+function woZeile(z, i, l) {
+  const k = `data-k="${esc(z.key)}"`, tz = l.filter(y => y.datum === z.datum), j = tz.indexOf(z);
+  return `<div class="pl-woz${z.aus ? ' aus' : ''}"><span class="n">${esc(z.zeit ? (z.ab ? 'ab ' : '') + z.zeit : 'offen')}</span><span><b>${esc(z.bild)}</b>${z.text !== z.bild || z.emoji ? `<br><span class="muted">Begleittext: ${esc((z.emoji ? z.emoji + ' ' : '') + z.text)}</span>` : ''}<span class="pl-r" style="justify-content:flex-start">${z.farbig ? pill('farbig', 'acc') : ''}${z.eigen ? pill('eigene Zeile') : z.geaendert ? pill('geändert') : ''}${z.zeit ? '' : pill('Uhrzeit fehlt', 'warn')}${z.zeitAnders ? pill(`im Planer jetzt ${z.plan || 'ohne Uhrzeit'}`, 'bad') : ''}</span></span>
+  <span class="row"><button type="button" class="sm" data-a="wozeile" ${k}>Ändern</button><button type="button" class="sm" data-a="woaus" ${k}>${z.aus ? 'Einblenden' : 'Ausblenden'}</button><button type="button" class="sm" data-a="wohoch" ${k} aria-label="${esc(z.bild)} nach oben"${j ? '' : ' disabled'}>↑</button><button type="button" class="sm" data-a="worunter" ${k} aria-label="${esc(z.bild)} nach unten"${j < tz.length - 1 ? '' : ' disabled'}>↓</button></span></div>`;
+}
+function vWoche() {
+  const x = woX(), m = x.m, titel = P.feld(x, 'titel'), einl = P.feld(x, 'einl'), neu = P.seither(x), tage = [...new Set([...x.zeilen.map(z => z.datum), ...x.zu.map(z => z.datum)])].sort(), bild = P.bildZeilen(x, S.luft);
+  const alt = f => f.neu ? '<div class="note">Der Planer schlägt inzwischen etwas anderes vor. Dein Text bleibt stehen, bis du ihn zurücksetzt.</div>' : '', reset = (f, k) => f.hand ? `<button type="button" class="sm" data-a="woreset" data-k="${k}">Vorschlag verwenden</button>` : '';
+  return `<div class="pl-top"><h1>Wochenplan</h1><div class="row"><button type="button" data-a="wowoche" data-n="-7" aria-label="Woche davor">←</button><b>${esc(woBis(m))}</b><button type="button" data-a="wowoche" data-n="7" aria-label="Woche danach">→</button></div></div>
+  <p style="margin:0;max-width:75ch">Prüfen, ändern, kopieren. Alle Änderungen hier gelten nur für diese Woche, die Termine selbst bleiben gleich.</p>
+  ${neu.length ? `<div class="note bad"><b>Seit dem Kopieren geändert</b><ul style="margin:6px 0;padding-left:18px">${neu.map(n => `<li>${esc(n.text)}</li>`).join('')}</ul><button type="button" class="sm" data-a="wonach">In Canva nachgezogen</button></div>` : ''}
+  ${x.offen.length ? `<div class="note">Noch nicht fixiert, deshalb nicht im Text: ${x.offen.map(t => `<a href="#event-${esc(t.eid)}">${esc(t.name)}</a> (${esc(t.stand)})`).join(', ')}</div>` : ''}
+  <div class="pl-2 pl-wo"><div><section class="panel"><div class="row spread"><h2>Zeilen</h2><button type="button" class="sm" data-a="wozeile" data-k="">Zeile ergänzen</button></div>
+    ${tage.map(d => `<div class="pl-wot"><b>${esc(dTag(d))}</b>${x.zu.filter(z => z.datum === d).map(z => `<p class="muted" style="margin:6px 0">Geschlossen${z.grund ? ': ' + esc(z.grund) : ''}</p>`).join('')}${x.zeilen.filter(z => z.datum === d).map((z, i) => woZeile(z, i, x.zeilen)).join('')}</div>`).join('') || '<p class="muted">In dieser Woche ist nichts eingetragen.</p>'}
+    ${Object.keys(x.w).some(k => /^(z_|n_|titel$|einl$)/.test(k) && x.w[k]) ? '<div><button type="button" class="sm" data-a="woalles">Alle Änderungen dieser Woche verwerfen</button></div>' : ''}</section></div>
+  <div><section class="panel"><h2>Text für das Bild</h2><label class="pl-lab">Titel<input data-wofeld="titel" value="${esc(titel.v)}"></label>${alt(titel)}<div class="row"><button type="button" class="pri" data-a="wokopier" data-k="titel">Titel kopieren</button>${reset(titel, 'titel')}</div>
+    <div class="pl-wob" role="img" aria-label="Vorschau der drei Spalten">${bild.map(z => `<span class="t">${esc(z.tag) || '&nbsp;'}</span><span class="${z.farbig ? 'f' : ''}">${esc(z.bild) || '&nbsp;'}</span><span class="z${z.farbig ? ' f' : ''}">${esc(z.zeit) || '&nbsp;'}</span>`).join('')}</div>
+    <div class="row"><button type="button" class="pri" data-a="wokopier" data-k="tag">Tage kopieren</button><button type="button" class="pri" data-a="wokopier" data-k="bild">Events kopieren</button><button type="button" class="pri" data-a="wokopier" data-k="zeit">Uhrzeiten kopieren</button></div>
+    <label class="pl-wah"><input type="checkbox" data-woluft${S.luft ? ' checked' : ''}>Leerzeile zwischen den Tagen</label></section>
+  <section class="panel"><h2>Begleittext</h2><label class="pl-lab">Einleitung<textarea rows="7" data-wofeld="einl">${esc(einl.v)}</textarea></label>${alt(einl)}${einl.hand ? `<div>${reset(einl, 'einl')}</div>` : ''}<div class="pl-lab">So sieht der ganze Text aus</div><pre class="pl-wop" id="wo-text">${esc(P.begleittext(x))}</pre><div><button type="button" class="pri" data-a="wokopier" data-k="text">Begleittext kopieren</button></div></section></div></div>`;
+}
+function woDialog(key) {
+  const x = woX(), z = x.zeilen.find(y => y.key === key), w = z || { bild: '', text: '', emoji: '', zeit: '', ab: false, farbig: true };
+  dialog(`<h2>${z ? 'Zeile ändern' : 'Zeile ergänzen'}</h2><form data-f="wozeile" data-k="${esc(key)}" class="pl-form">${z ? '' : `<label class="w">Tag<select name="datum">${opt([0, 1, 2, 3, 4, 5, 6].map(i => K.plus(x.m, i)).map(d => [d, dTag(d)]), K.plus(x.m, 5))}</select></label>`}<label class="w">Name im Bild<input name="bild" value="${esc(w.bild)}" required maxlength="120"></label><label class="w">Name im Begleittext${z ? '' : ' (leer = gleich)'}<input name="text" value="${esc(w.text)}" maxlength="160"></label><label>Uhrzeit<input type="time" name="zeit" value="${esc(w.zeit)}"></label><label>Emoji im Begleittext<input name="emoji" value="${esc(w.emoji)}" maxlength="12"></label>
+    <div class="w pl-ck"><label><input type="checkbox" name="ab"${w.ab ? ' checked' : ''}>„ab“ vor der Uhrzeit</label><label><input type="checkbox" name="farbig"${w.farbig ? ' checked' : ''}>Besonderes Event, im Bild farbig</label>${z?.t ? `<label><input type="checkbox" name="immer">Namen, Emoji und „ab“ künftig immer so</label>` : ''}</div>
+    <div class="w row"><button class="pri">Übernehmen</button><button type="button" data-a="zu">Abbrechen</button>${z?.eigen ? `<button type="button" class="danger" data-a="woweg" data-k="${esc(key)}">Zeile löschen</button>` : ''}</div></form>`);
+}
+// Titel und Einleitung: erst kurz nach dem Verlassen speichern und neu zeichnen, sonst wäre der Knopf weg, der gerade gedrückt wird
+function woSichern() { const p = S.woTipp; if (!p) return; S.woTipp = null; clearTimeout(p.uhr); S.doc.update(d => K.setze(d, 'wp', p.m, { [p.k]: p.v.trim() && p.v !== p.basis ? { v: p.v, basis: p.basis } : null })); }
+const woSchreib = fn => { woSichern(); const y = scrollY, m = woMo(); S.doc.update(d => fn(d, m)); zeig(); scrollTo(0, y); };
+
 // ---------- Änderungen
 function logZeile(l, ziel = true) {
   const an = (l.an || []).filter(p => o().personen[p] && !o().personen[p].deleted && p !== l.wer), neu = an.includes(ich()) && !l['g_' + ich()];
@@ -288,7 +323,7 @@ function vStart(fehler = '') {
 }
 
 // ---------- Anzeigen
-const NAV = [['termine', 'Termine'], ['aufgaben', 'Zu erledigen'], ['whatsapp', 'WhatsApp'], ['vorlagen', 'Vorlagen und Serien'], ['aenderungen', 'Änderungen'], ['abgleich', 'Homepage-Abgleich'], ['einstellungen', 'Einstellungen'], ['hilfe', 'Anleitung']];
+const NAV = [['termine', 'Termine'], ['aufgaben', 'Zu erledigen'], ['whatsapp', 'WhatsApp'], ['woche', 'Wochenplan'], ['vorlagen', 'Vorlagen und Serien'], ['aenderungen', 'Änderungen'], ['abgleich', 'Homepage-Abgleich'], ['einstellungen', 'Einstellungen'], ['hilfe', 'Anleitung']];
 const hash = () => { try { return decodeURIComponent(location.hash.slice(1)) || 'termine'; } catch { return 'termine'; } };
 function kopfzeile() {
   if (!S.doc?.obj) return; $('#gesperrt').hidden = !(S.doc.status === 'error' && /ungültig oder widerrufen|^auth$/.test(S.doc.error || ''));
@@ -301,7 +336,7 @@ function kopfzeile() {
 function zeig(oben) {
   if (!S.doc?.obj) return;
   const h = hash(), i = h.indexOf('-'), a = i < 0 ? h : h.slice(0, i), r = i < 0 ? '' : h.slice(i + 1); S.form = null; S.dirty = false; S.wartet = false; if (a !== 'serie') S.sid = null;
-  const V = { termine: vTermine, aufgaben: vAufgaben, whatsapp: vWhatsapp, vorlagen: vVorlagen, aenderungen: vLog, abgleich: vAbgleich, einstellungen: vEinst, hilfe: vHilfe, event: vEvent, neu: vNeu, serie: vSerie, serieneu: vSerieNeu, vorlage: vVorlage };
+  const V = { termine: vTermine, aufgaben: vAufgaben, whatsapp: vWhatsapp, woche: vWoche, vorlagen: vVorlagen, aenderungen: vLog, abgleich: vAbgleich, einstellungen: vEinst, hilfe: vHilfe, event: vEvent, neu: vNeu, serie: vSerie, serieneu: vSerieNeu, vorlage: vVorlage };
   app.innerHTML = (V[a] || vTermine)(r); kopfzeile(); if (oben) scrollTo(0, 0); ladeBilder(); monatFeld(); if (a === 'whatsapp') waLies();
 }
 function monatFeld() {
@@ -409,13 +444,24 @@ const AKT = {
   walies() { waLies(true); }, waok(b) { waFertig(b); }, waaus(b) { waFertig(b, true); }, wabild(b) { waBild(b.dataset.p); },
   wakopier(b) { const x = b.closest('[data-wa]').querySelector('textarea').value; waRaus(b.dataset.k, x); kopiere(x); }, wafrueh(b) { S.wa.frueh = b.dataset.k; zeig(); [...document.querySelectorAll('[data-wa]')].pop()?.scrollIntoView({ block: 'center' }); },
   wazurueck(b) { S.doc.update(d => W.vergiss(d, b.dataset.id)); const y = scrollY; zeig(); scrollTo(0, y); toast('Zurückgenommen'); },
+  wowoche(b) { woSichern(); S.wo = K.plus(woMo(), +b.dataset.n); zeig(); }, wozeile(b) { woDialog(b.dataset.k); },
+  woaus(b) { const z = woX().zeilen.find(y => y.key === b.dataset.k); if (z) woSchreib((d, m) => P.aendere(d, m, z.key, { aus: !z.aus })); },
+  wohoch(b) { woSchreib((d, m) => P.schiebe(d, m, b.dataset.k, -1)); }, worunter(b) { woSchreib((d, m) => P.schiebe(d, m, b.dataset.k, 1)); },
+  woweg(b) { zu(); woSchreib((d, m) => K.setze(d, 'wp', m, { [b.dataset.k]: null })); }, woreset(b) { woSchreib((d, m) => K.setze(d, 'wp', m, { [b.dataset.k]: null })); },
+  woalles() { frage('Änderungen verwerfen?', 'Titel, Einleitung und alle Zeilen dieser Woche stehen danach wieder so da, wie der Planer sie vorschlägt.', 'Verwerfen', () => woSchreib((d, m) => P.zurueck(d, m))); },
+  wonach() { woSchreib((d, m) => P.merkeKopie(d, m, true)); },
+  async wokopier(b) { woSichern(); const x = woX(), k = b.dataset.k; await kopiere(k === 'titel' ? P.feld(x, 'titel').v : k === 'text' ? P.begleittext(x) : P.spalte(x, k, S.luft)); S.doc.update(d => P.merkeKopie(d, x.m)); },
   neuladen() { location.reload(); },
   async test() { LS.set(TEST, '1'); await oeffne(new LocalProvider(), true); },
 };
 FORM.weg = (w, f) => { const { id, d } = f.dataset, s = o().serien[id]; const m = schreibe(x => K.setze(x, 'ausnahmen', id + '|' + d, { weg: w.grund || 'abgesagt' }), { key: 'R:' + id, titel: s.name, text: `Am ${K.dKurz(d)} abgesagt${w.grund ? ': ' + w.grund : ''}.`, spiele: [s.spiel], datum: d }); zeig(); gespeichert(m); };
+FORM.wozeile = (w, f) => {
+  const key = f.dataset.k, e = f.elements, n = { bild: w.bild, text: w.text || w.bild, emoji: w.emoji, zeit: w.zeit, ab: e.ab.checked, farbig: e.farbig.checked }, z = key && woX().zeilen.find(y => y.key === key), immer = !!e.immer?.checked; zu(); if (key && !z) return zeig();
+  woSchreib((d, m) => { if (!z) return P.aendere(d, m, 'n_' + K.neueId('w'), { ...n, datum: w.datum }); if (immer) P.immerSo(d, z, n); P.zeileSetzen(d, m, z, n); }); toast(immer ? 'Gilt ab jetzt für alle Wochen' : 'Geändert für diese Woche');
+};
 function frage(t, x, k, fn) { dialog(`<h2>${esc(t)}</h2><p style="margin:0">${esc(x)}</p><div class="row"><button type="button" data-a="zu">Abbrechen</button><button type="button" class="danger" data-a="jafrage">${esc(k)}</button></div>`); AKT.jafrage = () => { zu(); fn(); }; }
 
-const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage', 'wabild', 'wakopier', 'wafrueh', 'walies']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
+const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage', 'wabild', 'wakopier', 'wafrueh', 'walies', 'wowoche', 'wokopier']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
 // auch Mittelklick zählt als Öffnen
 for (const n of ['click', 'auxclick']) document.addEventListener(n, e => { const a = e.target.closest?.('[data-waauf]'), c = a?.closest('[data-wa]'); if (c) waRaus(c.dataset.wa, c.querySelector('textarea').value); });
 document.addEventListener('click', e => { if (e.target.closest('#wer')) return werBistDu(); const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a; if (!OHNE.has(a) && !braucheIch()) return; if (S.dirty && ZEICHNET.has(a)) return toast('Bitte zuerst deine Eingaben speichern.'); AKT[a]?.(b); });
@@ -426,7 +472,9 @@ document.addEventListener('input', e => { const t = e.target; if (t.dataset.fi =
   if ('watext' in t.dataset) { S.wa.text[t.dataset.k] = { v: t.value, basis: S.wa.gen[t.dataset.k] }; t.closest('[data-wa]').querySelector('[data-waauf]').href = W.waLink(t.value, waApp()); } });
 document.addEventListener('change', e => {
   const t = e.target, d = t.dataset;
-  if (d.fi && d.fi !== 'text') { S.f[d.fi] = d.fi === 'wochen' ? +t.value : t.value; zeig(); }
+  if (d.wofeld) { const k = d.wofeld, b = P.feld(woX(), k).vorschlag, v = t.value; woSichern(); S.woTipp = { m: woMo(), k, v, basis: b, uhr: setTimeout(() => { woSichern(); const y = scrollY; if (hash() === 'woche' && !$('.modal') && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) { zeig(); scrollTo(0, y); } }, 400) }; }
+  else if ('woluft' in d) { S.luft = t.checked; const y = scrollY; zeig(); scrollTo(0, y); }
+  else if (d.fi && d.fi !== 'text') { S.f[d.fi] = d.fi === 'wochen' ? +t.value : t.value; zeig(); }
   else if ('um' in d || ('ab' in d && t.tagName === 'SELECT')) { // Umfang oder Tag gewechselt: schon Eingetipptes mitnehmen
     const w = geaendert(lies(t.form), S.form.basis); if ('um' in d) S.umfang = t.value; else S.ab = t.value;
     neuMit(w);

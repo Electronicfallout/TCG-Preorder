@@ -41,6 +41,12 @@ export const ANLEITUNG = [
     <li>Danach „Verschickt, abhaken“ drücken, damit es niemand doppelt schickt.</li></ol>
     <p>Ändert sich das Event später oder wird es abgesagt, schlägt der Planer eine Korrektur vor. Der Ticket-Link wird einmal beim Event eingetragen.</p>
     <p>Am PC mit unserer Etron-Erweiterung liest der Planer dazu die freien Tickets aus Etron und ergänzt den Satz über die wenigen Tickets von selbst. Am Handy geht das nicht, dort hakst du den Satz an.</p>`],
+  ['Den Wochenplan für Canva kopieren', `<ol>
+    <li><a href="#woche">Wochenplan</a> öffnen. Die kommende Woche ist schon gewählt, alle fixierten Termine und Schließtage stehen da.</li>
+    <li>Zeilen prüfen: ändern, ausblenden, verschieben oder ergänzen. Mit „künftig immer so“ merkt sich der Planer Namen und Emoji.</li>
+    <li>Titel, Tage, Events und Uhrzeiten einzeln kopieren und in Canva in das jeweilige Textfeld einfügen. Besondere Zeilen dort färben.</li>
+    <li>Einleitung anpassen und „Begleittext kopieren“ drücken, für Instagram und Facebook.</li></ol>
+    <p>Ändert sich nach dem Kopieren ein Termin, steht oben, was in Canva nachzuziehen ist. Der Planer postet nichts selbst.</p>`],
   ['Bilder ablegen', `<p>Beim Event gibt es Plätze für drei fertige Bilder: Homepage, Beitrag und Story. Gestaltet wird weiter in Canva. Das fertige Bild als JPG oder PNG herunterladen und hier ablegen.</p>
     <p>Ändern sich danach Name, Datum, Beginn oder Startgeld, weist der Planer darauf hin, dass das Bild veraltet sein könnte.</p>`],
   ['Mit der Homepage vergleichen', `<ol>

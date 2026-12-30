@@ -6,7 +6,7 @@
 //   stufen    "<serie>|<ab>": Werte einer Serie ab einem Stichtag
 //   ausnahmen "<serie>|<datum>": ein einzelner Termin ist abgesagt (weg) oder anders
 //   vorlagen  Vorlagen für einzelne Events    personen  { name, mail, immer }    spiele  { name, zust:[person], soft, vorlauf }
-//   wa, einst WhatsApp-Erinnerungen, siehe planer-wa.js
+//   wa, einst WhatsApp-Erinnerungen, siehe planer-wa.js    wp, wpname  Wochenplan, siehe planer-woche.js
 //   zu        "<datum>": { grund } Schließtage     haken  "<termin>~<ort>": { snap, von, t }     log
 
 export const FELDER = { name: 'Name', spiel: 'Spiel', datum: 'Datum', bis: 'Zeitraum bis', beginn: 'Beginn', einlass: 'Einlass', geld: 'Startgeld', format: 'Format', preise: 'Preise', anm: 'Voranmeldung', max: 'Teilnehmer max.', stand: 'Stand', zusage: 'Zusage von', info: 'Hinweis', ticket: 'Ticket-Link' };
@@ -26,7 +26,7 @@ const ORTFELDER = {
   fbv: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand', 'info'],
   social: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand'],
 };
-export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log', 'raus', 'wa', 'einst'];
+export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log', 'raus', 'wa', 'einst', 'wp', 'wpname'];
 export const leer = () => ({ meta: { version: 1, updatedAt: Date.now() }, ...Object.fromEntries(COLL.map(c => [c, {}])) });
 export const neueId = p => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 

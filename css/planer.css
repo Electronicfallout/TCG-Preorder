@@ -53,3 +53,10 @@ nav a{white-space:nowrap}
 #wa-stand:empty{display:none}
 .pl-wad{grid-template-columns:90px minmax(0,1fr) auto;padding:10px 14px;align-items:center}
 @media(max-width:640px){.pl-wa2.mit{grid-template-columns:minmax(0,1fr)}.pl-wad{grid-template-columns:72px minmax(0,1fr) auto}}
+/* Wochenplan für Canva (30.12.2026) */
+.pl-wo{align-items:start}.pl-wot{padding:10px 0;border-top:1px solid var(--line)}
+.pl-woz{display:grid;grid-template-columns:68px minmax(0,1fr) auto;gap:6px 12px;padding:9px 0;align-items:start}.pl-woz.aus>span:not(.row){opacity:.45}.pl-woz.aus b{text-decoration:line-through}.pl-woz .row{flex-wrap:nowrap;gap:4px}
+.pl-wob{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 14px;background:#14161a;color:#e9e7e2;border-radius:6px;padding:16px;font-size:14px;line-height:1.45}.pl-wob>span{min-width:0;overflow-wrap:anywhere}.pl-wob .t{font-weight:700}.pl-wob .z{text-align:right;font-variant-numeric:tabular-nums}.pl-wob .f{color:#d9b46a}
+.pl-wop{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:12px;background:var(--surface2);border-radius:6px;font:inherit;font-size:14px;line-height:1.5}
+.pl-wo textarea{width:100%;color:var(--fg);font-weight:400;font-size:14px;line-height:1.5;resize:vertical;field-sizing:content;min-height:130px}.pl-wo input:not([type=checkbox]){width:100%}
+@media(max-width:640px){.pl-woz{grid-template-columns:60px minmax(0,1fr)}.pl-woz .row{grid-column:1/-1}}
