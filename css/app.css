@@ -233,3 +233,6 @@ td.etd-diff,tr.etd-keep td.etd-diff{background:rgba(234,179,8,.22)}
 .tp-find{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.tp-find input{flex:1 1 100%}.tp-ask{background:var(--accent-soft);border-radius:6px;padding:8px}
 .tp .bad{color:var(--bad)}.tp .ok{color:var(--ok)}
 .tp .n .nowrap{white-space:nowrap}
+/* Lieferanten-Warenkörbe dezent (Tommy 29.12.: „nur kleine Punkte“): alles grau, Farbe nur im Ampelpunkt. Wichtiges erkennt man am dunkleren Balken links und an ⚠ */
+.grau{--ok-soft:var(--surface);--warn-soft:var(--surface);--bad-soft:var(--surface);--ok:var(--muted);--bad:var(--fg);--warn:var(--line);--accent:var(--fg);--accent-fg:var(--bg);--accent-soft:var(--surface2)}
+.grau .note.bad{border-left:3px solid var(--muted)}.grau .cgt tr.up td{background:none}.grau .cgt td .ok{font-weight:400}.grau .cgt td .bad{color:var(--muted)}.grau a{color:var(--fg)}.grau input[type=checkbox]{accent-color:var(--muted)}
