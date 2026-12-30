@@ -3360,7 +3360,7 @@ async function boot(){
   setInterval(() => { if (document.visibilityState === "visible" && !S.doc.dirty) S.doc.sync(); if (document.visibilityState === "visible") openLog().then(d => d.sync()); }, S.desktop ? 10000 : 15000);
   let lastFocusSync = 0; const focusSync = () => { if (document.visibilityState !== "visible" || S.doc.dirty || Date.now() - lastFocusSync < 3000) return; lastFocusSync = Date.now(); S.doc.sync(); };
   addEventListener("focus", focusSync); document.addEventListener("visibilitychange", focusSync);
-  { const el=document.createElement("div"); el.className="wrap grau"; el.id="bestellbar"; el.hidden=true; app.before(el); const chk=bestellBar(el,AK_CTX); setTimeout(chk,4000); addEventListener("focus",()=>setTimeout(chk,1500)); } // Lieferantenbestellung in etron bestätigt? (Tommy 29.12.)
+  { const el=document.createElement("div"); el.className="wrap grau noprint"; el.id="bestellbar"; el.hidden=true; app.before(el); const chk=bestellBar(el,AK_CTX); setTimeout(chk,4000); addEventListener("focus",()=>setTimeout(chk,1500)); } // Lieferantenbestellung in etron bestätigt? (Tommy 29.12.)
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { S.doc.sync(); S.log?.doc.sync(); } });
 }
 window.addEventListener("hashchange", () => { S.oq = ""; S.osort = ""; route(); }); // Standard: chronologisch
