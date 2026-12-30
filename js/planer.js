@@ -3,13 +3,14 @@
 import { LS, LocalProvider, DropboxProvider, redirectUri } from './storage.js';
 import { SyncDoc } from './store.js';
 import * as K from './planer-kern.js';
+import * as W from './planer-wa.js';
 import { ANLEITUNG, FAQ } from './planer-hilfe.js';
 import { APP_VERSION } from './version.js';
 
 const DATEI = 'event-planer.json', BILDER = 'event-bilder', TEST = 'ep.test', ICH = 'ep.ich';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie' };
+const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie', wa: { text: {}, wenige: {}, rest: {}, frueh: '' } };
 const o = () => S.doc.obj;
 // Wer sitzt hier? Zuerst gilt, wer in den Vorbestellungen angemeldet ist (vb.staff im Fenster, vb.keep mit PIN). Hier gewählt wird nur für dieses Fenster,
 // und nur solange sich in der App niemand anderer anmeldet. An der Anmeldung der App ändert der Planer nichts, sonst ginge die PIN zu umgehen.
@@ -109,9 +110,9 @@ function vEvent(id) {
   const e = o().events[id]; if (!e || e.deleted) return '<div class="empty">Dieses Event gibt es nicht mehr. <a href="#termine">Zu den Terminen</a></div>';
   const t = K.eventTermin({ id, ...e }); S.form = { art: 'event', id, basis: { ...t } };
   return `<div class="pl-top"><div style="margin-right:auto"><a class="back" href="#termine">Alle Termine</a><h1>${esc(t.name)}</h1><p class="sub">${esc(K.wann(t))}, ${esc(t.spiel)}</p></div>${standPill(t)}</div>${hinweisBox(t)}
-  <div class="pl-2"><div><form class="panel" data-f="event"><h2>Angaben</h2><div class="pl-form">${lab('name', inp('name', t.name, 'text', 'required maxlength="120"'), 'w')}${lab('datum', inp('datum', t.datum, 'date', 'required'))}${bisFeld(t.bis)}${lab('spiel', `<select name="spiel">${opt([...new Set([...spiele(), t.spiel])], t.spiel)}</select>`)}${lab('stand', `<select name="stand">${opt(K.STAND, t.stand)}</select>`)}${zusageFeld(t.zusage)}${terminFelder(t)}${orteFeld(t.orte)}<label class="w">Kalender-Nummer auf der Homepage (für den Abgleich, meist automatisch)${inp('hp', t.hp, 'text', 'inputmode="numeric"')}</label></div>
+  <div class="pl-2"><div><form class="panel" data-f="event"><h2>Angaben</h2><div class="pl-form">${lab('name', inp('name', t.name, 'text', 'required maxlength="120"'), 'w')}${lab('datum', inp('datum', t.datum, 'date', 'required'))}${bisFeld(t.bis)}${lab('spiel', `<select name="spiel">${opt([...new Set([...spiele(), t.spiel])], t.spiel)}</select>`)}${lab('stand', `<select name="stand">${opt(K.STAND, t.stand)}</select>`)}${zusageFeld(t.zusage)}${terminFelder(t)}<label class="w">Ticket-Link im Webshop (kommt in die WhatsApp-Nachrichten)${inp('ticket', t.ticket, 'url', 'maxlength="400" placeholder="https://shop.hivegames.at/shop/…"')}</label>${orteFeld(t.orte)}<label class="w">Kalender-Nummer auf der Homepage (für den Abgleich, meist automatisch)${inp('hp', t.hp, 'text', 'inputmode="numeric"')}</label></div>
     <div class="row"><button class="pri">Speichern</button><button type="button" data-a="kopieevent" data-id="${esc(id)}">Kopieren</button><button type="button" data-a="alsvorlage" data-id="${esc(id)}">Als Vorlage speichern</button><button type="button" class="danger" data-a="loeschevent" data-id="${esc(id)}">Löschen</button></div></form>${bilderBox(t)}</div>
-  <div>${orteBox(t)}${verlauf(t.key)}</div></div>`;
+  <div>${orteBox(t)}${waBox(t)}${verlauf(t.key)}</div></div>`;
 }
 function vNeu(arg) {
   const [art, id] = arg ? arg.split(':') : [], q = art === 'v' ? o().vorlagen[id] : art === 'k' ? o().events[id] : null;
@@ -165,6 +166,56 @@ function vAufgaben() {
   ${l.length ? `<div class="pl-liste">${l.map(a => `<button type="button" class="pl-z" data-a="geh" data-h="${a.t.art === 'reihe' ? '#serie-' + esc(a.t.id) : '#event-' + esc(a.t.eid)}"><span class="n">${esc(K.dKurz(a.datum).replace(/\.\d{4}$/, '.'))}</span><b>${esc(a.t.name)}</b><span class="muted">${esc(a.t.art === 'reihe' ? 'Serie, ' + K.rhythmus(a.t) : a.t.spiel)}${a.frist ? `<br>${a.frist < tag ? 'Anmeldefrist war am ' : 'Turnierprogramm bis '}${esc(K.dKurz(a.frist))}` : ''}</span><span class="pl-r">${a.fix ? pill('Datum festlegen', 'warn') : ''}${a.frag ? pill('Zusage erfragen', 'warn') : ''}${a.orte.map(x => pill(K.ORTE[x.ort] + (x.neu ? '' : ' nachziehen'), x.neu ? (x.ort === 'turnier' && a.frist && a.frist < tag ? 'bad' : 'warn') : 'bad')).join('')}</span></button>`).join('')}</div>` : '<div class="empty">Alles erledigt. Neue Aufgaben erscheinen, sobald ein Event auf „Fixiert“ steht, eine Zusage fehlt oder sich etwas ändert.</div>'}`;
 }
 
+// ---------- WhatsApp-Erinnerungen (Tommy, 30.12.2026). Vorbereitet wird hier, gesendet immer von Hand in WhatsApp
+const STUFE = { woche: 'Ankündigung', tag: 'Erinnerung', korr: 'Korrektur', frueh: 'Vorab' }, HANDY = /Android|iPhone|iPad/i.test(navigator.userAgent);
+const waId = f => f.key + '~' + f.stufe, dTag = d => K.dKurz(d).replace(/\.\d{4}$/, '.');
+function waListe() {
+  const l = W.faellig(o(), K.heute()), k = S.wa.frueh; if (k && !l.some(f => f.key === k)) { const t = W.finde(o(), k); if (t && K.aktiv(t) && t.stand === 'Fixiert' && t.datum >= K.heute()) l.push({ key: k, stufe: 'frueh', t }); else S.wa.frueh = ''; }
+  return S.f.spiel ? l.filter(f => f.t.spiel === S.f.spiel) : l;
+}
+// Zahl der freien Tickets laut Etron, null = nicht bekannt. In der Testversion erfundene Zahlen; das Lesen aus Etron kommt erst nach Tommys OK auf den Test
+const waRest = t => S.wa.rest[W.ticketNr(t.ticket)] ?? null;
+const waWenige = f => { const n = waRest(f.t); return S.wa.wenige[waId(f)] ?? (n != null && n > 0 && n <= W.grenze(o())); };
+const waText = f => S.wa.text[waId(f)] ?? W.nachricht(f, K.heute(), { rest: waRest(f.t), knapp: waWenige(f) });
+const waApp = () => S.prov.kind === 'dropbox' && !HANDY && (LS.get('vb.wamode3') || 'app') === 'app';
+const waZiel = t => t.art === 'event' ? '#event-' + t.eid : `#serie-${t.sid}|${t.datum}`;
+function waKarte(f) {
+  const { t } = f, id = waId(f), e = t.art === 'event' ? o().events[t.eid] : null, tick = f.stufe !== 'korr' || !['weg', 'offen'].includes(f.was), n = tick ? waRest(t) : null, gr = K.liste(o().spiele).find(s => s.name === t.spiel)?.wa, da = !!e && !e.deleted;
+  const wo = t.datum === K.heute() ? 'heute' : t.datum === K.plus(K.heute(), 1) ? 'morgen' : 'am ' + dTag(t.datum), bild = da && f.stufe !== 'korr' && ['bild_post', 'bild_story', 'bild_hp'].map(k => e[k]).find(Boolean), zuTag = o().zu?.[t.datum], knopf = `data-k="${esc(id)}"`;
+  return `<section class="panel pl-wa" data-wa="${esc(id)}"><div class="row spread"><h2>${da || t.art === 'serie' ? `<a href="${esc(waZiel(t))}">${esc(t.name)}</a>` : esc(t.name)}</h2><span class="pl-r">${pill(STUFE[f.stufe], f.stufe === 'korr' ? 'bad' : 'neutral')}</span></div>
+  <p class="muted" style="margin:0">${esc(t.spiel)}, ${wo}${n == null ? '' : n > 0 ? `, noch ${n} ${n === 1 ? 'Ticket' : 'Tickets'} frei` : ', ausverkauft'}</p>
+  ${K.aktiv(t) && zuTag && !zuTag.deleted ? `<div class="note bad">An diesem Tag ist geschlossen (${esc(zuTag.grund || 'Schließtag')}). Bitte zuerst das Event prüfen.</div>` : ''}
+  ${tick && da && t.anm === 'Webshop' && !W.istLink(t.ticket) ? `<div class="note">Der Ticket-Link fehlt noch. <a href="${esc(waZiel(t))}">Beim Event eintragen</a></div>` : ''}
+  <div class="pl-wa2${bild ? ' mit' : ''}"><label class="pl-lab">Nachricht<textarea rows="${Math.min(14, waText(f).split('\n').length + 1)}" data-watext ${knopf}>${esc(waText(f))}</textarea></label>${bild ? `<div class="pl-bild"><img alt="Bild zum Event" data-bild="${esc(bild.pfad)}"><button type="button" class="sm" data-a="wabild" data-p="${esc(bild.pfad)}">Bild kopieren</button></div>` : ''}</div>
+  ${tick && (t.ticket || t.anm === 'Webshop') && !(n != null && n <= 0) ? `<label class="pl-wah"><input type="checkbox" data-wawenige ${knopf}${waWenige(f) ? ' checked' : ''}>Satz „${W.WENIGE}“</label>` : ''}
+  <p style="margin:0"><span class="muted">Gruppen:</span> ${gr ? `<b>${esc(gr)}</b>` : `noch nicht hinterlegt, <a href="#einstellungen">in den Einstellungen eintragen</a>`}</p>
+  <div class="row"><a class="btn pri" data-waauf href="${esc(W.waLink(waText(f), waApp()))}" target="_blank" rel="noopener">WhatsApp öffnen</a><button type="button" data-a="waok" ${knopf}>Verschickt, abhaken</button><button type="button" data-a="wakopier" ${knopf}>Text kopieren</button><button type="button" data-a="waaus" ${knopf}>${f.stufe === 'frueh' ? 'Doch nicht' : 'Auslassen'}</button></div></section>`;
+}
+function vWhatsapp() {
+  const l = waListe(), dem = W.demnaechst(o(), K.heute()).filter(x => x.t.key !== S.wa.frueh && (!S.f.spiel || x.t.spiel === S.f.spiel)), weg = W.verschickt(o()).filter(r => !S.f.spiel || r.snap?.spiel === S.f.spiel).slice(0, 12);
+  return `<div class="pl-top"><h1>WhatsApp</h1><select data-fi="spiel" aria-label="Spiel">${opt([['', 'Alle Spiele'], ...spiele()], S.f.spiel)}</select></div>
+  <p style="margin:0;max-width:75ch">Einzelne und monatliche Events, eine Woche vorher und noch einmal am Vortag. WhatsApp öffnen, die Gruppen auswählen, senden und danach hier abhaken.</p>
+  ${S.prov.kind === 'local' ? '<div class="note">Testversion: Events, Bestände und Ticket-Links sind erfunden. Zum Ausprobieren die Nachricht am besten an dich selbst schicken.</div>' : ''}
+  <h2>Jetzt fällig</h2>${l.length ? l.map(waKarte).join('') : '<div class="empty">Gerade ist nichts zu verschicken.</div>'}
+  <h2>Demnächst</h2>${dem.length ? `<div class="pl-liste">${dem.map(({ t, ab, schon }) => `<div class="pl-ort pl-wad"><span class="n">${esc(dTag(t.datum))}</span><span><b><a href="${esc(waZiel(t))}">${esc(t.name)}</a></b><br><span class="muted">${esc(t.spiel)}, Ankündigung ab ${esc(dTag(ab))}${schon ? ', vorab schon verschickt' : ''}</span></span><button type="button" class="sm" data-a="wafrueh" data-k="${esc(t.key)}">Schon jetzt</button></div>`).join('')}</div>` : '<p class="muted" style="margin:0">In den nächsten sechs Wochen ist kein weiteres fixiertes Event eingetragen.</p>'}
+  ${weg.length ? `<h2>Zuletzt erledigt</h2><div class="pl-liste">${weg.map(r => `<div class="pl-ort pl-wad"><span class="n">${esc(dTag(r.snap?.datum))}</span><span><b>${esc(r.snap?.name)}</b><br><span class="muted">${esc(STUFE[r.stufe] || '')} ${r.weg ? 'ausgelassen' : 'verschickt'}, ${esc(o().personen[r.von]?.name || 'unbekannt')}, ${zeit(r.t)}</span></span><button type="button" class="sm" data-a="wazurueck" data-id="${esc(r.id)}">Zurücknehmen</button></div>`).join('')}</div>` : ''}`;
+}
+function waBox(t) {
+  const l = W.verschickt(o()).filter(r => r.key === t.key), f = W.faellig(o(), K.heute()).find(x => x.key === t.key); if (!l.length && !(K.aktiv(t) && t.stand === 'Fixiert' && !K.terminOffen(t) && t.datum >= K.heute())) return '';
+  return `<section class="panel"><div class="row spread"><h2>WhatsApp</h2><a href="#whatsapp">Zu den Nachrichten</a></div>${f ? `<div class="note">${STUFE[f.stufe]} ist fällig.</div>` : l.length ? '' : `<p class="muted" style="margin:0">Ankündigung ab ${esc(dTag(K.plus(t.datum, -W.VOR)))}, Erinnerung am ${esc(dTag(K.plus(t.datum, -1)))}</p>`}${l.map(r => `<span>${STUFE[r.stufe] || ''} ${r.weg ? 'ausgelassen' : 'verschickt'}, <span class="muted">${esc(o().personen[r.von]?.name || 'unbekannt')}, ${zeit(r.t)}</span></span>`).join('')}</section>`;
+}
+const waFind = id => waListe().find(f => waId(f) === id);
+function waFertig(b, weg) {
+  const f = waFind(b.dataset.k); if (!f) return zeig(); if (weg && f.stufe === 'frueh') { S.wa.frueh = ''; return zeig(); }
+  S.doc.update(d => W.merke(d, f, ich(), weg)); delete S.wa.text[b.dataset.k]; delete S.wa.wenige[b.dataset.k]; if (S.wa.frueh === f.key) S.wa.frueh = ''; const y = scrollY; zeig(); scrollTo(0, y); toast(weg ? 'Ausgelassen' : 'Abgehakt');
+}
+async function waBild(p) {
+  try {
+    const png = (async () => { const b = await createImageBitmap(await S.prov.readBin(p)), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); return new Promise((ok, no) => c.toBlob(x => x ? ok(x) : no(new Error('leer')), 'image/png')); })();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]); toast('Bild kopiert. In WhatsApp mit Strg + V einfügen.', 4000);
+  } catch { toast('Das Kopieren hat nicht geklappt. Bitte mit der rechten Maustaste auf das Bild klicken und „Bild kopieren“ wählen.', 6000); }
+}
+
 // ---------- Änderungen
 function logZeile(l, ziel = true) {
   const an = (l.an || []).filter(p => o().personen[p] && !o().personen[p].deleted && p !== l.wer), neu = an.includes(ich()) && !l['g_' + ich()];
@@ -197,6 +248,7 @@ function vEinst() {
   return `<h1>Einstellungen</h1>
   <section class="panel"><h2>Personen</h2><p class="muted" style="margin:0">„Immer informieren“ gilt für alle Spiele, zum Beispiel für die Person, die Homepage und Social Media macht. Die E-Mail-Adresse wird nur für „E-Mail vorbereiten“ gebraucht.</p>${p.length ? `<div class="tablebox"><table><thead><tr><th>Name</th><th>E-Mail</th><th>Immer informieren</th><th></th></tr></thead><tbody>${p.map(x => `<tr><td><input class="c" data-p="${esc(x.id)}" data-pf="name" value="${esc(x.name)}" aria-label="Name"></td><td><input class="c" type="email" data-p="${esc(x.id)}" data-pf="mail" value="${esc(x.mail || '')}" aria-label="E-Mail von ${esc(x.name)}"></td><td><input type="checkbox" data-p="${esc(x.id)}" data-pf="immer"${x.immer ? ' checked' : ''} aria-label="${esc(x.name)} immer informieren"></td><td><button type="button" class="sm danger" data-a="loeschperson" data-id="${esc(x.id)}">Entfernen</button></td></tr>`).join('')}</tbody></table></div>` : ''}<form data-f="person" class="row"><label class="pl-lab">Name<input name="name" required maxlength="40"></label><label class="pl-lab">E-Mail (freiwillig)<input name="mail" type="email"></label><button style="align-self:end">Person anlegen</button></form></section>
   <section class="panel"><h2>Spiele und Zuständige</h2><p class="muted" style="margin:0">Die Zuständigen sehen jede Änderung an ihrem Spiel, egal wer sie macht. Die Vorlaufzeit sagt, wie viele Tage vor einem einzelnen Event es im Turnierprogramm stehen soll.</p><div class="tablebox"><table><thead><tr><th>Spiel</th><th>Zuständig</th><th>Turnierprogramm</th><th>Vorlauf in Tagen</th></tr></thead><tbody>${K.liste(o().spiele).sort((a, b) => a.name.localeCompare(b.name, 'de')).map(s => `<tr><td><b>${esc(s.name)}</b></td><td><div class="pl-ck">${p.map(x => `<label><input type="checkbox" data-zust="${esc(s.id)}" value="${esc(x.id)}"${(s.zust || []).includes(x.id) ? ' checked' : ''}>${esc(x.name)}</label>`).join('') || '<span class="muted">Zuerst oben Personen anlegen</span>'}</div></td><td><input class="c" data-sp0="${esc(s.id)}" data-sf="soft" value="${esc(s.soft || '')}" aria-label="Turnierprogramm für ${esc(s.name)}"></td><td><input type="number" min="0" data-sp0="${esc(s.id)}" data-sf="vorlauf" value="${esc(s.vorlauf || 0)}" aria-label="Vorlauf für ${esc(s.name)}"></td></tr>`).join('')}</tbody></table></div><form data-f="spiel" class="row"><label class="pl-lab">Weiteres Spiel<input name="name" required maxlength="40"></label><button style="align-self:end">Spiel anlegen</button></form></section>
+  <section class="panel"><h2>WhatsApp</h2><p class="muted" style="margin:0">Welche Gruppen gehören zu welchem Spiel? Der Planer zeigt sie bei der Nachricht an, ausgewählt werden sie in WhatsApp.</p><div class="pl-form">${K.liste(o().spiele).sort((a, b) => a.name.localeCompare(b.name, 'de')).map(s => `<label>${esc(s.name)}<input data-sp0="${esc(s.id)}" data-sf="wa" value="${esc(s.wa || '')}" placeholder="Name der Gruppe"></label>`).join('')}</div><label class="pl-lab" style="max-width:340px">„Nur noch wenige Tickets“ ab so vielen freien Tickets<input type="number" min="0" data-waknapp value="${W.grenze(o())}"></label></section>
   <section class="panel"><h2>Schließtage</h2><p class="muted" style="margin:0">An diesen Tagen entfallen alle Serien von selbst.</p><form data-f="zu" class="row"><label class="pl-lab">Datum<input type="date" name="datum" min="${tag}" required></label><label class="pl-lab">Grund<input name="grund" placeholder="Feiertag"></label><button style="align-self:end">Schließtag eintragen</button></form><div class="pl-zu">${K.liste(o().zu).filter(z => z.id >= tag).sort((a, b) => a.id.localeCompare(b.id)).map(z => `<div><b>${esc(K.dKurz(z.id))}</b><span>${esc(z.grund || '')}</span><button type="button" class="sm" data-a="zuloesch" data-d="${esc(z.id)}" aria-label="${esc(K.dKurz(z.id))} entfernen">Entfernen</button></div>`).join('') || '<p class="muted" style="margin:0">Noch keine eingetragen.</p>'}</div></section>
   <section class="panel"><h2>Weitere Geräte und Sicherung</h2><p style="margin:0">${S.prov.kind === 'dropbox' ? 'Der Planer läuft auf jedem Gerät, auf dem die Vorbestellungen verbunden sind. Ein neues Gerät verbindest du in den Vorbestellungen unter „Einstellungen“ mit dem Einladungscode. Wer diesen Code hat, sieht auch die Vorbestellungen und Kundendaten.' : 'Im Testmodus bleiben die Daten nur in diesem Browser.'}</p><div class="row"><button type="button" data-a="sichern">Sicherung herunterladen</button>${S.prov.kind === 'dropbox' || appZugang() ? '' : '<button type="button" class="danger" data-a="trennen">Testmodus beenden</button>'}</div></section><p class="muted">Version ${esc(APP_VERSION)}</p>`;
 }
@@ -211,12 +263,12 @@ function vStart(fehler = '') {
 }
 
 // ---------- Anzeigen
-const NAV = [['termine', 'Termine'], ['aufgaben', 'Zu erledigen'], ['vorlagen', 'Vorlagen und Serien'], ['aenderungen', 'Änderungen'], ['abgleich', 'Homepage-Abgleich'], ['einstellungen', 'Einstellungen'], ['hilfe', 'Anleitung']];
+const NAV = [['termine', 'Termine'], ['aufgaben', 'Zu erledigen'], ['whatsapp', 'WhatsApp'], ['vorlagen', 'Vorlagen und Serien'], ['aenderungen', 'Änderungen'], ['abgleich', 'Homepage-Abgleich'], ['einstellungen', 'Einstellungen'], ['hilfe', 'Anleitung']];
 const hash = () => { try { return decodeURIComponent(location.hash.slice(1)) || 'termine'; } catch { return 'termine'; } };
 function kopfzeile() {
   if (!S.doc?.obj) return; $('#gesperrt').hidden = !(S.doc.status === 'error' && /ungültig oder widerrufen|^auth$/.test(S.doc.error || ''));
-  const h = hash(), an = /^(event|neu)/.test(h) ? 'termine' : /^(serie|vorlage)/.test(h) ? 'vorlagen' : h, neu = ich() ? K.ungelesen(o(), ich()).length : 0, offen = K.aufgaben(o()).length;
-  $('#nav').innerHTML = NAV.map(([k, n]) => `<a href="#${k}" class="${k === an ? 'on' : ''}"${k === an ? ' aria-current="page"' : ''}>${n}${k === 'aenderungen' && neu ? `<span class="pl-num">${neu}</span>` : k === 'aufgaben' && offen ? ` (${offen})` : ''}</a>`).join('');
+  const h = hash(), an = /^(event|neu)/.test(h) ? 'termine' : /^(serie|vorlage)/.test(h) ? 'vorlagen' : h, neu = ich() ? K.ungelesen(o(), ich()).length : 0, offen = K.aufgaben(o()).length, wa = W.faellig(o(), K.heute()).length;
+  $('#nav').innerHTML = NAV.map(([k, n]) => `<a href="#${k}" class="${k === an ? 'on' : ''}"${k === an ? ' aria-current="page"' : ''}>${n}${k === 'aenderungen' && neu ? `<span class="pl-num">${neu}</span>` : k === 'aufgaben' && offen ? ` (${offen})` : k === 'whatsapp' && wa ? ` (${wa})` : ''}</a>`).join('');
   document.title = (neu ? `(${neu}) ` : '') + 'Event-Planer';
   $('#wer').hidden = false; $('#wer').textContent = ich() ? o().personen[ich()].name : 'Wer bist du?';
   const s = $('#sync'), T = { idle: 'Bereit', syncing: 'Speichert', ok: 'Gespeichert', offline: 'Offline, wird später gespeichert', error: 'Fehler beim Speichern' }; s.hidden = false; s.className = 'sync ' + S.doc.status; s.title = S.doc.error || ''; s.lastElementChild.textContent = S.prov.kind === 'local' ? 'Testmodus' : T[S.doc.status] || '';
@@ -224,7 +276,7 @@ function kopfzeile() {
 function zeig(oben) {
   if (!S.doc?.obj) return;
   const h = hash(), i = h.indexOf('-'), a = i < 0 ? h : h.slice(0, i), r = i < 0 ? '' : h.slice(i + 1); S.form = null; S.dirty = false; S.wartet = false; if (a !== 'serie') S.sid = null;
-  const V = { termine: vTermine, aufgaben: vAufgaben, vorlagen: vVorlagen, aenderungen: vLog, abgleich: vAbgleich, einstellungen: vEinst, hilfe: vHilfe, event: vEvent, neu: vNeu, serie: vSerie, serieneu: vSerieNeu, vorlage: vVorlage };
+  const V = { termine: vTermine, aufgaben: vAufgaben, whatsapp: vWhatsapp, vorlagen: vVorlagen, aenderungen: vLog, abgleich: vAbgleich, einstellungen: vEinst, hilfe: vHilfe, event: vEvent, neu: vNeu, serie: vSerie, serieneu: vSerieNeu, vorlage: vVorlage };
   app.innerHTML = (V[a] || vTermine)(r); kopfzeile(); if (oben) scrollTo(0, 0); ladeBilder(); monatFeld();
 }
 function monatFeld() {
@@ -262,7 +314,7 @@ const FORM = {
   ichneu(w) { const id = K.neueId('p'); S.doc.update(d => K.setze(d, 'personen', id, { name: w.name, mail: '', immer: false })); merkeIch(id); },
   event(w, f) {
     const { id, basis } = S.form, neu = geaendert(w, basis); if (weg('events', id)) return; if (!Object.keys(neu).length) return toast('Es hat sich nichts geändert.');
-    if (!K.istDatum(w.datum)) return toast('Bitte ein gültiges Datum wählen.'); if (falscherZeitraum(w)) return;
+    if (!K.istDatum(w.datum)) return toast('Bitte ein gültiges Datum wählen.'); if (falscherZeitraum(w)) return; if (w.ticket && !W.istLink(w.ticket)) return toast('Der Ticket-Link muss mit https:// beginnen.');
     if ('datum' in neu && !w.bis && w.stand !== 'Abgesagt' && belegt([w.datum], id, f, 'Trotzdem speichern')) return;
     if (neu.anm === 'Webshop' && !w.orte.includes('webshop')) neu.orte = [...w.orte, 'webshop'];
     const was = K.unterschiede(basis, { ...basis, ...neu }, Object.keys(K.FELDER)), text = neu.orte ? 'Auswahl der Orte geändert.' : '';
@@ -329,18 +381,22 @@ const AKT = {
   bildlad(b) { const x = o().events[S.form.id], p = x[b.dataset.k].pfad; if (!S.urls[p]) return toast('Das Bild wird noch geladen.'); Object.assign(document.createElement('a'), { href: S.urls[p], download: `${x.datum} ${x.name} ${BILD[b.dataset.k][0]}.${p.split('.').pop()}`.replace(/[\\/:*?"<>|]/g, '') }).click(); },
   sichern() { const u = URL.createObjectURL(new Blob([JSON.stringify(o(), null, 1)], { type: 'application/json' })); Object.assign(document.createElement('a'), { href: u, download: `event-planer-${K.heute()}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
   trennen() { frage('Testmodus beenden?', 'Die Beispieldaten in diesem Browser werden gelöscht.', 'Beenden', () => { for (const k of [TEST, ICH, 'vb.file:' + DATEI]) LS.del(k); S.doc = null; clearInterval(S.takt); location.hash = ''; location.reload(); }); },
+  waok(b) { waFertig(b); }, waaus(b) { waFertig(b, true); }, wabild(b) { waBild(b.dataset.p); },
+  wakopier(b) { const f = waFind(b.dataset.k); if (f) kopiere(waText(f)); }, wafrueh(b) { S.wa.frueh = b.dataset.k; zeig(); [...document.querySelectorAll('[data-wa]')].pop()?.scrollIntoView({ block: 'center' }); },
+  wazurueck(b) { S.doc.update(d => W.vergiss(d, b.dataset.id)); const y = scrollY; zeig(); scrollTo(0, y); toast('Zurückgenommen'); },
   neuladen() { location.reload(); },
   async test() { LS.set(TEST, '1'); await oeffne(new LocalProvider(), true); },
 };
 FORM.weg = (w, f) => { const { id, d } = f.dataset, s = o().serien[id]; const m = schreibe(x => K.setze(x, 'ausnahmen', id + '|' + d, { weg: w.grund || 'abgesagt' }), { key: 'R:' + id, titel: s.name, text: `Am ${K.dKurz(d)} abgesagt${w.grund ? ': ' + w.grund : ''}.`, spiele: [s.spiel], datum: d }); zeig(); gespeichert(m); };
 function frage(t, x, k, fn) { dialog(`<h2>${esc(t)}</h2><p style="margin:0">${esc(x)}</p><div class="row"><button type="button" data-a="zu">Abbrechen</button><button type="button" class="danger" data-a="jafrage">${esc(k)}</button></div>`); AKT.jafrage = () => { zu(); fn(); }; }
 
-const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
+const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage', 'wabild', 'wakopier', 'wafrueh']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
 document.addEventListener('click', e => { if (e.target.closest('#wer')) return werBistDu(); const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a; if (!OHNE.has(a) && !braucheIch()) return; if (S.dirty && ZEICHNET.has(a)) return toast('Bitte zuerst deine Eingaben speichern.'); AKT[a]?.(b); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') zu(); });
 document.addEventListener('submit', e => { const f = e.target; if (!f.dataset.f) return; e.preventDefault(); if (!FREI.has(f.dataset.f) && !braucheIch()) return; FORM[f.dataset.f]?.(lies(f), f); });
 document.addEventListener('input', e => { const t = e.target; if (t.dataset.fi === 'text') { S.f.text = t.value; clearTimeout(S.tt); S.tt = setTimeout(() => { const p = t.selectionStart; zeig(); const n = $('[data-fi=text]'); if (n) { n.focus(); n.setSelectionRange(p, p); } }, 250); } else if (S.form && t.closest('form') && t.name && app.contains(t)) S.dirty = true;
-  if (t.closest('[data-f=uebernehmen]')) merkeWahl(t.closest('form')); });
+  if (t.closest('[data-f=uebernehmen]')) merkeWahl(t.closest('form'));
+  if ('watext' in t.dataset) { S.wa.text[t.dataset.k] = t.value; t.closest('[data-wa]').querySelector('[data-waauf]').href = W.waLink(t.value, waApp()); } });
 document.addEventListener('change', e => {
   const t = e.target, d = t.dataset;
   if (d.fi && d.fi !== 'text') { S.f[d.fi] = d.fi === 'wochen' ? +t.value : t.value; zeig(); }
@@ -349,6 +405,8 @@ document.addEventListener('change', e => {
     neuMit(w);
   }
   else if (t.name === 'art' || t.name === 'stand') monatFeld();
+  else if ('wawenige' in d) { const k = d.k, tx = S.wa.text[k]; S.wa.wenige[k] = t.checked; if (tx != null) S.wa.text[k] = W.mitWenige(tx, t.checked); const f = waFind(k), c = t.closest('[data-wa]'); if (f) { c.querySelector('textarea').value = waText(f); c.querySelector('[data-waauf]').href = W.waLink(waText(f), waApp()); } }
+  else if ('waknapp' in d) { if (!braucheIch()) return zeig(); S.doc.update(x => K.setze(x, 'einst', 'wa', { knapp: t.value.trim() })); toast('Gespeichert'); }
   else if (d.bildneu) bildNeu(d.bildneu, t.files[0]);
   else if (d.p || d.zust || d.sp0) {
     if (!braucheIch()) return zeig();
@@ -388,7 +446,8 @@ async function oeffne(p, test) {
     d.obj = K.leer(); K.startwerte(d.obj); if (test) beispiele(d.obj); d.dirty = true; await d.sync();
   }
   S.doc = d; if (!test && d.status === 'ok') { if (K.leute(structuredClone(d.obj), appLeute())) d.update(x => K.leute(x, appLeute())); }
-  if (K.liste(d.obj.log).some(l => l.t < Date.now() - 400 * 864e5)) d.update(x => K.aufraeumen(x));
+  if (K.liste(d.obj.log).some(l => l.t < Date.now() - 400 * 864e5)) d.update(x => K.aufraeumen(x)); if (K.liste(d.obj.wa).some(l => l.t < Date.now() - 400 * 864e5)) d.update(x => W.aufraeumenWa(x));
+  if (test) await waBeispiele(d, p);
   S.chg = d.chg + '|' + d.ver; d.on(stand); clearInterval(S.takt); S.takt = setInterval(() => { if (!document.hidden || S.doc.dirty) S.doc.sync(); }, 30000); zeig(true); if (!ich()) werBistDu();
 }
 // Mitarbeiterliste der Vorbestellungen: die App legt Kürzel und Namen dafür in diesem Browser ab (js/app.js, leuteMerken)
@@ -405,6 +464,25 @@ function beispiele(d) {
   K.setze(d, 'events', 'e-4', { ...b, name: 'Beispiel: Herstellerturnier', spiel: 'One Piece', datum: sa(48), beginn: '', geld: '', format: 'Constructed', anm: 'Nein', stand: K.RESERVIERT, zusage: 'Hersteller X', orte: K.orteFuer('Nein') });
   for (const x of ['homepage', 'webshop']) K.hake(d, K.eventTermin({ id: 'e-1', ...d.events['e-1'] }), x, 'p-a');
   K.setze(d, 'events', 'e-1', { beginn: '12:00' }); K.melde(d, { key: 'E:e-1', wer: 'p-b', titel: 'Beispiel: Liga-Cup, ' + K.dKurz(sa(20)), was: [{ k: 'beginn', alt: '11:00', neu: '12:00' }], spiele: ['Pokémon'], datum: sa(20) });
+}
+// Beispiele für WhatsApp: rund um den heutigen Tag, an einem neuen Tag frisch gesetzt. Links und Bestände sind erfunden
+async function waBeispiele(doc, p) {
+  const t = K.heute(), nr = { 90001: 14, 90002: 3, 90003: 0, 90004: 22 }, link = (n, i) => `https://shop.hivegames.at/shop/beispiel-${n}-${i}`; S.wa.rest = nr;
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 1080; c.height = 1350; g.fillStyle = '#23262b'; g.fillRect(0, 0, 1080, 1350); g.fillStyle = '#e8e6e1'; g.textAlign = 'center'; g.font = '700 100px sans-serif'; g.fillText('Summoner', 540, 580); g.fillText('Skirmish', 540, 700); g.font = '400 48px sans-serif'; g.fillText('Beispielbild', 540, 810);
+  const bild = `${BILDER}/beispiel.png`; await p.writeBin(bild, await new Promise(r => c.toBlob(r, 'image/png')));
+  if (doc.obj.einst?.probe?.tag === t && !doc.obj.einst.probe.deleted) return;
+  const b = { einlass: '', preise: '', max: '', info: '', hp: '', bis: '', ticket: '', anm: 'Webshop', stand: 'Fixiert', orte: [] };
+  doc.update(d => {
+    for (const r of K.liste(d.wa)) if (r.id.startsWith('E:wa-')) K.loesche(d, 'wa', r.id);
+    K.setze(d, 'events', 'wa-1', { ...b, name: 'Magic Prerelease', spiel: 'Magic: The Gathering', datum: K.plus(t, 1), beginn: '18:30', geld: '35', format: 'Sealed', ticket: link('prerelease', 90002) });
+    K.setze(d, 'events', 'wa-2', { ...b, name: 'Riftbound Summoner Skirmish', spiel: 'Riftbound', datum: K.plus(t, 6), einlass: '12:00', beginn: '12:30', geld: '15', format: 'Constructed', ticket: link('skirmish', 90001), bild_post: { pfad: bild, w: 1080, h: 1350, zu: { name: 'Riftbound Summoner Skirmish', datum: K.plus(t, 6), beginn: '12:30', geld: '15' } } });
+    K.setze(d, 'events', 'wa-3', { ...b, name: 'Pokémon Liga-Cup', spiel: 'Pokémon', datum: K.plus(t, 5), beginn: '11:00', geld: '15', format: 'Standard', ticket: link('liga-cup', 90003) });
+    K.setze(d, 'events', 'wa-4', { ...b, name: 'Yu-Gi-Oh! Premiere Event', spiel: 'Yu-Gi-Oh!', datum: K.plus(t, 4), beginn: '13:30', geld: '25', format: 'Sealed', ticket: link('premiere', 90004) });
+    W.merke(d, { key: 'E:wa-4', stufe: 'woche', t: W.finde(d, 'E:wa-4') }, 'p-a'); K.setze(d, 'wa', 'E:wa-4~woche', { t: Date.now() - 2 * 864e5 }); K.setze(d, 'events', 'wa-4', { beginn: '14:00' });
+    K.setze(d, 'events', 'wa-5', { ...b, name: 'Commander Party', spiel: 'Magic: The Gathering', datum: K.plus(t, 16), beginn: '18:00', geld: '0', format: 'Commander', anm: 'Nein' });
+    for (const [i, n] of [['sp-0', 'Pokémon Community'], ['sp-1', 'Yu-Gi-Oh! Community'], ['sp-2', 'Magic Community'], ['sp-4', 'Riftbound Community']]) if (d.spiele[i] && !d.spiele[i].wa) K.setze(d, 'spiele', i, { wa: n });
+    K.setze(d, 'einst', 'probe', { tag: t });
+  });
 }
 // Zugang der Vorbestellungen auf diesem Gerät (wird hier nur gelesen, verbinden und trennen geht nur in der App)
 const appZugang = () => { try { return JSON.parse(LS.get('vb.cred') || 'null'); } catch { return null; } };

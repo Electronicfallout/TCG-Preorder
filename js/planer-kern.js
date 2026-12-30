@@ -6,9 +6,10 @@
 //   stufen    "<serie>|<ab>": Werte einer Serie ab einem Stichtag
 //   ausnahmen "<serie>|<datum>": ein einzelner Termin ist abgesagt (weg) oder anders
 //   vorlagen  Vorlagen für einzelne Events    personen  { name, mail, immer }    spiele  { name, zust:[person], soft, vorlauf }
+//   wa, einst WhatsApp-Erinnerungen, siehe planer-wa.js
 //   zu        "<datum>": { grund } Schließtage     haken  "<termin>~<ort>": { snap, von, t }     log
 
-export const FELDER = { name: 'Name', spiel: 'Spiel', datum: 'Datum', bis: 'Zeitraum bis', beginn: 'Beginn', einlass: 'Einlass', geld: 'Startgeld', format: 'Format', preise: 'Preise', anm: 'Voranmeldung', max: 'Teilnehmer max.', stand: 'Stand', zusage: 'Zusage von', info: 'Hinweis' };
+export const FELDER = { name: 'Name', spiel: 'Spiel', datum: 'Datum', bis: 'Zeitraum bis', beginn: 'Beginn', einlass: 'Einlass', geld: 'Startgeld', format: 'Format', preise: 'Preise', anm: 'Voranmeldung', max: 'Teilnehmer max.', stand: 'Stand', zusage: 'Zusage von', info: 'Hinweis', ticket: 'Ticket-Link' };
 export const TERMINFELDER = ['beginn', 'einlass', 'geld', 'format', 'preise', 'anm', 'max'];
 // Reserviert: Der Tag ist fix, aber der Hersteller hat noch nicht zugesagt (Tommy, 28.12.2026). Hält den Tag frei, ist noch nirgends einzutragen und erinnert ans Nachfragen
 export const RESERVIERT = 'Reserviert, wartet auf Zusage', FRAGTAGE = 14;
@@ -25,7 +26,7 @@ const ORTFELDER = {
   fbv: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand', 'info'],
   social: ['name', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'format', 'preise', 'stand'],
 };
-export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log', 'raus'];
+export const COLL = ['events', 'serien', 'stufen', 'ausnahmen', 'vorlagen', 'personen', 'spiele', 'zu', 'haken', 'log', 'raus', 'wa', 'einst'];
 export const leer = () => ({ meta: { version: 1, updatedAt: Date.now() }, ...Object.fromEntries(COLL.map(c => [c, {}])) });
 export const neueId = p => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -92,7 +93,7 @@ export function serieAb(o, sid, ab, werte) {
 }
 
 // ---------- Alle Termine eines Zeitraums
-export const eventTermin = e => ({ einlass: '', geld: '', format: '', preise: '', anm: 'Nein', max: '', info: '', beginn: '', bis: '', hp: '', orte: [], ...e, key: 'E:' + e.id, art: 'event', eid: e.id });
+export const eventTermin = e => ({ einlass: '', geld: '', format: '', preise: '', anm: 'Nein', max: '', info: '', beginn: '', bis: '', hp: '', ticket: '', orte: [], ...e, key: 'E:' + e.id, art: 'event', eid: e.id });
 // Nur ein Zeitraum statt eines fixen Datums (Tommy, 28.12.2026, Anlass One Piece Nike): datum = frühester, bis = spätester Tag.
 // Solche Events stehen gesondert, gelten nirgends als fehlend und erinnern daran, das Datum festzulegen.
 export const terminOffen = t => t.art !== 'serie' && t.art !== 'reihe' && istDatum(t.bis) && t.bis > t.datum;

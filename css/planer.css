@@ -47,3 +47,8 @@ nav a{white-space:nowrap}
 .pl-zu>div{display:grid;grid-template-columns:120px 1fr auto;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .pl-zu>div:last-child{border-bottom:0}
 .pl-zu span{overflow-wrap:anywhere;min-width:0}
+/* WhatsApp-Erinnerungen (30.12.2026) */
+.pl-wa2{display:grid;gap:16px}.pl-wa2.mit{grid-template-columns:minmax(0,1fr) 150px}.pl-wa textarea{width:100%;font-weight:400;font-size:15px;line-height:1.5;color:var(--fg);resize:vertical;field-sizing:content;min-height:120px}
+.pl-wa{max-width:860px}.pl-wa h2 a{color:inherit!important}.pl-wa .btn{text-decoration:none}.pl-wa a.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}.pl-wah{display:flex;gap:8px;align-items:center;min-height:32px}
+.pl-wad{grid-template-columns:90px minmax(0,1fr) auto;padding:10px 14px;align-items:center}
+@media(max-width:640px){.pl-wa2.mit{grid-template-columns:minmax(0,1fr)}.pl-wad{grid-template-columns:72px minmax(0,1fr) auto}}
