@@ -36,3 +36,7 @@ test('Suche bei neuen Artikeln: SS-Code mit und ohne Bindestrich, EAN, Name', ()
   for (const q of ['', '48-30', '4830', '48', '48-30 de', '501192100', 'raider space']) assert.equal(K.gwFind(q, r), true, q);
   for (const q of ['8-30', '48-31', '483 1', '0111', 'rhino']) assert.equal(K.gwFind(q, r), false, q);
 });
+test('Farben: geänderter Packungs-Barcode ist keine Meldung', () => {
+  const D = K.gwDiff([z('21-01', 'Base', '9918', 'P1', 'BS:F', 6)], [z('21-01', 'Base', '9919', 'P1', 'BS:F', 6)], on);
+  assert.equal(D.num.length, 0);
+});
