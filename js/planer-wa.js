@@ -9,13 +9,13 @@ export const WENIGE = 'Nur noch wenige Tickets verfügbar!';
 const MON = ['Jänner', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 export const dLang = s => `${WTL[wtag(s)]}, ${+s.slice(8)}. ${MON[+s.slice(5, 7) - 1]}`;
 const SNAP = ['name', 'spiel', 'datum', 'bis', 'beginn', 'einlass', 'geld', 'stand', 'ticket'];
-const schnapp = t => Object.fromEntries(SNAP.map(k => [k, t[k] ?? '']));
+export const schnapp = t => Object.fromEntries(SNAP.map(k => [k, t[k] ?? '']));
 const tagVon = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const grenze = o => { const n = o.einst?.wa?.knapp; return n === '' || n == null || !(+n >= 0) ? KNAPP0 : +n; };
 
 // Nur https-Links. Die Zahl am Ende der Shop-Adresse ist die Artikelnummer in Etron, darüber lässt sich der Bestand lesen
 export const istLink = s => /^https:\/\/[^\s/]+\.[^\s]+$/i.test(s || '');
-export const ticketNr = s => { const m = istLink(s) && String(s).match(/^https:\/\/shop\.hivegames\.at\/(?:[a-z]{2}(?:_[A-Z]{2})?\/)?shop\/(?:[^?#]*[-/])?(\d+)\/?(?:[?#].*)?$/i); return m ? +m[1] : 0; };
+export const ticketNr = s => { const m = istLink(s) && String(s).match(/^https:\/\/shop\.hivegames\.at\/(?:[a-z]{2}(?:_[A-Z]{2})?\/)?shop\/(?:product\/)?(?:[^?#/]*-)?(\d+)\/?(?:[?#].*)?$/i); return m ? +m[1] : 0; };
 
 // Einzelne Events und monatliche Serien, wöchentliche Turniere nie
 const kommtVor = (o, t) => t.art === 'event' || o.serien?.[t.sid]?.art === 'monat';
@@ -31,7 +31,7 @@ const AEND = ['name', 'datum', 'beginn', 'einlass', 'geld'];
 const verschoben = t => aktiv(t) && (t.stand !== 'Fixiert' || terminOffen(t));
 function korrektur(o, key, l, tag) {
   const r = letzter(l); if (!r?.snap) return null; const alt = r.snap;
-  const da = finde(o, key), t = da || { ...alt, key, art: key[0] === 'E' ? 'event' : 'serie', stand: 'Abgesagt' };
+  const da = finde(o, key); if (da && !kommtVor(o, da)) return null; const t = da || { ...alt, key, art: key[0] === 'E' ? 'event' : 'serie', stand: 'Abgesagt' };
   if (alt.datum < tag && !(aktiv(t) && t.datum >= tag)) return null; // vorbei
   if (!aktiv(t)) return alt.stand === 'Abgesagt' ? null : { t, alt, was: 'weg' };
   if (verschoben(t)) return verschoben(alt) || alt.stand === 'Abgesagt' ? null : { t, alt, was: 'offen' };
@@ -76,6 +76,7 @@ export function nachricht(f, tag, tick = {}) {
     return block([fett(vor + t.name), ...wann], stufe === 'tag' ? [] : [geldZeile(t.geld), t.format && 'Format: ' + t.format, t.preise && 'Preise: ' + t.preise], ticketZeilen(t, tick), gruss);
   }
   if (f.was === 'weg') return block([fett('Abgesagt: ' + alt.name)], [`Das Event am ${dLang(alt.datum)} findet leider nicht statt.`, istLink(t.ticket || alt.ticket) && 'Wer schon ein Ticket hat, meldet sich bitte bei uns.']);
+  if (f.was === 'offen' && !terminOffen(t) && t.datum === alt.datum) return block([fett('Noch nicht fix: ' + alt.name)], [`Das Event am ${dLang(alt.datum)} ist doch noch nicht bestätigt.`, 'Sobald es fix ist, geben wir es hier bekannt.']);
   if (f.was === 'offen') return block([fett('Verschoben: ' + alt.name)], [`Das Event am ${dLang(alt.datum)} findet nicht an diesem Tag statt.`, 'Den neuen Termin geben wir hier bekannt.']);
   if (f.was === 'wieder') return block([fett('Neuer Stand: ' + t.name)], ['Das Event findet statt:', ...wann], ticketZeilen(t, tick), gruss);
   const statt = { name: () => `Neuer Name, bisher: ${alt.name}`, datum: () => `Neues Datum: ${dLang(t.datum)} (statt ${dLang(alt.datum)})`, geld: () => geldZeile(t.geld) && `Neu: ${geldZeile(t.geld)}${geldZeile(alt.geld) ? ` (statt ${+alt.geld ? euro(alt.geld) : 'gratis'})` : ''}` };

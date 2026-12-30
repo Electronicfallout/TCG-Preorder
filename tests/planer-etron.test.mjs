@@ -16,5 +16,6 @@ test('Fehler wird gemeldet, ohne Zugang und ohne Erweiterung klar gesagt', async
   await assert.rejects(freieTickets({ read: async () => null }, [1], { senden: etron([]).s }), e => e.ohne); await assert.rejects(freieTickets(prov, [1]), e => e.ohne && /Erweiterung/.test(e.message));
 });
 test('unklare Zahlen fehlen: Dienstleistung, Weiterverkauf ohne Bestand', () => {
-  assert.deepEqual(zaehle([P(1, 0, { detailed_type: 'service' }), P(2, 0, { allow_out_of_stock_order: true }), P(3, 4, { allow_out_of_stock_order: true }), P(4, 2), P(4, 3), P(5, -2)]), { 3: 4, 4: 5, 5: 0 });
+  assert.deepEqual(zaehle([P(1, 0, { detailed_type: 'service' }), P(2, 0, { allow_out_of_stock_order: true }), P(3, 4, { allow_out_of_stock_order: true }), P(4, 2), P(4, 3), P(5, -2), P(6, 1, { allow_out_of_stock_order: undefined })]), { 3: 4, 4: 5, 5: 0 });
+  const a = P(7, 0, { allow_out_of_stock_order: true }); assert.deepEqual(zaehle([a, P(7, 3)]), { 7: 3 }); assert.deepEqual(zaehle([P(7, 3), a]), { 7: 3 });
 });

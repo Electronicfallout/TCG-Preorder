@@ -11,7 +11,7 @@ import { APP_VERSION } from './version.js';
 const DATEI = 'event-planer.json', BILDER = 'event-bilder', TEST = 'ep.test', ICH = 'ep.ich';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie', wa: { text: {}, wenige: {}, rest: {}, frueh: '', stand: 0, fehler: '', laedt: false } };
+const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie', wa: { text: {}, gen: {}, gez: {}, offen: {}, wenige: {}, rest: {}, frueh: '', stand: 0, fehler: '', laedt: false } };
 const o = () => S.doc.obj;
 // Wer sitzt hier? Zuerst gilt, wer in den Vorbestellungen angemeldet ist (vb.staff im Fenster, vb.keep mit PIN). Hier gewählt wird nur für dieses Fenster,
 // und nur solange sich in der App niemand anderer anmeldet. An der Anmeldung der App ändert der Planer nichts, sonst ginge die PIN zu umgehen.
@@ -172,6 +172,8 @@ const STUFE = { woche: 'Ankündigung', tag: 'Erinnerung', korr: 'Korrektur', fru
 const waId = f => f.key + '~' + f.stufe, dTag = d => K.dKurz(d).replace(/\.\d{4}$/, '.');
 function waListe() {
   const l = W.faellig(o(), K.heute()), k = S.wa.frueh; if (k && !l.some(f => f.key === k)) { const t = W.finde(o(), k); if (t && K.aktiv(t) && t.stand === 'Fixiert' && t.datum >= K.heute()) l.push({ key: k, stufe: 'frueh', t }); else S.wa.frueh = ''; }
+  // In WhatsApp geöffnet, aber noch nicht abgehakt, und inzwischen gilt das Event nicht mehr: stehen lassen, sonst fehlt nach dem Verschicken die Korrektur
+  for (const [id, f] of Object.entries(S.wa.offen)) if (!l.some(x => x.key === f.key)) { if (f.t.datum < K.heute() || o().wa?.[id]?.t > f.um) delete S.wa.offen[id]; else l.push({ ...f, ueberholt: true }); }
   return S.f.spiel ? l.filter(f => f.t.spiel === S.f.spiel) : l;
 }
 // Zahl der freien Tickets laut Etron, null = nicht bekannt (dann Haken von Hand). Im Testmodus erfundene Zahlen
@@ -190,18 +192,25 @@ function waStatusText() {
 const waStatus = () => { const e = $('#wa-stand'); if (e) e.innerHTML = waStatusText(); };
 const waRest = t => S.wa.rest[W.ticketNr(t.ticket)] ?? null;
 const waWenige = f => { const n = waRest(f.t); return S.wa.wenige[waId(f)] ?? (n != null && n > 0 && n <= W.grenze(o())); };
-const waText = f => S.wa.text[waId(f)] ?? W.nachricht(f, K.heute(), { rest: waRest(f.t), knapp: waWenige(f) });
+const waNeu = f => W.nachricht(f, K.heute(), { rest: waRest(f.t), knapp: waWenige(f) });
+// Ein von Hand geänderter Text gilt nur, solange sich die Angaben dahinter nicht ändern
+const waText = f => { if (f.ueberholt) return f.text; const e = S.wa.text[waId(f)]; return e && e.basis === waNeu(f) ? e.v : waNeu(f); };
+const waAnders = (a, b) => JSON.stringify(W.schnapp(a)) !== JSON.stringify(W.schnapp(b));
+// Merken, was beim Öffnen oder Kopieren wirklich dastand: Ändert ein Kollege danach etwas, braucht es eine Korrektur
+function waRaus(id, text) { const f = S.wa.gez[id]; if (f) S.wa.offen[id] = { ...f, text, um: Date.now() }; }
 const waApp = () => S.prov.kind === 'dropbox' && !HANDY && (LS.get('vb.wamode3') || 'app') === 'app';
 const waZiel = t => t.art === 'event' ? '#event-' + t.eid : `#serie-${t.sid}|${t.datum}`;
 function waKarte(f) {
-  const { t } = f, id = waId(f), e = t.art === 'event' ? o().events[t.eid] : null, tick = f.stufe !== 'korr' || !['weg', 'offen'].includes(f.was), n = tick ? waRest(t) : null, gr = K.liste(o().spiele).find(s => s.name === t.spiel)?.wa, da = !!e && !e.deleted;
+  const id = waId(f), verworfen = !f.ueberholt && S.wa.text[id] && S.wa.text[id].basis !== waNeu(f); if (verworfen) delete S.wa.text[id]; S.wa.gez[id] = f; S.wa.gen[id] = f.ueberholt ? f.text : waNeu(f);
+  const { t } = f, anders = f.ueberholt || (S.wa.offen[id] && waAnders(S.wa.offen[id].t, t)), e = t.art === 'event' ? o().events[t.eid] : null, tick = f.stufe !== 'korr' || !['weg', 'offen'].includes(f.was), n = tick ? waRest(t) : null, gr = K.liste(o().spiele).find(s => s.name === t.spiel)?.wa, da = !!e && !e.deleted;
   const wo = t.datum === K.heute() ? 'heute' : t.datum === K.plus(K.heute(), 1) ? 'morgen' : 'am ' + dTag(t.datum), bild = da && f.stufe !== 'korr' && ['bild_post', 'bild_story', 'bild_hp'].map(k => e[k]).find(Boolean), zuTag = o().zu?.[t.datum], knopf = `data-k="${esc(id)}"`;
   return `<section class="panel pl-wa" data-wa="${esc(id)}"><div class="row spread"><h2>${da || t.art === 'serie' ? `<a href="${esc(waZiel(t))}">${esc(t.name)}</a>` : esc(t.name)}</h2><span class="pl-r">${pill(STUFE[f.stufe], f.stufe === 'korr' ? 'bad' : 'neutral')}</span></div>
   <p class="muted" style="margin:0">${esc(t.spiel)}, ${wo}${n == null ? '' : n > 0 ? `, noch ${n} ${n === 1 ? 'Ticket' : 'Tickets'} frei` : ', ausverkauft'}</p>
+  ${anders ? '<div class="note bad">Das Event wurde geändert, nachdem du WhatsApp geöffnet oder den Text kopiert hast. Hast du die alte Nachricht schon verschickt? Dann hake sie ab, danach kommt die Korrektur.</div>' : ''}${verworfen ? '<div class="note">Die Angaben haben sich geändert, deshalb wurde der Text neu erstellt. Deine Änderungen am Text bitte noch einmal machen.</div>' : ''}
   ${K.aktiv(t) && zuTag && !zuTag.deleted ? `<div class="note bad">An diesem Tag ist geschlossen (${esc(zuTag.grund || 'Schließtag')}). Bitte zuerst das Event prüfen.</div>` : ''}
   ${tick && da && t.anm === 'Webshop' && !W.istLink(t.ticket) ? `<div class="note">Der Ticket-Link fehlt noch. <a href="${esc(waZiel(t))}">Beim Event eintragen</a></div>` : ''}
   <div class="pl-wa2${bild ? ' mit' : ''}"><label class="pl-lab">Nachricht<textarea rows="${Math.min(14, waText(f).split('\n').length + 1)}" data-watext ${knopf}>${esc(waText(f))}</textarea></label>${bild ? `<div class="pl-bild"><img alt="Bild zum Event" data-bild="${esc(bild.pfad)}"><button type="button" class="sm" data-a="wabild" data-p="${esc(bild.pfad)}">Bild kopieren</button></div>` : ''}</div>
-  ${tick && (t.ticket || t.anm === 'Webshop') && !(n != null && n <= 0) ? `<label class="pl-wah"><input type="checkbox" data-wawenige ${knopf}${waWenige(f) ? ' checked' : ''}>Satz „${W.WENIGE}“</label>` : ''}
+  ${!f.ueberholt && tick && (t.ticket || t.anm === 'Webshop') && !(n != null && n <= 0) ? `<label class="pl-wah"><input type="checkbox" data-wawenige ${knopf}${waWenige(f) ? ' checked' : ''}>Satz „${W.WENIGE}“</label>` : ''}
   <p style="margin:0"><span class="muted">Gruppen:</span> ${gr ? `<b>${esc(gr)}</b>` : `noch nicht hinterlegt, <a href="#einstellungen">in den Einstellungen eintragen</a>`}</p>
   <div class="row"><a class="btn pri" data-waauf href="${esc(W.waLink(waText(f), waApp()))}"${waApp() ? '' : ' target="_blank" rel="noopener"'}>WhatsApp öffnen</a><button type="button" data-a="waok" ${knopf}>Verschickt, abhaken</button><button type="button" data-a="wakopier" ${knopf}>Text kopieren</button><button type="button" data-a="waaus" ${knopf}>${f.stufe === 'frueh' ? 'Doch nicht' : 'Auslassen'}</button></div></section>`;
 }
@@ -222,7 +231,8 @@ function waBox(t) {
 const waFind = id => waListe().find(f => waId(f) === id);
 function waFertig(b, weg) {
   const f = waFind(b.dataset.k); if (!f) return zeig(); if (weg && f.stufe === 'frueh') { S.wa.frueh = ''; return zeig(); }
-  S.doc.update(d => W.merke(d, f, ich(), weg)); delete S.wa.text[b.dataset.k]; delete S.wa.wenige[b.dataset.k]; if (S.wa.frueh === f.key) S.wa.frueh = ''; const y = scrollY; zeig(); scrollTo(0, y); toast(weg ? 'Ausgelassen' : 'Abgehakt');
+  const raus = S.wa.offen[b.dataset.k]; if (weg && f.ueberholt) { delete S.wa.offen[b.dataset.k]; return zeig(); }
+  S.doc.update(d => W.merke(d, raus && !weg ? { ...f, t: raus.t } : f, ich(), weg)); delete S.wa.offen[b.dataset.k]; delete S.wa.text[b.dataset.k]; delete S.wa.wenige[b.dataset.k]; if (S.wa.frueh === f.key) S.wa.frueh = ''; const y = scrollY; zeig(); scrollTo(0, y); toast(weg ? 'Ausgelassen' : 'Abgehakt');
 }
 async function waBild(p) {
   try {
@@ -397,7 +407,7 @@ const AKT = {
   sichern() { const u = URL.createObjectURL(new Blob([JSON.stringify(o(), null, 1)], { type: 'application/json' })); Object.assign(document.createElement('a'), { href: u, download: `event-planer-${K.heute()}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
   trennen() { frage('Testmodus beenden?', 'Die Beispieldaten in diesem Browser werden gelöscht.', 'Beenden', () => { for (const k of [TEST, ICH, 'vb.file:' + DATEI]) LS.del(k); S.doc = null; clearInterval(S.takt); location.hash = ''; location.reload(); }); },
   walies() { waLies(true); }, waok(b) { waFertig(b); }, waaus(b) { waFertig(b, true); }, wabild(b) { waBild(b.dataset.p); },
-  wakopier(b) { const f = waFind(b.dataset.k); if (f) kopiere(waText(f)); }, wafrueh(b) { S.wa.frueh = b.dataset.k; zeig(); [...document.querySelectorAll('[data-wa]')].pop()?.scrollIntoView({ block: 'center' }); },
+  wakopier(b) { const x = b.closest('[data-wa]').querySelector('textarea').value; waRaus(b.dataset.k, x); kopiere(x); }, wafrueh(b) { S.wa.frueh = b.dataset.k; zeig(); [...document.querySelectorAll('[data-wa]')].pop()?.scrollIntoView({ block: 'center' }); },
   wazurueck(b) { S.doc.update(d => W.vergiss(d, b.dataset.id)); const y = scrollY; zeig(); scrollTo(0, y); toast('Zurückgenommen'); },
   neuladen() { location.reload(); },
   async test() { LS.set(TEST, '1'); await oeffne(new LocalProvider(), true); },
@@ -406,12 +416,14 @@ FORM.weg = (w, f) => { const { id, d } = f.dataset, s = o().serien[id]; const m 
 function frage(t, x, k, fn) { dialog(`<h2>${esc(t)}</h2><p style="margin:0">${esc(x)}</p><div class="row"><button type="button" data-a="zu">Abbrechen</button><button type="button" class="danger" data-a="jafrage">${esc(k)}</button></div>`); AKT.jafrage = () => { zu(); fn(); }; }
 
 const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage', 'wabild', 'wakopier', 'wafrueh', 'walies']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
+// auch Mittelklick zählt als Öffnen
+for (const n of ['click', 'auxclick']) document.addEventListener(n, e => { const a = e.target.closest?.('[data-waauf]'), c = a?.closest('[data-wa]'); if (c) waRaus(c.dataset.wa, c.querySelector('textarea').value); });
 document.addEventListener('click', e => { if (e.target.closest('#wer')) return werBistDu(); const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a; if (!OHNE.has(a) && !braucheIch()) return; if (S.dirty && ZEICHNET.has(a)) return toast('Bitte zuerst deine Eingaben speichern.'); AKT[a]?.(b); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') zu(); });
 document.addEventListener('submit', e => { const f = e.target; if (!f.dataset.f) return; e.preventDefault(); if (!FREI.has(f.dataset.f) && !braucheIch()) return; FORM[f.dataset.f]?.(lies(f), f); });
 document.addEventListener('input', e => { const t = e.target; if (t.dataset.fi === 'text') { S.f.text = t.value; clearTimeout(S.tt); S.tt = setTimeout(() => { const p = t.selectionStart; zeig(); const n = $('[data-fi=text]'); if (n) { n.focus(); n.setSelectionRange(p, p); } }, 250); } else if (S.form && t.closest('form') && t.name && app.contains(t)) S.dirty = true;
   if (t.closest('[data-f=uebernehmen]')) merkeWahl(t.closest('form'));
-  if ('watext' in t.dataset) { S.wa.text[t.dataset.k] = t.value; t.closest('[data-wa]').querySelector('[data-waauf]').href = W.waLink(t.value, waApp()); } });
+  if ('watext' in t.dataset) { S.wa.text[t.dataset.k] = { v: t.value, basis: S.wa.gen[t.dataset.k] }; t.closest('[data-wa]').querySelector('[data-waauf]').href = W.waLink(t.value, waApp()); } });
 document.addEventListener('change', e => {
   const t = e.target, d = t.dataset;
   if (d.fi && d.fi !== 'text') { S.f[d.fi] = d.fi === 'wochen' ? +t.value : t.value; zeig(); }
@@ -420,7 +432,7 @@ document.addEventListener('change', e => {
     neuMit(w);
   }
   else if (t.name === 'art' || t.name === 'stand') monatFeld();
-  else if ('wawenige' in d) { const k = d.k, tx = S.wa.text[k]; S.wa.wenige[k] = t.checked; if (tx != null) S.wa.text[k] = W.mitWenige(tx, t.checked); const f = waFind(k), c = t.closest('[data-wa]'); if (f) { c.querySelector('textarea').value = waText(f); c.querySelector('[data-waauf]').href = W.waLink(waText(f), waApp()); } }
+  else if ('wawenige' in d) { const k = d.k, tx = S.wa.text[k]; S.wa.wenige[k] = t.checked; const f = waFind(k); if (tx && f) S.wa.text[k] = { v: W.mitWenige(tx.v, t.checked), basis: waNeu(f) }; if (f) S.wa.gen[k] = waNeu(f); const c = t.closest('[data-wa]'); if (f) { c.querySelector('textarea').value = waText(f); c.querySelector('[data-waauf]').href = W.waLink(waText(f), waApp()); } }
   else if ('waknapp' in d) { if (!braucheIch()) return zeig(); S.doc.update(x => K.setze(x, 'einst', 'wa', { knapp: t.value.trim() })); toast('Gespeichert'); }
   else if (d.bildneu) bildNeu(d.bildneu, t.files[0]);
   else if (d.p || d.zust || d.sp0) {

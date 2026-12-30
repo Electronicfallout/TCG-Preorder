@@ -30,7 +30,7 @@ test('Änderung nach dem Verschicken: Korrektur, danach Ruhe', () => {
   o.wa['E:e~woche'].t -= 1000; W.merke(o, f, 'p'); assert.deepEqual(st(o), []);
 });
 test('Absage, Löschen und Verschieben nach dem Verschicken', () => {
-  for (const [fn, re] of [[o => K.setze(o, 'events', 'e', { stand: 'Abgesagt' }), /Abgesagt: Skirmish/], [o => K.loesche(o, 'events', 'e'), /Abgesagt: Skirmish/], [o => K.setze(o, 'events', 'e', { stand: 'Platzhalter' }), /Verschoben: Skirmish/]]) {
+  for (const [fn, re] of [[o => K.setze(o, 'events', 'e', { stand: 'Abgesagt' }), /Abgesagt: Skirmish/], [o => K.loesche(o, 'events', 'e'), /Abgesagt: Skirmish/], [o => K.setze(o, 'events', 'e', { stand: 'Platzhalter' }), /Noch nicht fix: Skirmish/]]) {
     const o = neu(); W.merke(o, W.faellig(o, T)[0], 'p'); fn(o); const l = W.faellig(o, T); assert.equal(l.length, 1); assert.match(W.nachricht(l[0], T), re);
     o.wa['E:e~woche'].t -= 1000; W.merke(o, l[0], 'p'); assert.deepEqual(st(o), []);
   }
@@ -47,6 +47,11 @@ test('Text: Ticket-Link, wenige, ausverkauft', () => {
   assert.equal(W.mitWenige(W.mitWenige(n(), true), false), n()); assert.equal(W.mitWenige(n(), true), n({ knapp: true }));
 });
 test('Artikelnummer aus dem Shop-Link, Grenze einstellbar', () => {
-  assert.equal(W.ticketNr('https://shop.hivegames.at/shop/p0044471-riftbound-9-janner-2027-49290?category=214'), 49290); assert.equal(W.ticketNr('https://example.org/x-1'), 0); assert.equal(W.istLink('javascript:alert(1)'), false);
+  assert.equal(W.ticketNr('https://shop.hivegames.at/shop/p0044471-riftbound-9-janner-2027-49290?category=214'), 49290); for (const u of ['https://example.org/x-1', 'https://shop.hivegames.at/shop/category/tickets-5', 'https://shop.hivegames.at/shop/category/tickets-5/page/2', 'https://shop.hivegames.at/shop/page/2']) assert.equal(W.ticketNr(u), 0); assert.equal(W.istLink('javascript:alert(1)'), false);
   assert.equal(W.grenze({}), 5); assert.equal(W.grenze({ einst: { wa: { knapp: '10' } } }), 10); assert.equal(W.grenze({ einst: { wa: { knapp: '0' } } }), 0);
+});
+test('Noch nicht bestätigt am selben Tag ist nicht „verschoben“, wöchentlich gewordene Serie schweigt', () => {
+  const o = neu(); W.merke(o, W.faellig(o, T)[0], 'p'); K.setze(o, 'events', 'e', { stand: 'Noch nicht genehmigt' }); assert.match(W.nachricht(W.faellig(o, T)[0], T), /Noch nicht fix/);
+  K.setze(o, 'events', 'e', { bis: P(20) }); assert.match(W.nachricht(W.faellig(o, T)[0], T), /Verschoben/);
+  const d = P(5), q = K.leer(); K.setze(q, 'serien', 'm', { name: 'M', spiel: 'Pokémon', art: 'woche', tag: K.wtag(d), von: T, bis: '', beginn: '12:00', orte: [] }); K.setze(q, 'wa', `S:m|${d}~woche`, { snap: { name: 'M', datum: d, stand: 'Fixiert', beginn: '11:00' }, t: Date.now() }); assert.deepEqual(st(q), []);
 });

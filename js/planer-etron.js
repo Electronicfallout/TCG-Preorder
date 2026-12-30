@@ -32,7 +32,11 @@ export async function freieTickets(prov, nummern, { senden = extSenden, pause = 
 }
 // Nur Lagerartikel haben eine echte Zahl. Darf ohne Bestand weiterverkauft werden, wäre „ausverkauft“ falsch
 export function zaehle(l) {
-  const m = {}, unklar = new Set();
-  for (const p of l) { const t = Array.isArray(p.product_tmpl_id) ? p.product_tmpl_id[0] : p.product_tmpl_id; if (!t) continue; if (p.detailed_type !== 'product' || typeof p.free_qty !== 'number') { unklar.add(t); continue; } m[t] = (m[t] || 0) + Math.max(0, Math.floor(p.free_qty)); if (p.allow_out_of_stock_order) m[t] = m[t] || -1; }
-  for (const t of Object.keys(m)) if (unklar.has(+t) || m[t] < 0) delete m[t]; return m;
+  const m = {}, unklar = new Set(), weiter = new Set();
+  for (const p of l) {
+    const t = Array.isArray(p.product_tmpl_id) ? p.product_tmpl_id[0] : p.product_tmpl_id; if (!t) continue;
+    if (p.detailed_type !== 'product' || typeof p.free_qty !== 'number' || typeof p.allow_out_of_stock_order !== 'boolean') { unklar.add(t); continue; }
+    if (p.allow_out_of_stock_order) weiter.add(t); m[t] = (m[t] || 0) + Math.max(0, Math.floor(p.free_qty));
+  }
+  for (const t of Object.keys(m)) if (unklar.has(+t) || (!m[t] && weiter.has(+t))) delete m[t]; return m;
 }
