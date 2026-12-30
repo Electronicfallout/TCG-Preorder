@@ -3317,6 +3317,8 @@ async function boot(){
   S.provider = cred.kind === "disk" ? new DiskProvider() : cred.kind === "dropbox" ? new DropboxProvider(cred) : new LocalProvider();
   addEventListener("error", e => dlog("ERROR", `${e.message} (${(e.filename||"").split("/").pop()}:${e.lineno})`));
   addEventListener("unhandledrejection", e => dlog("ERROR", "Unbehandelt: " + (e.reason?.message || e.reason)));
+  // vb-v403: Was die Quellenliste in index.html nicht erlaubt, steht im Protokoll (je Adresse einmal; "eval" ist nur eine Probe der PDF-Bibliothek)
+  const cspSeen = new Set(); document.addEventListener("securitypolicyviolation", e => { const u = String(e.blockedURI || "").split("?")[0].slice(0, 200), k = e.effectiveDirective + " " + u; if (u === "eval" || cspSeen.has(k) || cspSeen.size > 30) return; cspSeen.add(k); dlog("WARN", `Nicht erlaubte Quelle blockiert: ${k}`); });
   dlog("INFO", `Fenster geöffnet, Version ${APP_VERSION}, ${S.desktop ? "Programm" : "Web"}, Kürzel ${staff() || "-"}`);
   if (!S.desktop) extCheck().then(v => { if (v) { dlog("INFO", "etron-Erweiterung aktiv " + v); if (S.loaded?.p) render(); } });
   if (S.desktop) { document.title = "TCG Vorbestellungen";
