@@ -39,7 +39,8 @@ export const ANLEITUNG = [
     <li>Text prüfen und bei Bedarf ändern. Gibt es ein Bild, zuerst „Bild kopieren“ drücken.</li>
     <li>„WhatsApp öffnen“ drücken, die Gruppen auswählen und senden.</li>
     <li>Danach „Verschickt, abhaken“ drücken, damit es niemand doppelt schickt.</li></ol>
-    <p>Ändert sich das Event später oder wird es abgesagt, schlägt der Planer eine Korrektur vor. Der Ticket-Link wird einmal beim Event eingetragen.</p>`],
+    <p>Ändert sich das Event später oder wird es abgesagt, schlägt der Planer eine Korrektur vor. Der Ticket-Link wird einmal beim Event eingetragen.</p>
+    <p>Am PC mit unserer Etron-Erweiterung liest der Planer dazu die freien Tickets aus Etron und ergänzt den Satz über die wenigen Tickets von selbst. Am Handy geht das nicht, dort hakst du den Satz an.</p>`],
   ['Bilder ablegen', `<p>Beim Event gibt es Plätze für drei fertige Bilder: Homepage, Beitrag und Story. Gestaltet wird weiter in Canva. Das fertige Bild als JPG oder PNG herunterladen und hier ablegen.</p>
     <p>Ändern sich danach Name, Datum, Beginn oder Startgeld, weist der Planer darauf hin, dass das Bild veraltet sein könnte.</p>`],
   ['Mit der Homepage vergleichen', `<ol>

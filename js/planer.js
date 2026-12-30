@@ -1,16 +1,17 @@
-// Event-Planer (Tommy, 28.12.2026): Oberfläche. Eigene Seite (planer.html), Dropbox-Zugang und Anmeldung der App, eigene Datei event-planer.json. Liest keine Vorbestellungen oder Kundendaten.
+// Event-Planer (Tommy, 28.12.2026): Oberfläche. Eigene Seite (planer.html), Dropbox-Zugang und Anmeldung der App, eigene Datei event-planer.json. Liest keine Vorbestellungen oder Kundendaten. Aus Etron nur die freien Tickets (planer-etron.js).
 // Rechnen: planer-kern.js. Anleitung und FAQ: planer-hilfe.js. Speichern/Zusammenführen: store.js wie in der App.
 import { LS, LocalProvider, DropboxProvider, redirectUri } from './storage.js';
 import { SyncDoc } from './store.js';
 import * as K from './planer-kern.js';
 import * as W from './planer-wa.js';
+import { freieTickets } from './planer-etron.js';
 import { ANLEITUNG, FAQ } from './planer-hilfe.js';
 import { APP_VERSION } from './version.js';
 
 const DATEI = 'event-planer.json', BILDER = 'event-bilder', TEST = 'ep.test', ICH = 'ep.ich';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie', wa: { text: {}, wenige: {}, rest: {}, frueh: '' } };
+const S = { doc: null, prov: null, f: { spiel: '', text: '', wochen: 6, nur: '' }, feed: null, form: null, urls: {}, umfang: 'serie', wa: { text: {}, wenige: {}, rest: {}, frueh: '', stand: 0, fehler: '', laedt: false } };
 const o = () => S.doc.obj;
 // Wer sitzt hier? Zuerst gilt, wer in den Vorbestellungen angemeldet ist (vb.staff im Fenster, vb.keep mit PIN). Hier gewählt wird nur für dieses Fenster,
 // und nur solange sich in der App niemand anderer anmeldet. An der Anmeldung der App ändert der Planer nichts, sonst ginge die PIN zu umgehen.
@@ -173,7 +174,20 @@ function waListe() {
   const l = W.faellig(o(), K.heute()), k = S.wa.frueh; if (k && !l.some(f => f.key === k)) { const t = W.finde(o(), k); if (t && K.aktiv(t) && t.stand === 'Fixiert' && t.datum >= K.heute()) l.push({ key: k, stufe: 'frueh', t }); else S.wa.frueh = ''; }
   return S.f.spiel ? l.filter(f => f.t.spiel === S.f.spiel) : l;
 }
-// Zahl der freien Tickets laut Etron, null = nicht bekannt. In der Testversion erfundene Zahlen; das Lesen aus Etron kommt erst nach Tommys OK auf den Test
+// Zahl der freien Tickets laut Etron, null = nicht bekannt (dann Haken von Hand). Im Testmodus erfundene Zahlen
+const WAFRISCH = 5 * 60e3;
+const waNummern = () => [...new Set([...W.faellig(o(), K.heute()), ...W.demnaechst(o(), K.heute())].map(x => W.ticketNr(x.t.ticket)).filter(Boolean))];
+async function waLies(neu) {
+  const w = S.wa, nr = waNummern(); if (S.prov.kind !== 'dropbox' || w.laedt || !nr.length || (!neu && Date.now() - w.stand < WAFRISCH && nr.every(n => w.gefragt?.includes(n)))) return;
+  w.laedt = true; waStatus(); try { w.rest = await freieTickets(S.prov, nr); w.fehler = ''; } catch (e) { w.rest = {}; w.fehler = e.message || 'Etron ist nicht erreichbar.'; }
+  w.laedt = false; w.stand = Date.now(); w.gefragt = nr; if (hash() !== 'whatsapp') return;
+  if ($('.modal') || (app.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA')) { S.wartet = true; return waStatus(); } const y = scrollY; zeig(); scrollTo(0, y);
+}
+function waStatusText() {
+  const w = S.wa; if (S.prov.kind !== 'dropbox' || !waNummern().length) return ''; if (w.laedt) return 'Die freien Tickets werden aus Etron gelesen.';
+  return (w.fehler ? `Ticketzahlen nicht verfügbar: ${esc(w.fehler)} Den Satz zu den wenigen Tickets bitte selbst anhaken.` : w.stand ? `Freie Tickets laut Etron, Stand ${new Date(w.stand).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })} Uhr.` : '') + ' <button type="button" class="pl-lk" data-a="walies">Neu lesen</button>';
+}
+const waStatus = () => { const e = $('#wa-stand'); if (e) e.innerHTML = waStatusText(); };
 const waRest = t => S.wa.rest[W.ticketNr(t.ticket)] ?? null;
 const waWenige = f => { const n = waRest(f.t); return S.wa.wenige[waId(f)] ?? (n != null && n > 0 && n <= W.grenze(o())); };
 const waText = f => S.wa.text[waId(f)] ?? W.nachricht(f, K.heute(), { rest: waRest(f.t), knapp: waWenige(f) });
@@ -189,13 +203,14 @@ function waKarte(f) {
   <div class="pl-wa2${bild ? ' mit' : ''}"><label class="pl-lab">Nachricht<textarea rows="${Math.min(14, waText(f).split('\n').length + 1)}" data-watext ${knopf}>${esc(waText(f))}</textarea></label>${bild ? `<div class="pl-bild"><img alt="Bild zum Event" data-bild="${esc(bild.pfad)}"><button type="button" class="sm" data-a="wabild" data-p="${esc(bild.pfad)}">Bild kopieren</button></div>` : ''}</div>
   ${tick && (t.ticket || t.anm === 'Webshop') && !(n != null && n <= 0) ? `<label class="pl-wah"><input type="checkbox" data-wawenige ${knopf}${waWenige(f) ? ' checked' : ''}>Satz „${W.WENIGE}“</label>` : ''}
   <p style="margin:0"><span class="muted">Gruppen:</span> ${gr ? `<b>${esc(gr)}</b>` : `noch nicht hinterlegt, <a href="#einstellungen">in den Einstellungen eintragen</a>`}</p>
-  <div class="row"><a class="btn pri" data-waauf href="${esc(W.waLink(waText(f), waApp()))}" target="_blank" rel="noopener">WhatsApp öffnen</a><button type="button" data-a="waok" ${knopf}>Verschickt, abhaken</button><button type="button" data-a="wakopier" ${knopf}>Text kopieren</button><button type="button" data-a="waaus" ${knopf}>${f.stufe === 'frueh' ? 'Doch nicht' : 'Auslassen'}</button></div></section>`;
+  <div class="row"><a class="btn pri" data-waauf href="${esc(W.waLink(waText(f), waApp()))}"${waApp() ? '' : ' target="_blank" rel="noopener"'}>WhatsApp öffnen</a><button type="button" data-a="waok" ${knopf}>Verschickt, abhaken</button><button type="button" data-a="wakopier" ${knopf}>Text kopieren</button><button type="button" data-a="waaus" ${knopf}>${f.stufe === 'frueh' ? 'Doch nicht' : 'Auslassen'}</button></div></section>`;
 }
 function vWhatsapp() {
   const l = waListe(), dem = W.demnaechst(o(), K.heute()).filter(x => x.t.key !== S.wa.frueh && (!S.f.spiel || x.t.spiel === S.f.spiel)), weg = W.verschickt(o()).filter(r => !S.f.spiel || r.snap?.spiel === S.f.spiel).slice(0, 12);
   return `<div class="pl-top"><h1>WhatsApp</h1><select data-fi="spiel" aria-label="Spiel">${opt([['', 'Alle Spiele'], ...spiele()], S.f.spiel)}</select></div>
   <p style="margin:0;max-width:75ch">Einzelne und monatliche Events, eine Woche vorher und noch einmal am Vortag. WhatsApp öffnen, die Gruppen auswählen, senden und danach hier abhaken.</p>
   ${S.prov.kind === 'local' ? '<div class="note">Testversion: Events, Bestände und Ticket-Links sind erfunden. Zum Ausprobieren die Nachricht am besten an dich selbst schicken.</div>' : ''}
+  <p class="muted" id="wa-stand" role="status" style="margin:0">${waStatusText()}</p>
   <h2>Jetzt fällig</h2>${l.length ? l.map(waKarte).join('') : '<div class="empty">Gerade ist nichts zu verschicken.</div>'}
   <h2>Demnächst</h2>${dem.length ? `<div class="pl-liste">${dem.map(({ t, ab, schon }) => `<div class="pl-ort pl-wad"><span class="n">${esc(dTag(t.datum))}</span><span><b><a href="${esc(waZiel(t))}">${esc(t.name)}</a></b><br><span class="muted">${esc(t.spiel)}, Ankündigung ab ${esc(dTag(ab))}${schon ? ', vorab schon verschickt' : ''}</span></span><button type="button" class="sm" data-a="wafrueh" data-k="${esc(t.key)}">Schon jetzt</button></div>`).join('')}</div>` : '<p class="muted" style="margin:0">In den nächsten sechs Wochen ist kein weiteres fixiertes Event eingetragen.</p>'}
   ${weg.length ? `<h2>Zuletzt erledigt</h2><div class="pl-liste">${weg.map(r => `<div class="pl-ort pl-wad"><span class="n">${esc(dTag(r.snap?.datum))}</span><span><b>${esc(r.snap?.name)}</b><br><span class="muted">${esc(STUFE[r.stufe] || '')} ${r.weg ? 'ausgelassen' : 'verschickt'}, ${esc(o().personen[r.von]?.name || 'unbekannt')}, ${zeit(r.t)}</span></span><button type="button" class="sm" data-a="wazurueck" data-id="${esc(r.id)}">Zurücknehmen</button></div>`).join('')}</div>` : ''}`;
@@ -277,7 +292,7 @@ function zeig(oben) {
   if (!S.doc?.obj) return;
   const h = hash(), i = h.indexOf('-'), a = i < 0 ? h : h.slice(0, i), r = i < 0 ? '' : h.slice(i + 1); S.form = null; S.dirty = false; S.wartet = false; if (a !== 'serie') S.sid = null;
   const V = { termine: vTermine, aufgaben: vAufgaben, whatsapp: vWhatsapp, vorlagen: vVorlagen, aenderungen: vLog, abgleich: vAbgleich, einstellungen: vEinst, hilfe: vHilfe, event: vEvent, neu: vNeu, serie: vSerie, serieneu: vSerieNeu, vorlage: vVorlage };
-  app.innerHTML = (V[a] || vTermine)(r); kopfzeile(); if (oben) scrollTo(0, 0); ladeBilder(); monatFeld();
+  app.innerHTML = (V[a] || vTermine)(r); kopfzeile(); if (oben) scrollTo(0, 0); ladeBilder(); monatFeld(); if (a === 'whatsapp') waLies();
 }
 function monatFeld() {
   document.querySelectorAll('[data-nur=monat]').forEach(x => { x.hidden = x.closest('form').elements.art?.value !== 'monat'; });
@@ -381,7 +396,7 @@ const AKT = {
   bildlad(b) { const x = o().events[S.form.id], p = x[b.dataset.k].pfad; if (!S.urls[p]) return toast('Das Bild wird noch geladen.'); Object.assign(document.createElement('a'), { href: S.urls[p], download: `${x.datum} ${x.name} ${BILD[b.dataset.k][0]}.${p.split('.').pop()}`.replace(/[\\/:*?"<>|]/g, '') }).click(); },
   sichern() { const u = URL.createObjectURL(new Blob([JSON.stringify(o(), null, 1)], { type: 'application/json' })); Object.assign(document.createElement('a'), { href: u, download: `event-planer-${K.heute()}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
   trennen() { frage('Testmodus beenden?', 'Die Beispieldaten in diesem Browser werden gelöscht.', 'Beenden', () => { for (const k of [TEST, ICH, 'vb.file:' + DATEI]) LS.del(k); S.doc = null; clearInterval(S.takt); location.hash = ''; location.reload(); }); },
-  waok(b) { waFertig(b); }, waaus(b) { waFertig(b, true); }, wabild(b) { waBild(b.dataset.p); },
+  walies() { waLies(true); }, waok(b) { waFertig(b); }, waaus(b) { waFertig(b, true); }, wabild(b) { waBild(b.dataset.p); },
   wakopier(b) { const f = waFind(b.dataset.k); if (f) kopiere(waText(f)); }, wafrueh(b) { S.wa.frueh = b.dataset.k; zeig(); [...document.querySelectorAll('[data-wa]')].pop()?.scrollIntoView({ block: 'center' }); },
   wazurueck(b) { S.doc.update(d => W.vergiss(d, b.dataset.id)); const y = scrollY; zeig(); scrollTo(0, y); toast('Zurückgenommen'); },
   neuladen() { location.reload(); },
@@ -390,7 +405,7 @@ const AKT = {
 FORM.weg = (w, f) => { const { id, d } = f.dataset, s = o().serien[id]; const m = schreibe(x => K.setze(x, 'ausnahmen', id + '|' + d, { weg: w.grund || 'abgesagt' }), { key: 'R:' + id, titel: s.name, text: `Am ${K.dKurz(d)} abgesagt${w.grund ? ': ' + w.grund : ''}.`, spiele: [s.spiel], datum: d }); zeig(); gespeichert(m); };
 function frage(t, x, k, fn) { dialog(`<h2>${esc(t)}</h2><p style="margin:0">${esc(x)}</p><div class="row"><button type="button" data-a="zu">Abbrechen</button><button type="button" class="danger" data-a="jafrage">${esc(k)}</button></div>`); AKT.jafrage = () => { zu(); fn(); }; }
 
-const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage', 'wabild', 'wakopier', 'wafrueh']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
+const OHNE = new Set(['zu', 'geh', 'kopier', 'alle', 'ich', 'tagdazu', 'haken', 'kopieevent', 'feedweg', 'bildlad', 'neuladen', 'sichern', 'trennen', 'test', 'jafrage', 'wabild', 'wakopier', 'wafrueh', 'walies']), FREI = new Set(['ichneu', 'feed']), ZEICHNET = new Set(['absagen', 'wiederda', 'bildweg', 'alle', 'gefragt']);
 document.addEventListener('click', e => { if (e.target.closest('#wer')) return werBistDu(); const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a; if (!OHNE.has(a) && !braucheIch()) return; if (S.dirty && ZEICHNET.has(a)) return toast('Bitte zuerst deine Eingaben speichern.'); AKT[a]?.(b); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') zu(); });
 document.addEventListener('submit', e => { const f = e.target; if (!f.dataset.f) return; e.preventDefault(); if (!FREI.has(f.dataset.f) && !braucheIch()) return; FORM[f.dataset.f]?.(lies(f), f); });
