@@ -43,7 +43,7 @@ export const u0Kind = l => isPfand(l) ? "pfand" : idOf(l.product_id) ? "post" : 
 
 // Auswertung ohne etron-Zugriff (testbar). lines = account.move.line wie von etron, taxes = account.tax.
 // Rundungszeile (Kassenrundung) wird mit dem Umsatz verrechnet statt als Gegenbuchung im Soll (Tommy 01.01.2027)
-export const isRound = l => l.display_type === "rounding" || (!idOf(l.product_id) && /rundung|rounding/i.test(String(l.name || "")));
+export const isRound = l => Math.abs((+l.credit || 0) - (+l.debit || 0)) < 1 && (l.display_type === "rounding" || (!idOf(l.product_id) && /^\s*(set\s+)?(rundung|rounding)\s*$/i.test(String(l.name || ""))));
 export function summarize(lines, taxes) {
   const T = new Map(taxes.map(t => [+t.id, t]));
   const G = {}, add = (k, l) => { const g = G[k] || (G[k] = { n: 0, soll: 0, haben: 0 }); g.n++; g.soll += +l.debit || 0; g.haben += +l.credit || 0; };
@@ -51,7 +51,7 @@ export function summarize(lines, taxes) {
   let draft = { n: 0, soll: 0, haben: 0 }, multi = 0; const rund = { n: 0, sum: 0, soll: 0, haben: 0 };
   for (const l0 of lines) {
     let l = l0;
-    if (isRound(l0) && (!l0.parent_state || l0.parent_state === "posted") && (l0.tax_ids || []).length) { const d = +l0.debit || 0, c = +l0.credit || 0; rund.n++; rund.sum += c - d; rund.soll += d; rund.haben += c; l = { ...l0, debit: 0, credit: c - d }; }
+    if (isRound(l0) && (!l0.parent_state || l0.parent_state === "posted") && (l0.tax_ids || []).some(id => { const k = taxClass(T.get(+id) || { id, name: "" }).k; return k !== "oss" && k !== "other"; })) { const d = +l0.debit || 0, c = +l0.credit || 0; rund.n++; rund.sum += c - d; rund.soll += d; rund.haben += c; l = { ...l0, debit: 0, credit: c - d }; }
     if (l.parent_state && l.parent_state !== "posted") { if (l.parent_state === "draft") { draft.n++; draft.soll += +l.debit || 0; draft.haben += +l.credit || 0; } continue; }
     const ids = (l.tax_ids || []).map(Number).filter(Boolean); if (!ids.length) continue;
     if (ids.length > 1) multi++;
@@ -98,6 +98,7 @@ export function parseCm(rows) {
     const lab = String(r?.[0] ?? "").trim(); if (!lab) continue;
     const raw = r.slice(1).find(x => x !== "" && x != null), val = typeof raw === "number" ? raw : num(String(raw).replace(/eur/i, ""));
     if (raw == null || !/[a-zäöü]{3}/i.test(lab)) { if (!out.date) out.date = [lab, ...r.slice(1)].filter(x => x !== "" && x != null).map(x => /^\d{5}(\.\d+)?$/.test(String(x)) && +x > 30000 && +x < 80000 ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+x) * 864e5).toISOString().slice(0, 10).split("-").reverse().join(".") : x).join(" – "); continue; }
+    if (val == null && (!/\d/.test(String(raw)) || /\d{1,2}\.\d{1,2}\.\d{2,4}/.test(String(raw)))) { if (!out.date && /\d/.test(String(raw))) out.date = String(raw); continue; }
     if (val == null) { out.rows.push({ lab, val: null, to: "", skip: false, bad: String(raw) }); continue; }
     const k = cmKey(lab), hit = CM_MAP.find(([p]) => k.startsWith(p)), skip = !hit && CM_SKIP.some(p => k.startsWith(p));
     const e = { lab, val, to: hit ? (hit[1] === "mkm" ? MKM_ROWS[hit[2]] : AUS_FIX[hit[2]]) : "", skip };
@@ -199,7 +200,7 @@ export function renderMonat(app, X) {
     ${s ? `<p class="muted">${esc(monthName(M.res.month))}, gelesen ${esc(M.at)}. Nur gebuchte Zeilen, Zeilen ohne Steuer (Kassa) zählen nicht.</p>
     ${s.warn.length ? `<div class="note bad">${s.warn.map(esc).join("<br>")}</div>` : ""}
     <table><tr><th>Steuergruppe</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.keys(GROUPS).map(gRow).join("")}</table>
-    ${s.rund?.n ? `<p class="muted" style="font-size:12px">Rundungen: ${s.rund.n} Rundungszeile(n), zusammen ${money(s.rund.sum)}, sind direkt mit dem Umsatz verrechnet (nicht als GS &amp; Ret). In etron stehen sie als Soll ${money(s.rund.soll)} / Haben ${money(s.rund.haben)}, für die Gegenprobe also dort dazurechnen.</p>` : ""}
+    ${s.rund?.n ? `<p class="muted" style="font-size:12px">Rundungen: ${s.rund.n} Rundungszeile(n), zusammen ${money(s.rund.sum)}, sind direkt mit dem Umsatz verrechnet (nicht als GS &amp; Ret). Für die Gegenprobe: In etron sind Soll und Haben dadurch je um ${money(s.rund.soll)} höher (Summe über alle Steuergruppen).</p>` : ""}
     <p class="muted" style="font-size:12px">Gegenprobe: Zeilenzahl, Soll und Haben müssen zu etron passen (Buchungszeilen, Preset „Steuern &amp; Produkt“, Datum = Monat). UST_0 ist hier in Post (mit Artikel), Pfand und Kassa ohne Artikel geteilt.</p>
     ${iglT()}${detT("post")}${detT("pfand")}${detT("u0k")}${detT("diff")}${posT()}
     ${Object.keys(s.oss).length ? `<details style="margin-top:6px"><summary class="muted">EU-OSS (nicht in der Excel, für die Quartalsabgabe): ${Object.keys(s.oss).length} Länder, Haben ${money(Object.values(s.oss).reduce((t, o) => t + o.haben, 0))}</summary><table><tr><th>Land</th><th>Steuer</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(s.oss).sort().map(([k, o]) => `<tr><td>${esc(k)}</td><td>${esc(o.name)}</td><td style="text-align:right">${o.n}</td><td style="text-align:right">${money(o.soll)}</td><td style="text-align:right">${money(o.haben)}</td></tr>`).join("")}</table></details>` : ""}` : `<p class="muted">Monat wählen und „Aus etron holen“.</p>`}
@@ -315,7 +316,7 @@ async function xlsx(X) {
   for (const k of ["post", "pfand", "u0k", "diff"]) if (s.det[k]) { D.push([], [GROUPS[k] + ": nach Artikel · Konto", "Zeilen", "Soll", "Haben"]); for (const [lab, x] of Object.entries(s.det[k])) D.push([lab, x.n, x.soll, x.haben]); }
   if (Object.keys(s.oss).length) { D.push([], ["EU-OSS (nicht im Monatsabschluss)", "Zeilen", "Soll", "Haben"]); for (const [k, o] of Object.entries(s.oss).sort()) D.push([k + " · " + o.name, o.n, o.soll, o.haben]); }
   if (M.posArt?.length) { D.push([], ["Kassa: Artikel mit UST_0 (Kassenaufträge, netto)", "Menge", "", "Netto"]); for (const x of M.posArt) D.push([x.name, x.qty, "", x.sum]); }
-  if (s.rund?.n) D.push([], ["Rundungszeilen mit dem Umsatz verrechnet (in etron: Soll " + s.rund.soll + " / Haben " + s.rund.haben + ")", s.rund.n, "", s.rund.sum]);
+  if (s.rund?.n) D.push([], ["Rundungszeilen mit dem Umsatz verrechnet (in etron sind Soll und Haben dadurch je um " + s.rund.soll + " höher)", s.rund.n, "", s.rund.sum]);
   if (s.warn.length || s.iglHint) { D.push([], ["Hinweise"]); for (const w of s.warn) D.push([w]); if (s.iglHint) D.push([s.iglHint]); }
   const ws2 = XL.utils.aoa_to_sheet(D); ws2["!cols"] = [{ wch: 60 }, { wch: 8 }, { wch: 14 }, { wch: 14 }];
   const wb = XL.utils.book_new(); XL.utils.book_append_sheet(wb, ws, "Tabelle1"); XL.utils.book_append_sheet(wb, ws2, "etron-Details");
