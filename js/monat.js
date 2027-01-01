@@ -69,8 +69,8 @@ export function summarize(lines, taxes) {
   if (Object.keys(other).length) warn.push(`Unbekannte Steuern, NICHT in der Excel: ${Object.entries(other).map(([n, v]) => `${n} (${v.n} Zeilen, Haben ${v.haben.toFixed(2)}, Soll ${v.soll.toFixed(2)})`).join("; ")}.`);
   if (draft.n) warn.push(`${draft.n} Buchungszeilen mit Steuer sind noch nicht gebucht (Entwurf, Haben ${draft.haben.toFixed(2)}, Soll ${draft.soll.toFixed(2)}) und zählen NICHT.`);
   const iglList = Object.values(igl).map(e => ({ ...e, netto: r2(e.haben - e.soll), konten: [...e.konten] })).sort((a, b) => a.name.localeCompare(b.name));
-  if (iglList.some(e => e.konten.some(k => /\b(10|20)\s*%/.test(k)))) warn.push("IGL-Rechnungen sind auf einem Erlöskonto mit 10 %/20 % USt gebucht (z. B. 4100). Steuer stimmt, das Erlöskonto bitte mit der Buchhaltung klären.");
-  return { G, oss, other, det, draft, warn, igl: iglList };
+  const iglHint = iglList.some(e => e.konten.some(k => /\b(10|20)\s*%/.test(k))) ? "Für die Buchhalterin: Die IGL-Rechnungen liegen auf einem Erlöskonto mit 10 %/20 % (z. B. 4100). Die Steuer stimmt, nur das Erlöskonto bitte prüfen lassen. Kein Fehler, die Excel ist richtig." : "";
+  return { G, oss, other, det, draft, warn, igl: iglList, iglHint };
 }
 
 // Eingabe „1.234,56“ / „1234.56“ / „-12,5“ → Zahl, leer → null
@@ -82,6 +82,24 @@ export function num(s) {
 
 export const MKM_ROWS = ["Abgelehnte Rückerstattungen für Bestellungen", "Erstattungen für stornierte Bestellungen", "Cardmarket-Erstattungen", "Erstatung Treuhandgebühren", "Rückerstattung aus Bestellungen", "Provisionserstattungen", "Nachzahlungen aus Bestellungen"];
 export const AUS_FIX = ["Einkauf MKM", "Stornierungen", "Rückerstattungen für Bestellungen"];
+// Cardmarket-Monatsübersicht (transactions.xls): Bezeichnung → Feld. Verkäufe/Provisionen/Treuhandgebühren/Auszahlungen werden bewusst NICHT übernommen
+// (Verkäufe laufen über etron, Gebühren verbucht die Buchhaltung separat, Tommy 18.12.2026).
+const CM_MAP = [["abgelehnterückerstattungen", "mkm", 0], ["erstattungenfürstornierte", "mkm", 1], ["cardmarketerstattung", "mkm", 2], ["erstattungtreuhand", "mkm", 3], ["erstatungtreuhand", "mkm", 3], ["rückerstattungausbestellungen", "mkm", 4], ["provisionserstattung", "mkm", 5], ["nachzahlung", "mkm", 6], ["einkäufe", "aus", 0], ["einkauf", "aus", 0], ["stornierungen", "aus", 1], ["rückerstattungenfürbestellungen", "aus", 2]];
+const CM_SKIP = ["verkäufe", "verkauf", "provisionen", "provision", "treuhandgebühren", "treuhandgebühr", "auszahlung"];
+const cmKey = t => String(t || "").toLowerCase().replace(/[^a-zäöüß]/g, "");
+export function parseCm(rows) {
+  const out = { mkm: [], aus: [], rows: [], date: "" };
+  for (const r of rows || []) {
+    const lab = String(r?.[0] ?? "").trim(); if (!lab) continue;
+    const raw = r.slice(1).find(x => x !== "" && x != null), val = typeof raw === "number" ? raw : num(raw);
+    if (val == null) { if (!out.date) out.date = [lab, ...r.slice(1)].filter(x => x !== "" && x != null).join(" "); continue; }
+    const k = cmKey(lab), hit = CM_MAP.find(([p]) => k.startsWith(p)), skip = !hit && CM_SKIP.some(p => k.startsWith(p));
+    const e = { lab, val, to: hit ? (hit[1] === "mkm" ? MKM_ROWS[hit[2]] : AUS_FIX[hit[2]]) : "", skip };
+    if (hit) { const a = out[hit[1]], cur = num(a[hit[2]]) || 0; a[hit[2]] = String(Math.round((cur + Math.abs(val)) * 100) / 100).replace(".", ","); }
+    out.rows.push(e);
+  }
+  return out;
+}
 export const N_ANK = 13, N_MKB = 14; // freie Zeilen: Ausgaben A24:A36, „Mit Cardmarket bezahlt“ C23:C36
 
 // Tabelle1 als Zellen {Adresse: {v} | {f}} im Aufbau der Vorlage. s = summarize(), m = Handeingaben.
@@ -128,14 +146,14 @@ export function preview(C) {
   const out = {}; for (const a of Object.keys(C)) if (C[a].f) out[a] = r2(dv(a)); return out;
 }
 
-const M = { gen: 0, unlocked: false, pinBusy: false, posArt: null, posErr: "", month: "", busy: false, prog: "", err: "", res: null, at: "", m: null };
+const M = { cm: null, gen: 0, unlocked: false, pinBusy: false, posArt: null, posErr: "", month: "", busy: false, prog: "", err: "", res: null, at: "", m: null };
 const MONTHS = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 const monthName = ym => { const [y, mo] = ym.split("-").map(Number); return `${MONTHS[mo - 1]} ${y}`; };
 const lastDay = ym => { const [y, mo] = ym.split("-").map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 
 const freshInputs = () => ({ exp: "", expGs: "", mkm: [], aus: [], ank: Array.from({ length: 4 }, () => ({ t: "", b: "" })), mkb: Array.from({ length: 2 }, () => ({ t: "", e: "", v: "" })) });
 // Tommy 18.12.: nur Tommy, PIN bei jedem Öffnen. Beim Verlassen der Seite alles vergessen und wieder sperren.
-export function lockMonat() { M.gen++; M.unlocked = false; M.busy = false; M.res = null; M.posArt = null; M.posErr = ""; M.err = ""; M.prog = ""; M.m = freshInputs(); }
+export function lockMonat() { M.gen++; M.unlocked = false; M.busy = false; M.res = null; M.posArt = null; M.posErr = ""; M.err = ""; M.prog = ""; M.m = freshInputs(); M.cm = null; }
 
 export function renderMonat(app, X) {
   const { esc } = X;
@@ -162,7 +180,7 @@ export function renderMonat(app, X) {
   const detT = k => { const d = s?.det[k]; if (!d || !Object.keys(d).length) return ""; return `<details style="margin-top:6px"><summary class="muted">${esc(GROUPS[k])}: nach Artikel und Konto</summary><table><tr><th>Artikel · Konto</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(d).sort((a, b) => b[1].haben - a[1].haben).map(([lab, x]) => `<tr><td>${esc(lab)}</td><td style="text-align:right">${x.n}</td><td style="text-align:right">${money(x.soll)}</td><td style="text-align:right">${money(x.haben)}</td></tr>`).join("")}</table></details>`; };
   const iglT = () => { const I = s?.igl || []; if (!I.length) return ""; const inv = e => e.id > 0 && (!e.typ || /^out_(invoice|refund)$/.test(e.typ)), pdfIds = I.filter(inv).map(e => e.id).join(",");
     const lk = (id, pdf) => M.web ? `${M.web}${pdf ? "/report/pdf/account.report_invoice/" + id : "/web#id=" + id + "&model=account.move&view_type=form"}` : "";
-    return `<details open style="margin-top:6px"><summary><b>Innergemeinschaftliche Lieferungen: ${I.length} Rechnung(en), netto ${money(I.reduce((t, e) => t + e.netto, 0))}</b></summary><table><tr><th>Rechnung</th><th>Datum</th><th>Kunde</th><th>Land</th><th>UID</th><th>Netto</th><th></th></tr>${I.map(e => `<tr><td>${lk(e.id) ? `<a href="${esc(lk(e.id))}" target="_blank" rel="noopener">${esc(e.name)}</a>` : esc(e.name)}</td><td>${esc((e.date || "").split("-").reverse().join("."))}</td><td>${esc(e.kunde || "")}</td><td>${esc(e.land || "")}</td><td class="mono">${esc(e.uid || "")}</td><td style="text-align:right">${money(e.netto)}</td><td>${inv(e) && lk(e.id, 1) ? `<a href="${esc(lk(e.id, 1))}" target="_blank" rel="noopener">PDF</a>` : ""}${(e.warn || []).length ? ` <span class="bad">${esc(e.warn.join(", "))}</span>` : ""}</td></tr>`).join("")}</table>${s.iglErr ? `<p class="bad">Rechnungsdaten (Datum, Kunde, UID) nicht lesbar: ${esc(s.iglErr)}</p>` : ""}<p>${pdfIds && lk(pdfIds, 1) ? `<a class="btn" href="${esc(lk(pdfIds, 1))}" target="_blank" rel="noopener">Alle ${pdfIds.split(",").length} Rechnungen als ein PDF öffnen</a>` : ""} <span class="muted" style="font-size:12px">Öffnet das PDF aus etron in einem neuen Tab. Dort auf das Download-Symbol klicken und im Speichern-Fenster den Dropbox-Ordner „Buchhaltung\\Claude“ wählen, z. B. als „IGL ${esc(monthName(M.res.month))}.pdf“. Chrome überschreibt nichts, bei gleichem Namen fragt es nach.</span></p><p class="muted" style="font-size:12px">Für die Buchhaltung: Rechnungskopie, gültige UID des Kunden und Versandnachweis (z. B. Hermes-Beleg) ablegen; Meldung in UVA und Zusammenfassender Meldung.</p></details>`; };
+    return `<details open style="margin-top:6px"><summary><b>Innergemeinschaftliche Lieferungen: ${I.length} Rechnung(en), netto ${money(I.reduce((t, e) => t + e.netto, 0))}</b></summary><table><tr><th>Rechnung</th><th>Datum</th><th>Kunde</th><th>Land</th><th>UID</th><th>Netto</th><th></th></tr>${I.map(e => `<tr><td>${lk(e.id) ? `<a href="${esc(lk(e.id))}" target="_blank" rel="noopener">${esc(e.name)}</a>` : esc(e.name)}</td><td>${esc((e.date || "").split("-").reverse().join("."))}</td><td>${esc(e.kunde || "")}</td><td>${esc(e.land || "")}</td><td class="mono">${esc(e.uid || "")}</td><td style="text-align:right">${money(e.netto)}</td><td>${inv(e) && lk(e.id, 1) ? `<a href="${esc(lk(e.id, 1))}" target="_blank" rel="noopener">PDF</a>` : ""}${(e.warn || []).length ? ` <span class="bad">${esc(e.warn.join(", "))}</span>` : ""}</td></tr>`).join("")}</table>${s.iglHint ? `<p class="muted" style="font-size:12px"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#c9a227;margin-right:6px;vertical-align:middle"></span>${esc(s.iglHint)}</p>` : ""}${s.iglErr ? `<p class="bad">Rechnungsdaten (Datum, Kunde, UID) nicht lesbar: ${esc(s.iglErr)}</p>` : ""}<p>${pdfIds && lk(pdfIds, 1) ? `<a class="btn" href="${esc(lk(pdfIds, 1))}" target="_blank" rel="noopener">Alle ${pdfIds.split(",").length} Rechnungen als ein PDF öffnen</a>` : ""} <span class="muted" style="font-size:12px">Öffnet das PDF aus etron in einem neuen Tab. Dort auf das Download-Symbol klicken und im Speichern-Fenster den Dropbox-Ordner „Buchhaltung\\Claude“ wählen, z. B. als „IGL ${esc(monthName(M.res.month))}.pdf“. Chrome überschreibt nichts, bei gleichem Namen fragt es nach.</span></p><p class="muted" style="font-size:12px">Für die Buchhaltung: Rechnungskopie, gültige UID des Kunden und Versandnachweis (z. B. Hermes-Beleg) ablegen; Meldung in UVA und Zusammenfassender Meldung.</p></details>`; };
   const posT = () => M.posErr ? `<p class="muted">Kassenartikel mit UST_0 nicht lesbar: ${esc(M.posErr)}</p>` : M.posArt && M.posArt.length ? `<details style="margin-top:6px" open><summary class="muted">Kassa: welche Artikel wurden mit UST_0 verkauft (aus den Kassenaufträgen, netto)</summary><table><tr><th>Artikel</th><th>Menge</th><th>Netto</th></tr>${M.posArt.map(x => `<tr><td>${esc(x.name)}</td><td style="text-align:right">${money(x.qty).replace(/,00$/, "")}</td><td style="text-align:right">${money(x.sum)}</td></tr>`).join("")}</table></details>` : "";
   const L = (lab, a) => `<tr><td>${esc(lab)}</td><td style="text-align:right"><b>${money(cv(a))}</b></td></tr>`;
   const resT = () => `${L("Umsatz 20% (netto nach GS & Ret)", "D3")}${L("Umsatz 20% Sonstige Leistungen", "D4")}${L("Umsatz 10%", "D5")}${L("Export 0%", "D2")}${L("Differenzbesteuerung (Einnahmen)", "D6")}${L("IGL 0% (innergemeinschaftliche Lieferung)", "D8")}${L("Gesamt Netto (inkl. IGL)", "D7")}${L("Pfand-Gewinn (eigene Zeile)", "D42")}${C.D18 ? L("UST_0 Kassa ohne Artikel (prüfen)", "D18") : ""}${L("Umsatz MKM gesamt", "B17")}${L("Ausgaben Differenzbesteuerung", "B37")}${L("Brutto Gewinn Differenzbesteuerung", "D38")}${L("Netto Gewinn", "D39")}${L("20% MwSt", "D40")}`;
@@ -182,6 +200,8 @@ export function renderMonat(app, X) {
   <div class="panel"><h2 style="margin-top:0">Von Hand</h2><p class="muted">Optional: was du hier einträgst, kommt in die Excel. Du kannst es auch erst in der Excel ergänzen. Eingaben bleiben nur, bis die App neu geladen wird.</p>
     <table style="width:auto"><tr><td>Export 0% (Drittland / Reverse Charge): Umsatz Netto</td><td>${inp("exp", M.m.exp, "0,00")}</td><td>GS &amp; Ret</td><td>${inp("expGs", M.m.expGs, "0,00")}</td></tr></table>
     <h3>Cardmarket-Monatsübersicht (Umsatz MKM)</h3>
+    <div id="mm-cmdrop" style="border:1px dashed #999;border-radius:6px;padding:10px;margin:4px 0 8px"><label class="btn" style="cursor:pointer">Cardmarket-Datei importieren<input type="file" id="mm-cmfile" accept=".xls,.xlsx,.csv" style="display:none"></label> <span class="muted" style="font-size:12px">oder die transactions.xls hierher ziehen. Die Datei bleibt hier im Browser und füllt die Felder unten und bei den Ausgaben aus. Du kannst danach alles von Hand ändern. Verkäufe, Provisionen, Treuhandgebühren und Auszahlungen werden nicht übernommen.</span>
+    ${M.cm ? `<p style="margin:8px 0 4px"><b>${esc(M.cm.name)}</b>${M.cm.date ? ` <span class="muted">(${esc(M.cm.date)})</span>` : ""}: ${M.cm.rows.filter(r => r.to).length} Werte übernommen.</p>${M.cm.err ? `<p class="bad">${esc(M.cm.err)}</p>` : ""}<table style="width:auto;font-size:12px"><tr><th>In der Datei</th><th>Betrag</th><th>übernommen nach</th></tr>${M.cm.rows.map(r => `<tr><td>${esc(r.lab)}</td><td style="text-align:right">${money(r.val)}</td><td class="muted">${r.to ? esc(r.to) : r.skip ? "nicht übernommen (wie vereinbart)" : "nicht zugeordnet, bitte prüfen"}</td></tr>`).join("")}</table>` : ""}</div>
     <table style="width:auto">${MKM_ROWS.map((t, i) => `<tr><td>${esc(t)}</td><td>${inp("mkm." + i, M.m.mkm[i])}</td></tr>`).join("")}</table>
     <h3>Ausgaben</h3>
     <table style="width:auto">${AUS_FIX.map((t, i) => `<tr><td>${esc(t)}</td><td>${inp("aus." + i, M.m.aus[i])}</td></tr>`).join("")}
@@ -206,9 +226,27 @@ export function renderMonat(app, X) {
   }));
   // Nur das Ergebnis neu rechnen (kein Neuaufbau der Seite: Tab/Klick bleiben erhalten)
   app.querySelectorAll("[data-mm]").forEach(el => el.addEventListener("change", () => { C = sheetCells(s, M.m); P = preview(C); const r = $("mm-res"); if (r) r.innerHTML = resT(); }));
+  const cmIn = $("mm-cmfile"), cmDrop = $("mm-cmdrop");
+  if (cmIn) cmIn.onchange = () => cmIn.files[0] && importCm(X, cmIn.files[0]);
+  if (cmDrop) { cmDrop.ondragover = e => { e.preventDefault(); cmDrop.style.background = "rgba(128,128,128,.12)"; }; cmDrop.ondragleave = () => { cmDrop.style.background = ""; }; cmDrop.ondrop = e => { e.preventDefault(); cmDrop.style.background = ""; const f = e.dataTransfer?.files?.[0]; if (f) importCm(X, f); }; }
   if ($("mm-ank")) $("mm-ank").onclick = () => { M.m.ank.push({ t: "", b: "" }); X.rerender(); };
   if ($("mm-mkb")) $("mm-mkb").onclick = () => { M.m.mkb.push({ t: "", e: "", v: "" }); X.rerender(); };
   $("mm-xl").onclick = () => xlsx(X).catch(e => X.toast("Excel: " + (e.message || e)));
+}
+
+// Cardmarket-Datei lesen: nur im Browser, nichts wird gespeichert oder verschickt
+async function importCm(X, file) {
+  if (!M.unlocked || !X.isBoss()) return;
+  try {
+    if (file.size > 5e6) throw new Error("Datei zu groß, erwartet wird die Monatsübersicht transactions.xls");
+    await X.loadXlsx(); const XL = window.XLSX, wb = XL.read(await file.arrayBuffer(), { type: "array" });
+    const ws = wb.Sheets[wb.SheetNames[0]], rows = XL.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+    const r = parseCm(rows);
+    if (!r.rows.some(e => e.to)) throw new Error("In der Datei wurde keine bekannte Cardmarket-Zeile gefunden (z. B. „Einkäufe“, „Stornierungen“). Ist es die Monatsübersicht transactions.xls?");
+    r.mkm.forEach((v, i) => { if (v != null) M.m.mkm[i] = v; }); r.aus.forEach((v, i) => { if (v != null) M.m.aus[i] = v; });
+    M.cm = { name: file.name, date: r.date, rows: r.rows, err: "" };
+  } catch (e) { M.cm = { name: file.name, date: "", rows: [], err: String(e.message || e).slice(0, 300) }; }
+  X.rerender();
 }
 
 async function load(X) {
