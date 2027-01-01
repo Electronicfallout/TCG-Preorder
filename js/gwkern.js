@@ -27,7 +27,7 @@ export function gwDiff(old, neu, modOn) {
   const { P, gone, add } = gwPairs(old, neu), on = r => !!r.m && modOn(r.m), D = { modNeu: [], modWeg: [], num: [], neu: [], weg: [], pc: {} };
   for (const { i, j, guess } of P) { const a = old[i], b = neu[j], f = [];
     if (on(b) && !on(a)) D.modNeu.push({ r: b, j, von: a.m }); if (on(a) && !on(b)) D.modWeg.push({ r: b, j, von: a.m });
-    if (a.ss !== b.ss) f.push(["SS-Code", a.ss, b.ss]); if (a.ean !== b.ean) f.push(["EAN", a.ean, b.ean]); if (a.pc !== b.pc) f.push(["Artikelnummer", a.pc, b.pc]);
+    if (a.ss !== b.ss) f.push(["SS-Code", a.ss, b.ss]); if (a.ean !== b.ean && !(a.q > 1 || b.q > 1)) f.push(["EAN", a.ean, b.ean]); /* Packungs-Barcode bei Farben: keine Meldung */ if (a.pc !== b.pc) f.push(["Artikelnummer", a.pc, b.pc]);
     if (f.length) { D.num.push({ r: b, j, f, guess }); if (a.pc !== b.pc) D.pc[j] = a.pc; } }
   for (const j of add) { D.neu.push({ r: neu[j], j }); if (on(neu[j])) D.modNeu.push({ r: neu[j], j, ganz: true }); }
   for (const i of gone) { D.weg.push({ r: old[i] }); if (on(old[i])) D.modWeg.push({ r: old[i], von: old[i].m, ganz: true }); }
