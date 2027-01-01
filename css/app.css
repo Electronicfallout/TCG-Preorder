@@ -195,6 +195,11 @@ details.artset[open] .artsum,details.artset[open] .artsum-chg{display:none}
 .navmenu{display:none;position:absolute;top:100%;left:0;z-index:50;min-width:190px;margin-top:4px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
 .navdd.open .navmenu{display:flex;flex-direction:column;gap:2px}
 .navmenu a{white-space:nowrap}
+.navgbtn{display:flex;justify-content:space-between;align-items:center;gap:16px;width:100%;padding:6px 12px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;font-weight:600;text-align:left;cursor:pointer}
+.navgbtn::after{content:"▸"}
+.navgrp.open .navgbtn::after{content:"▾"}
+.navsub{display:none;margin-left:14px;padding-left:4px;border-left:1px solid var(--line)}
+.navgrp.open .navsub{display:flex;flex-direction:column;gap:2px}
 
 /* Doppelte etron-Kunden (vb-v336) */
 tr.etd-keep td{background:rgba(34,197,94,.10)}
