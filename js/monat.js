@@ -42,12 +42,16 @@ export const isPfand = l => /pfand/i.test(nameOf(l.product_id)) || /^\s*11000\b|
 export const u0Kind = l => isPfand(l) ? "pfand" : idOf(l.product_id) ? "post" : "u0k";
 
 // Auswertung ohne etron-Zugriff (testbar). lines = account.move.line wie von etron, taxes = account.tax.
+// Rundungszeile (Kassenrundung) wird mit dem Umsatz verrechnet statt als Gegenbuchung im Soll (Tommy 01.01.2027)
+export const isRound = l => Math.abs((+l.credit || 0) - (+l.debit || 0)) < 1 && (l.display_type === "rounding" || (!idOf(l.product_id) && /^\s*(set\s+)?(rundung|rounding)\s*$/i.test(String(l.name || ""))));
 export function summarize(lines, taxes) {
   const T = new Map(taxes.map(t => [+t.id, t]));
   const G = {}, add = (k, l) => { const g = G[k] || (G[k] = { n: 0, soll: 0, haben: 0 }); g.n++; g.soll += +l.debit || 0; g.haben += +l.credit || 0; };
   const oss = {}, other = {}, det = {}, warn = [], igl = {};
-  let draft = { n: 0, soll: 0, haben: 0 }, multi = 0;
-  for (const l of lines) {
+  let draft = { n: 0, soll: 0, haben: 0 }, multi = 0; const rund = { n: 0, sum: 0, soll: 0, haben: 0 };
+  for (const l0 of lines) {
+    let l = l0;
+    if (isRound(l0) && (!l0.parent_state || l0.parent_state === "posted") && (l0.tax_ids || []).some(id => { const k = taxClass(T.get(+id) || { id, name: "" }).k; return k !== "oss" && k !== "other"; })) { const d = +l0.debit || 0, c = +l0.credit || 0; rund.n++; rund.sum += c - d; rund.soll += d; rund.haben += c; l = { ...l0, debit: 0, credit: c - d }; }
     if (l.parent_state && l.parent_state !== "posted") { if (l.parent_state === "draft") { draft.n++; draft.soll += +l.debit || 0; draft.haben += +l.credit || 0; } continue; }
     const ids = (l.tax_ids || []).map(Number).filter(Boolean); if (!ids.length) continue;
     if (ids.length > 1) multi++;
@@ -69,8 +73,9 @@ export function summarize(lines, taxes) {
   if (Object.keys(other).length) warn.push(`Unbekannte Steuern, NICHT in der Excel: ${Object.entries(other).map(([n, v]) => `${n} (${v.n} Zeilen, Haben ${v.haben.toFixed(2)}, Soll ${v.soll.toFixed(2)})`).join("; ")}.`);
   if (draft.n) warn.push(`${draft.n} Buchungszeilen mit Steuer sind noch nicht gebucht (Entwurf, Haben ${draft.haben.toFixed(2)}, Soll ${draft.soll.toFixed(2)}) und zählen NICHT.`);
   const iglList = Object.values(igl).map(e => ({ ...e, netto: r2(e.haben - e.soll), konten: [...e.konten] })).sort((a, b) => a.name.localeCompare(b.name));
-  if (iglList.some(e => e.konten.some(k => /\b(10|20)\s*%/.test(k)))) warn.push("IGL-Rechnungen sind auf einem Erlöskonto mit 10 %/20 % USt gebucht (z. B. 4100). Steuer stimmt, das Erlöskonto bitte mit der Buchhaltung klären.");
-  return { G, oss, other, det, draft, warn, igl: iglList };
+  const iglHint = iglList.some(e => e.konten.some(k => /\b(10|20)\s*%/.test(k))) ? "Für die Buchhalterin: Die IGL-Rechnungen liegen auf einem Erlöskonto mit 10 %/20 % (z. B. 4100). Die Steuer stimmt, nur das Erlöskonto bitte prüfen lassen. Kein Fehler, die Excel ist richtig." : "";
+  rund.sum = r2(rund.sum); rund.soll = r2(rund.soll); rund.haben = r2(rund.haben);
+  return { G, oss, other, det, draft, warn, igl: iglList, iglHint, rund };
 }
 
 // Eingabe „1.234,56“ / „1234.56“ / „-12,5“ → Zahl, leer → null
@@ -82,6 +87,26 @@ export function num(s) {
 
 export const MKM_ROWS = ["Abgelehnte Rückerstattungen für Bestellungen", "Erstattungen für stornierte Bestellungen", "Cardmarket-Erstattungen", "Erstatung Treuhandgebühren", "Rückerstattung aus Bestellungen", "Provisionserstattungen", "Nachzahlungen aus Bestellungen"];
 export const AUS_FIX = ["Einkauf MKM", "Stornierungen", "Rückerstattungen für Bestellungen"];
+// Cardmarket-Monatsübersicht (transactions.xls): Bezeichnung → Feld. Verkäufe/Provisionen/Treuhandgebühren/Auszahlungen werden bewusst NICHT übernommen
+// (Verkäufe laufen über etron, Gebühren verbucht die Buchhaltung separat, Tommy 18.12.2026).
+const CM_MAP = [["abgelehnterückerstattungen", "mkm", 0], ["erstattungenfürstornierte", "mkm", 1], ["cardmarketerstattung", "mkm", 2], ["erstattungtreuhand", "mkm", 3], ["erstatungtreuhand", "mkm", 3], ["rückerstattungausbestellungen", "mkm", 4], ["provisionserstattung", "mkm", 5], ["nachzahlung", "mkm", 6], ["einkäufe", "aus", 0], ["einkauf", "aus", 0], ["stornierungen", "aus", 1], ["rückerstattungenfürbestellungen", "aus", 2]];
+const CM_SKIP = ["verkäufe", "verkauf", "provisionen", "provision", "treuhandgebühren", "treuhandgebühr", "auszahlung"];
+const cmKey = t => String(t || "").toLowerCase().replace(/[^a-zäöüß]/g, "");
+export function parseCm(rows) {
+  const out = { mkm: [], aus: [], rows: [], date: "" };
+  for (const r of rows || []) {
+    const lab = String(r?.[0] ?? "").trim(); if (!lab) continue;
+    const raw = r.slice(1).find(x => x !== "" && x != null), val = typeof raw === "number" ? raw : num(String(raw).replace(/eur/i, ""));
+    if (raw == null || !/[a-zäöü]{3}/i.test(lab)) { if (!out.date) out.date = [lab, ...r.slice(1)].filter(x => x !== "" && x != null).map(x => /^\d{5}(\.\d+)?$/.test(String(x)) && +x > 30000 && +x < 80000 ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+x) * 864e5).toISOString().slice(0, 10).split("-").reverse().join(".") : x).join(" – "); continue; }
+    if (val == null && (!/\d/.test(String(raw)) || /\d{1,2}\.\d{1,2}\.\d{2,4}/.test(String(raw)))) { if (!out.date && /\d/.test(String(raw))) out.date = String(raw); continue; }
+    if (val == null) { out.rows.push({ lab, val: null, to: "", skip: false, bad: String(raw) }); continue; }
+    const k = cmKey(lab), hit = CM_MAP.find(([p]) => k.startsWith(p)), skip = !hit && CM_SKIP.some(p => k.startsWith(p));
+    const e = { lab, val, to: hit ? (hit[1] === "mkm" ? MKM_ROWS[hit[2]] : AUS_FIX[hit[2]]) : "", skip };
+    if (hit) { const a = out[hit[1]], cur = num(a[hit[2]]) || 0; a[hit[2]] = String(Math.round((cur + Math.abs(val)) * 100) / 100).replace(".", ","); }
+    out.rows.push(e);
+  }
+  return out;
+}
 export const N_ANK = 13, N_MKB = 14; // freie Zeilen: Ausgaben A24:A36, „Mit Cardmarket bezahlt“ C23:C36
 
 // Tabelle1 als Zellen {Adresse: {v} | {f}} im Aufbau der Vorlage. s = summarize(), m = Handeingaben.
@@ -128,14 +153,14 @@ export function preview(C) {
   const out = {}; for (const a of Object.keys(C)) if (C[a].f) out[a] = r2(dv(a)); return out;
 }
 
-const M = { gen: 0, unlocked: false, pinBusy: false, posArt: null, posErr: "", month: "", busy: false, prog: "", err: "", res: null, at: "", m: null };
+const M = { cm: null, gen: 0, unlocked: false, pinBusy: false, posArt: null, posErr: "", month: "", busy: false, prog: "", err: "", res: null, at: "", m: null };
 const MONTHS = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 const monthName = ym => { const [y, mo] = ym.split("-").map(Number); return `${MONTHS[mo - 1]} ${y}`; };
 const lastDay = ym => { const [y, mo] = ym.split("-").map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 
 const freshInputs = () => ({ exp: "", expGs: "", mkm: [], aus: [], ank: Array.from({ length: 4 }, () => ({ t: "", b: "" })), mkb: Array.from({ length: 2 }, () => ({ t: "", e: "", v: "" })) });
 // Tommy 18.12.: nur Tommy, PIN bei jedem Öffnen. Beim Verlassen der Seite alles vergessen und wieder sperren.
-export function lockMonat() { M.gen++; M.unlocked = false; M.busy = false; M.res = null; M.posArt = null; M.posErr = ""; M.err = ""; M.prog = ""; M.m = freshInputs(); }
+export function lockMonat() { M.gen++; M.unlocked = false; M.busy = false; M.res = null; M.posArt = null; M.posErr = ""; M.err = ""; M.prog = ""; M.m = freshInputs(); M.cm = null; M.cmSet = []; }
 
 export function renderMonat(app, X) {
   const { esc } = X;
@@ -162,7 +187,7 @@ export function renderMonat(app, X) {
   const detT = k => { const d = s?.det[k]; if (!d || !Object.keys(d).length) return ""; return `<details style="margin-top:6px"><summary class="muted">${esc(GROUPS[k])}: nach Artikel und Konto</summary><table><tr><th>Artikel · Konto</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(d).sort((a, b) => b[1].haben - a[1].haben).map(([lab, x]) => `<tr><td>${esc(lab)}</td><td style="text-align:right">${x.n}</td><td style="text-align:right">${money(x.soll)}</td><td style="text-align:right">${money(x.haben)}</td></tr>`).join("")}</table></details>`; };
   const iglT = () => { const I = s?.igl || []; if (!I.length) return ""; const inv = e => e.id > 0 && (!e.typ || /^out_(invoice|refund)$/.test(e.typ)), pdfIds = I.filter(inv).map(e => e.id).join(",");
     const lk = (id, pdf) => M.web ? `${M.web}${pdf ? "/report/pdf/account.report_invoice/" + id : "/web#id=" + id + "&model=account.move&view_type=form"}` : "";
-    return `<details open style="margin-top:6px"><summary><b>Innergemeinschaftliche Lieferungen: ${I.length} Rechnung(en), netto ${money(I.reduce((t, e) => t + e.netto, 0))}</b></summary><table><tr><th>Rechnung</th><th>Datum</th><th>Kunde</th><th>Land</th><th>UID</th><th>Netto</th><th></th></tr>${I.map(e => `<tr><td>${lk(e.id) ? `<a href="${esc(lk(e.id))}" target="_blank" rel="noopener">${esc(e.name)}</a>` : esc(e.name)}</td><td>${esc((e.date || "").split("-").reverse().join("."))}</td><td>${esc(e.kunde || "")}</td><td>${esc(e.land || "")}</td><td class="mono">${esc(e.uid || "")}</td><td style="text-align:right">${money(e.netto)}</td><td>${inv(e) && lk(e.id, 1) ? `<a href="${esc(lk(e.id, 1))}" target="_blank" rel="noopener">PDF</a>` : ""}${(e.warn || []).length ? ` <span class="bad">${esc(e.warn.join(", "))}</span>` : ""}</td></tr>`).join("")}</table>${s.iglErr ? `<p class="bad">Rechnungsdaten (Datum, Kunde, UID) nicht lesbar: ${esc(s.iglErr)}</p>` : ""}<p>${pdfIds && lk(pdfIds, 1) ? `<a class="btn" href="${esc(lk(pdfIds, 1))}" target="_blank" rel="noopener">Alle ${pdfIds.split(",").length} Rechnungen als ein PDF öffnen</a>` : ""} <span class="muted" style="font-size:12px">Öffnet das PDF aus etron in einem neuen Tab. Dort auf das Download-Symbol klicken und im Speichern-Fenster den Dropbox-Ordner „Buchhaltung\\Claude“ wählen, z. B. als „IGL ${esc(monthName(M.res.month))}.pdf“. Chrome überschreibt nichts, bei gleichem Namen fragt es nach.</span></p><p class="muted" style="font-size:12px">Für die Buchhaltung: Rechnungskopie, gültige UID des Kunden und Versandnachweis (z. B. Hermes-Beleg) ablegen; Meldung in UVA und Zusammenfassender Meldung.</p></details>`; };
+    return `<details open style="margin-top:6px"><summary><b>Innergemeinschaftliche Lieferungen: ${I.length} Rechnung(en), netto ${money(I.reduce((t, e) => t + e.netto, 0))}</b></summary><table><tr><th>Rechnung</th><th>Datum</th><th>Kunde</th><th>Land</th><th>UID</th><th>Netto</th><th></th></tr>${I.map(e => `<tr><td>${lk(e.id) ? `<a href="${esc(lk(e.id))}" target="_blank" rel="noopener">${esc(e.name)}</a>` : esc(e.name)}</td><td>${esc((e.date || "").split("-").reverse().join("."))}</td><td>${esc(e.kunde || "")}</td><td>${esc(e.land || "")}</td><td class="mono">${esc(e.uid || "")}</td><td style="text-align:right">${money(e.netto)}</td><td>${inv(e) && lk(e.id, 1) ? `<a href="${esc(lk(e.id, 1))}" target="_blank" rel="noopener">PDF</a>` : ""}${(e.warn || []).length ? ` <span class="bad">${esc(e.warn.join(", "))}</span>` : ""}</td></tr>`).join("")}</table>${s.iglHint ? `<p class="muted" style="font-size:12px"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#c9a227;margin-right:6px;vertical-align:middle"></span>${esc(s.iglHint)}</p>` : ""}${s.iglErr ? `<p class="bad">Rechnungsdaten (Datum, Kunde, UID) nicht lesbar: ${esc(s.iglErr)}</p>` : ""}<p>${pdfIds && lk(pdfIds, 1) ? `<a class="btn" href="${esc(lk(pdfIds, 1))}" target="_blank" rel="noopener">Alle ${pdfIds.split(",").length} Rechnungen als ein PDF öffnen</a>` : ""} <span class="muted" style="font-size:12px">Öffnet das PDF aus etron in einem neuen Tab. Dort auf das Download-Symbol klicken und im Speichern-Fenster den Dropbox-Ordner „Buchhaltung\\Claude“ wählen, z. B. als „IGL ${esc(monthName(M.res.month))}.pdf“. Chrome überschreibt nichts, bei gleichem Namen fragt es nach.</span></p><p class="muted" style="font-size:12px">Für die Buchhaltung: Rechnungskopie, gültige UID des Kunden und Versandnachweis (z. B. Hermes-Beleg) ablegen; Meldung in UVA und Zusammenfassender Meldung.</p></details>`; };
   const posT = () => M.posErr ? `<p class="muted">Kassenartikel mit UST_0 nicht lesbar: ${esc(M.posErr)}</p>` : M.posArt && M.posArt.length ? `<details style="margin-top:6px" open><summary class="muted">Kassa: welche Artikel wurden mit UST_0 verkauft (aus den Kassenaufträgen, netto)</summary><table><tr><th>Artikel</th><th>Menge</th><th>Netto</th></tr>${M.posArt.map(x => `<tr><td>${esc(x.name)}</td><td style="text-align:right">${money(x.qty).replace(/,00$/, "")}</td><td style="text-align:right">${money(x.sum)}</td></tr>`).join("")}</table></details>` : "";
   const L = (lab, a) => `<tr><td>${esc(lab)}</td><td style="text-align:right"><b>${money(cv(a))}</b></td></tr>`;
   const resT = () => `${L("Umsatz 20% (netto nach GS & Ret)", "D3")}${L("Umsatz 20% Sonstige Leistungen", "D4")}${L("Umsatz 10%", "D5")}${L("Export 0%", "D2")}${L("Differenzbesteuerung (Einnahmen)", "D6")}${L("IGL 0% (innergemeinschaftliche Lieferung)", "D8")}${L("Gesamt Netto (inkl. IGL)", "D7")}${L("Pfand-Gewinn (eigene Zeile)", "D42")}${C.D18 ? L("UST_0 Kassa ohne Artikel (prüfen)", "D18") : ""}${L("Umsatz MKM gesamt", "B17")}${L("Ausgaben Differenzbesteuerung", "B37")}${L("Brutto Gewinn Differenzbesteuerung", "D38")}${L("Netto Gewinn", "D39")}${L("20% MwSt", "D40")}`;
@@ -175,6 +200,7 @@ export function renderMonat(app, X) {
     ${s ? `<p class="muted">${esc(monthName(M.res.month))}, gelesen ${esc(M.at)}. Nur gebuchte Zeilen, Zeilen ohne Steuer (Kassa) zählen nicht.</p>
     ${s.warn.length ? `<div class="note bad">${s.warn.map(esc).join("<br>")}</div>` : ""}
     <table><tr><th>Steuergruppe</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.keys(GROUPS).map(gRow).join("")}</table>
+    ${s.rund?.n ? `<p class="muted" style="font-size:12px">Rundungen: ${s.rund.n} Rundungszeile(n), zusammen ${money(s.rund.sum)}, sind direkt mit dem Umsatz verrechnet (nicht als GS &amp; Ret). Für die Gegenprobe: In etron sind Soll und Haben dadurch je um ${money(s.rund.soll)} höher (Summe über alle Steuergruppen).</p>` : ""}
     <p class="muted" style="font-size:12px">Gegenprobe: Zeilenzahl, Soll und Haben müssen zu etron passen (Buchungszeilen, Preset „Steuern &amp; Produkt“, Datum = Monat). UST_0 ist hier in Post (mit Artikel), Pfand und Kassa ohne Artikel geteilt.</p>
     ${iglT()}${detT("post")}${detT("pfand")}${detT("u0k")}${detT("diff")}${posT()}
     ${Object.keys(s.oss).length ? `<details style="margin-top:6px"><summary class="muted">EU-OSS (nicht in der Excel, für die Quartalsabgabe): ${Object.keys(s.oss).length} Länder, Haben ${money(Object.values(s.oss).reduce((t, o) => t + o.haben, 0))}</summary><table><tr><th>Land</th><th>Steuer</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(s.oss).sort().map(([k, o]) => `<tr><td>${esc(k)}</td><td>${esc(o.name)}</td><td style="text-align:right">${o.n}</td><td style="text-align:right">${money(o.soll)}</td><td style="text-align:right">${money(o.haben)}</td></tr>`).join("")}</table></details>` : ""}` : `<p class="muted">Monat wählen und „Aus etron holen“.</p>`}
@@ -182,6 +208,8 @@ export function renderMonat(app, X) {
   <div class="panel"><h2 style="margin-top:0">Von Hand</h2><p class="muted">Optional: was du hier einträgst, kommt in die Excel. Du kannst es auch erst in der Excel ergänzen. Eingaben bleiben nur, bis die App neu geladen wird.</p>
     <table style="width:auto"><tr><td>Export 0% (Drittland / Reverse Charge): Umsatz Netto</td><td>${inp("exp", M.m.exp, "0,00")}</td><td>GS &amp; Ret</td><td>${inp("expGs", M.m.expGs, "0,00")}</td></tr></table>
     <h3>Cardmarket-Monatsübersicht (Umsatz MKM)</h3>
+    <div id="mm-cmdrop" style="border:1px dashed #999;border-radius:6px;padding:10px;margin:4px 0 8px"><label class="btn" style="cursor:pointer">Cardmarket-Datei importieren<input type="file" id="mm-cmfile" accept=".xls,.xlsx" style="display:none"></label> <span class="muted" style="font-size:12px">oder die transactions.xls hierher ziehen. Die Datei bleibt hier im Browser und füllt die Felder unten und bei den Ausgaben aus. Du kannst danach alles von Hand ändern. Verkäufe, Provisionen, Treuhandgebühren und Auszahlungen werden nicht übernommen.</span>
+    ${M.cm ? `<p style="margin:8px 0 4px"><b>${esc(M.cm.name)}</b>${M.cm.date ? ` <span class="muted">(${esc(M.cm.date)})</span>` : ""}: ${M.cm.rows.filter(r => r.to).length} Werte übernommen.</p>${M.cm.err ? `<p class="bad">${esc(M.cm.err)}</p>` : ""}<table style="width:auto;font-size:12px"><tr><th>In der Datei</th><th>Betrag</th><th>übernommen nach</th></tr>${M.cm.rows.map(r => `<tr><td>${esc(r.lab)}</td><td style="text-align:right">${r.val == null ? esc(r.bad || "") : money(r.val)}</td><td class="muted">${r.val == null ? "Betrag nicht lesbar, bitte von Hand eintragen" : r.to ? esc(r.to) : r.skip ? "nicht übernommen (wie vereinbart)" : "nicht zugeordnet, bitte prüfen"}</td></tr>`).join("")}</table>` : ""}</div>
     <table style="width:auto">${MKM_ROWS.map((t, i) => `<tr><td>${esc(t)}</td><td>${inp("mkm." + i, M.m.mkm[i])}</td></tr>`).join("")}</table>
     <h3>Ausgaben</h3>
     <table style="width:auto">${AUS_FIX.map((t, i) => `<tr><td>${esc(t)}</td><td>${inp("aus." + i, M.m.aus[i])}</td></tr>`).join("")}
@@ -206,9 +234,28 @@ export function renderMonat(app, X) {
   }));
   // Nur das Ergebnis neu rechnen (kein Neuaufbau der Seite: Tab/Klick bleiben erhalten)
   app.querySelectorAll("[data-mm]").forEach(el => el.addEventListener("change", () => { C = sheetCells(s, M.m); P = preview(C); const r = $("mm-res"); if (r) r.innerHTML = resT(); }));
+  const cmIn = $("mm-cmfile"), cmDrop = $("mm-cmdrop");
+  if (cmIn) cmIn.onchange = () => cmIn.files[0] && importCm(X, cmIn.files[0]);
+  if (cmDrop) { cmDrop.ondragover = e => { e.preventDefault(); cmDrop.style.background = "rgba(128,128,128,.12)"; }; cmDrop.ondragleave = () => { cmDrop.style.background = ""; }; cmDrop.ondrop = e => { e.preventDefault(); cmDrop.style.background = ""; const f = e.dataTransfer?.files?.[0]; if (f) importCm(X, f); }; }
   if ($("mm-ank")) $("mm-ank").onclick = () => { M.m.ank.push({ t: "", b: "" }); X.rerender(); };
   if ($("mm-mkb")) $("mm-mkb").onclick = () => { M.m.mkb.push({ t: "", e: "", v: "" }); X.rerender(); };
   $("mm-xl").onclick = () => xlsx(X).catch(e => X.toast("Excel: " + (e.message || e)));
+}
+
+// Cardmarket-Datei lesen: nur im Browser, nichts wird gespeichert oder verschickt
+async function importCm(X, file) {
+  if (!M.unlocked || !X.isBoss()) return; const gen = M.gen;
+  try {
+    if (file.size > 5e6) throw new Error("Datei zu groß, erwartet wird die Monatsübersicht transactions.xls");
+    await X.loadXlsx(); if (gen !== M.gen) return; const XL = window.XLSX, buf = await file.arrayBuffer(); if (gen !== M.gen) return; const wb = XL.read(buf, { type: "array", raw: true, codepage: 65001 });
+    const ws = wb.Sheets[wb.SheetNames[0]], rows = XL.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+    const r = parseCm(rows);
+    if (!r.rows.some(e => e.to)) throw new Error("In der Datei wurde keine bekannte Cardmarket-Zeile gefunden (z. B. „Einkäufe“, „Stornierungen“). Ist es die Monatsübersicht transactions.xls?");
+    (M.cmSet || []).forEach(([k, i]) => { M.m[k][i] = ""; }); M.cmSet = [];
+    r.mkm.forEach((v, i) => { if (v != null) { M.m.mkm[i] = v; M.cmSet.push(["mkm", i]); } }); r.aus.forEach((v, i) => { if (v != null) { M.m.aus[i] = v; M.cmSet.push(["aus", i]); } });
+    M.cm = { name: file.name, date: r.date, rows: r.rows, err: "" };
+  } catch (e) { if (gen !== M.gen) return; M.cm = { name: file.name, date: "", rows: [], err: String(e.message || e).slice(0, 300) + (M.cmSet?.length ? " Die Werte aus der vorigen Datei stehen noch in den Feldern." : "") }; }
+  X.rerender();
 }
 
 async function load(X) {
@@ -219,7 +266,7 @@ async function load(X) {
     const call = (m, p) => X.ewCall(c, "GET", "/search_read/" + m, p).then(X.ewList);
     const taxes = await call("account.tax", { domain: [["active", "in", [true, false]]], fields: ["id", "name", "amount", "type_tax_use"], limit: 2000 });
     const dom = [["date", ">=", ym + "-01"], ["date", "<=", lastDay(ym)], ["tax_ids", "!=", false], ["parent_state", "!=", "cancel"]];
-    const fields = ["id", "debit", "credit", "tax_ids", "product_id", "account_id", "parent_state", "move_id"];
+    const fields = ["id", "debit", "credit", "tax_ids", "product_id", "account_id", "parent_state", "move_id", "display_type", "name"];
     const lines = []; let last = 0;
     for (let i = 0; i < 500; i++) {
       const r = await call("account.move.line", { domain: [...dom, ["id", ">", last]], fields, limit: 2000, order: "id" });
@@ -269,7 +316,8 @@ async function xlsx(X) {
   for (const k of ["post", "pfand", "u0k", "diff"]) if (s.det[k]) { D.push([], [GROUPS[k] + ": nach Artikel · Konto", "Zeilen", "Soll", "Haben"]); for (const [lab, x] of Object.entries(s.det[k])) D.push([lab, x.n, x.soll, x.haben]); }
   if (Object.keys(s.oss).length) { D.push([], ["EU-OSS (nicht im Monatsabschluss)", "Zeilen", "Soll", "Haben"]); for (const [k, o] of Object.entries(s.oss).sort()) D.push([k + " · " + o.name, o.n, o.soll, o.haben]); }
   if (M.posArt?.length) { D.push([], ["Kassa: Artikel mit UST_0 (Kassenaufträge, netto)", "Menge", "", "Netto"]); for (const x of M.posArt) D.push([x.name, x.qty, "", x.sum]); }
-  if (s.warn.length) { D.push([], ["Hinweise"]); for (const w of s.warn) D.push([w]); }
+  if (s.rund?.n) D.push([], ["Rundungszeilen mit dem Umsatz verrechnet (in etron sind Soll und Haben dadurch je um " + s.rund.soll + " höher)", s.rund.n, "", s.rund.sum]);
+  if (s.warn.length || s.iglHint) { D.push([], ["Hinweise"]); for (const w of s.warn) D.push([w]); if (s.iglHint) D.push([s.iglHint]); }
   const ws2 = XL.utils.aoa_to_sheet(D); ws2["!cols"] = [{ wch: 60 }, { wch: 8 }, { wch: 14 }, { wch: 14 }];
   const wb = XL.utils.book_new(); XL.utils.book_append_sheet(wb, ws, "Tabelle1"); XL.utils.book_append_sheet(wb, ws2, "etron-Details");
   if (s.igl?.length) { const I = [["Innergemeinschaftliche Lieferungen " + monthName(s.month)], [], ["Rechnung", "Datum", "Kunde", "Land", "UID Kunde", "Netto", "Hinweis"]];
