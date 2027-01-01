@@ -18,6 +18,7 @@ const idOf = v => Array.isArray(v) ? +v[0] : +v || 0, nameOf = v => Array.isArra
 
 export const GROUPS = {
   u20: "Umsatz 20%", u20s: "Umsatz 20% Sonstige Leistungen", u10: "Umsatz 10%",
+  igl: "IGL 0% (innergemeinschaftliche Lieferung)",
   post: "Versandkosten Post (UST_0)", pfand: "Pfand (UST_0)", u0k: "UST_0 Kassa ohne Artikel (Konto ≠ Pfand)", diff: "Differenzbesteuerung 0%",
 };
 
@@ -26,6 +27,7 @@ export function taxClass(t) {
   const n = String(t?.name || "").trim(), a = +t?.amount;
   if (t?.type_tax_use && t.type_tax_use !== "sale") return { k: "other" }; // Einkaufssteuern nie als Umsatz
   if (/differenzbesteuer/i.test(n)) return { k: "diff" };
+  if (/^UST_017\b|\bIGL\b/i.test(n)) return { k: "igl" }; // innergemeinschaftliche Lieferung (Tommy 01.01.2027)
   const oss = n.match(/^\s*\d+(?:[.,]\d+)?\s*%\s*([A-Z]{2})\s+VAT\b/);
   if (oss) return { k: "oss", land: oss[1] };
   if (/^UST_0(?![0-9])/i.test(n)) return { k: "u0" };
@@ -43,7 +45,7 @@ export const u0Kind = l => isPfand(l) ? "pfand" : idOf(l.product_id) ? "post" : 
 export function summarize(lines, taxes) {
   const T = new Map(taxes.map(t => [+t.id, t]));
   const G = {}, add = (k, l) => { const g = G[k] || (G[k] = { n: 0, soll: 0, haben: 0 }); g.n++; g.soll += +l.debit || 0; g.haben += +l.credit || 0; };
-  const oss = {}, other = {}, det = {}, warn = [];
+  const oss = {}, other = {}, det = {}, warn = [], igl = {};
   let draft = { n: 0, soll: 0, haben: 0 }, multi = 0;
   for (const l of lines) {
     if (l.parent_state && l.parent_state !== "posted") { if (l.parent_state === "draft") { draft.n++; draft.soll += +l.debit || 0; draft.haben += +l.credit || 0; } continue; }
@@ -56,16 +58,19 @@ export function summarize(lines, taxes) {
       if (c.k === "other") { const o = other[t.name] || (other[t.name] = { n: 0, soll: 0, haben: 0 }); o.n++; o.soll += +l.debit || 0; o.haben += +l.credit || 0; continue; }
       const k = c.k === "u0" ? u0Kind(l) : c.k;
       add(k, l);
+      if (k === "igl") { const mid = idOf(l.move_id), e = igl[mid] || (igl[mid] = { id: mid, name: nameOf(l.move_id), n: 0, soll: 0, haben: 0, konten: new Set() }); e.n++; e.soll += +l.debit || 0; e.haben += +l.credit || 0; e.konten.add(nameOf(l.account_id)); }
       if (k === "post" || k === "pfand" || k === "u0k" || k === "diff") { const lab = (nameOf(l.product_id) || "(ohne Artikel)") + " · " + (nameOf(l.account_id) || "?"); const d = (det[k] || (det[k] = {}))[lab] || (det[k][lab] = { n: 0, soll: 0, haben: 0 }); d.n++; d.soll += +l.debit || 0; d.haben += +l.credit || 0; }
     }
   }
   const rd = o => { for (const v of Object.values(o)) { v.soll = r2(v.soll); v.haben = r2(v.haben); } return o; };
-  rd(G); rd(oss); rd(other); for (const v of Object.values(det)) rd(v); draft = rd({ x: draft }).x;
+  rd(G); rd(oss); rd(other); rd(igl); for (const v of Object.values(det)) rd(v); draft = rd({ x: draft }).x;
   for (const k of Object.keys(GROUPS)) G[k] = G[k] || { n: 0, soll: 0, haben: 0 };
   if (multi) warn.push(`${multi} Buchungszeilen haben mehr als eine Steuer und zählen (wie in etron) in jeder ihrer Steuergruppen.`);
   if (Object.keys(other).length) warn.push(`Unbekannte Steuern, NICHT in der Excel: ${Object.entries(other).map(([n, v]) => `${n} (${v.n} Zeilen, Haben ${v.haben.toFixed(2)}, Soll ${v.soll.toFixed(2)})`).join("; ")}.`);
   if (draft.n) warn.push(`${draft.n} Buchungszeilen mit Steuer sind noch nicht gebucht (Entwurf, Haben ${draft.haben.toFixed(2)}, Soll ${draft.soll.toFixed(2)}) und zählen NICHT.`);
-  return { G, oss, other, det, draft, warn };
+  const iglList = Object.values(igl).map(e => ({ ...e, netto: r2(e.haben - e.soll), konten: [...e.konten] })).sort((a, b) => a.name.localeCompare(b.name));
+  if (iglList.some(e => e.konten.some(k => /\b(10|20)\s*%/.test(k)))) warn.push("IGL-Rechnungen sind auf einem Erlöskonto mit 10 %/20 % USt gebucht (z. B. 4100). Steuer stimmt, das Erlöskonto bitte mit der Buchhaltung klären.");
+  return { G, oss, other, det, draft, warn, igl: iglList };
 }
 
 // Eingabe „1.234,56“ / „1234.56“ / „-12,5“ → Zahl, leer → null
@@ -87,8 +92,9 @@ export function sheetCells(s, m) {
   v("A2", "Export 0%"); v("B2", num(m.expGs)); v("C2", num(m.exp)); f("D2", "C2-B2");
   [["A3", "Umsatz 20%", "u20", 3], ["A4", "Umsatz 20% Sonstige Leistungen", "u20s", 4], ["A5", "Umsatz 10%", "u10", 5]].forEach(([a, t, k, r]) => { v(a, t); v("B" + r, val(k).soll); v("C" + r, val(k).haben); f("D" + r, `C${r}-B${r}`); });
   v("A6", "Differenzbesteuerung"); f("C6", "D37"); f("D6", "C6-B6");
-  f("D7", "SUM(D2:D6)");
-  v("A8", "Pfand (eigene Zeile, nicht in Summe)"); v("B8", val("pfand").soll); v("C8", val("pfand").haben); f("D8", "C8-B8");
+  f("D7", "SUM(D2:D6,D8)");
+  v("A8", "IGL 0% (innergemeinschaftliche Lieferung)"); v("B8", val("igl").soll); v("C8", val("igl").haben); f("D8", "C8-B8");
+  v("A42", "Pfand (eigene Zeile, nicht in Summe)"); v("B42", val("pfand").soll); v("C42", val("pfand").haben); f("D42", "C42-B42");
   v("A9", "Umsatz MKM ");
   MKM_ROWS.forEach((t, i) => { v("A" + (10 + i), t); v("B" + (10 + i), num(m.mkm?.[i])); });
   v("A17", "Gesamt"); f("B17", "SUM(B10:B16)");
@@ -115,6 +121,7 @@ export function preview(C) {
   const memo = {}; function dv(a) { if (a in memo) return memo[a]; const c = C[a]; if (!c?.f) return memo[a] = n(a); const f = c.f;
     let m; if ((m = f.match(/^([A-Z])(\d+)-([A-Z])(\d+)$/))) return memo[a] = dv(m[1] + m[2]) - dv(m[3] + m[4]);
     if ((m = f.match(/^SUM\(([A-Z])(\d+):[A-Z](\d+)\)$/))) return memo[a] = sum(m[1], +m[2], +m[3]);
+    if ((m = f.match(/^SUM\((.+)\)$/))) return memo[a] = m[1].split(",").reduce((t, part) => { const q = part.trim().match(/^([A-Z])(\d+)(?::[A-Z](\d+))?$/); return t + (q ? (q[3] ? sum(q[1], +q[2], +q[3]) : dv(q[1] + q[2])) : 0); }, 0);
     if ((m = f.match(/^([A-Z])(\d+)\/1\.2$/))) return memo[a] = dv(m[1] + m[2]) / 1.2;
     if ((m = f.match(/^([A-Z])(\d+)$/))) return memo[a] = dv(m[1] + m[2]);
     return memo[a] = 0; }
@@ -153,9 +160,12 @@ export function renderMonat(app, X) {
   const txt = (id, val, ph = "", w = 240) => `<input data-mm="${id}" id="mm-${id.replace(/\./g, "-")}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" style="width:${w}px">`;
   const gRow = k => { const g = s?.G[k]; return `<tr><td>${esc(GROUPS[k])}</td><td style="text-align:right">${g ? g.n : ""}</td><td style="text-align:right">${g ? money(g.soll) : ""}</td><td style="text-align:right">${g ? money(g.haben) : ""}</td></tr>`; };
   const detT = k => { const d = s?.det[k]; if (!d || !Object.keys(d).length) return ""; return `<details style="margin-top:6px"><summary class="muted">${esc(GROUPS[k])}: nach Artikel und Konto</summary><table><tr><th>Artikel · Konto</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(d).sort((a, b) => b[1].haben - a[1].haben).map(([lab, x]) => `<tr><td>${esc(lab)}</td><td style="text-align:right">${x.n}</td><td style="text-align:right">${money(x.soll)}</td><td style="text-align:right">${money(x.haben)}</td></tr>`).join("")}</table></details>`; };
+  const iglT = () => { const I = s?.igl || []; if (!I.length) return s?.iglErr ? `<p class="bad">IGL-Rechnungen nicht lesbar: ${esc(s.iglErr)}</p>` : "";
+    const lk = (id, pdf) => M.web ? `${M.web}${pdf ? "/report/pdf/account.report_invoice/" + id : "/web#id=" + id + "&model=account.move&view_type=form"}` : "";
+    return `<details open style="margin-top:6px"><summary><b>Innergemeinschaftliche Lieferungen: ${I.length} Rechnung(en), netto ${money(I.reduce((t, e) => t + e.netto, 0))}</b></summary><table><tr><th>Rechnung</th><th>Datum</th><th>Kunde</th><th>Land</th><th>UID</th><th>Netto</th><th></th></tr>${I.map(e => `<tr><td>${lk(e.id) ? `<a href="${esc(lk(e.id))}" target="_blank" rel="noopener">${esc(e.name)}</a>` : esc(e.name)}</td><td>${esc((e.date || "").split("-").reverse().join("."))}</td><td>${esc(e.kunde || "")}</td><td>${esc(e.land || "")}</td><td class="mono">${esc(e.uid || "")}</td><td style="text-align:right">${money(e.netto)}</td><td>${lk(e.id, 1) ? `<a href="${esc(lk(e.id, 1))}" target="_blank" rel="noopener">PDF</a>` : ""}${(e.warn || []).length ? ` <span class="bad">${esc(e.warn.join(", "))}</span>` : ""}</td></tr>`).join("")}</table><p class="muted" style="font-size:12px">Für die Buchhaltung: Rechnungskopie, gültige UID des Kunden und Versandnachweis (z. B. Hermes-Beleg) ablegen; Meldung in UVA und Zusammenfassender Meldung.</p></details>`; };
   const posT = () => M.posErr ? `<p class="muted">Kassenartikel mit UST_0 nicht lesbar: ${esc(M.posErr)}</p>` : M.posArt && M.posArt.length ? `<details style="margin-top:6px" open><summary class="muted">Kassa: welche Artikel wurden mit UST_0 verkauft (aus den Kassenaufträgen, netto)</summary><table><tr><th>Artikel</th><th>Menge</th><th>Netto</th></tr>${M.posArt.map(x => `<tr><td>${esc(x.name)}</td><td style="text-align:right">${money(x.qty).replace(/,00$/, "")}</td><td style="text-align:right">${money(x.sum)}</td></tr>`).join("")}</table></details>` : "";
   const L = (lab, a) => `<tr><td>${esc(lab)}</td><td style="text-align:right"><b>${money(cv(a))}</b></td></tr>`;
-  const resT = () => `${L("Umsatz 20% (netto nach GS & Ret)", "D3")}${L("Umsatz 20% Sonstige Leistungen", "D4")}${L("Umsatz 10%", "D5")}${L("Export 0%", "D2")}${L("Differenzbesteuerung (Einnahmen)", "D6")}${L("Gesamt Netto", "D7")}${L("Pfand-Gewinn (eigene Zeile)", "D8")}${C.D18 ? L("UST_0 Kassa ohne Artikel (prüfen)", "D18") : ""}${L("Umsatz MKM gesamt", "B17")}${L("Ausgaben Differenzbesteuerung", "B37")}${L("Brutto Gewinn Differenzbesteuerung", "D38")}${L("Netto Gewinn", "D39")}${L("20% MwSt", "D40")}`;
+  const resT = () => `${L("Umsatz 20% (netto nach GS & Ret)", "D3")}${L("Umsatz 20% Sonstige Leistungen", "D4")}${L("Umsatz 10%", "D5")}${L("Export 0%", "D2")}${L("Differenzbesteuerung (Einnahmen)", "D6")}${L("IGL 0% (innergemeinschaftliche Lieferung)", "D8")}${L("Gesamt Netto (inkl. IGL)", "D7")}${L("Pfand-Gewinn (eigene Zeile)", "D42")}${C.D18 ? L("UST_0 Kassa ohne Artikel (prüfen)", "D18") : ""}${L("Umsatz MKM gesamt", "B17")}${L("Ausgaben Differenzbesteuerung", "B37")}${L("Brutto Gewinn Differenzbesteuerung", "D38")}${L("Netto Gewinn", "D39")}${L("20% MwSt", "D40")}`;
   app.innerHTML = `<div><h1>Monatsabschluss</h1><p class="sub">Holt die Netto-Umsätze je Steuer aus den etron-Buchungszeilen (wie „Fibu Daten → Buchungszeilen“, nach Steuer gruppiert) und erstellt die Excel im Aufbau deiner Vorlage. Liest nur Beträge, Steuer, Artikel und Konto, keine Kundendaten. In etron wird nichts geändert, nichts wird gespeichert.</p></div>
   <div class="panel"><div class="row">
     <label>Monat <input type="month" id="mm-month" value="${esc(M.month)}" ${M.busy ? "disabled" : ""}></label>
@@ -166,7 +176,7 @@ export function renderMonat(app, X) {
     ${s.warn.length ? `<div class="note bad">${s.warn.map(esc).join("<br>")}</div>` : ""}
     <table><tr><th>Steuergruppe</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.keys(GROUPS).map(gRow).join("")}</table>
     <p class="muted" style="font-size:12px">Gegenprobe: Zeilenzahl, Soll und Haben müssen zu etron passen (Buchungszeilen, Preset „Steuern &amp; Produkt“, Datum = Monat). UST_0 ist hier in Post (mit Artikel), Pfand und Kassa ohne Artikel geteilt.</p>
-    ${detT("post")}${detT("pfand")}${detT("u0k")}${detT("diff")}${posT()}
+    ${iglT()}${detT("post")}${detT("pfand")}${detT("u0k")}${detT("diff")}${posT()}
     ${Object.keys(s.oss).length ? `<details style="margin-top:6px"><summary class="muted">EU-OSS (nicht in der Excel, für die Quartalsabgabe): ${Object.keys(s.oss).length} Länder, Haben ${money(Object.values(s.oss).reduce((t, o) => t + o.haben, 0))}</summary><table><tr><th>Land</th><th>Steuer</th><th>Zeilen</th><th>Soll</th><th>Haben</th></tr>${Object.entries(s.oss).sort().map(([k, o]) => `<tr><td>${esc(k)}</td><td>${esc(o.name)}</td><td style="text-align:right">${o.n}</td><td style="text-align:right">${money(o.soll)}</td><td style="text-align:right">${money(o.haben)}</td></tr>`).join("")}</table></details>` : ""}` : `<p class="muted">Monat wählen und „Aus etron holen“.</p>`}
   </div>
   <div class="panel"><h2 style="margin-top:0">Von Hand</h2><p class="muted">Optional: was du hier einträgst, kommt in die Excel. Du kannst es auch erst in der Excel ergänzen. Eingaben bleiben nur, bis die App neu geladen wird.</p>
@@ -209,7 +219,7 @@ async function load(X) {
     const call = (m, p) => X.ewCall(c, "GET", "/search_read/" + m, p).then(X.ewList);
     const taxes = await call("account.tax", { domain: [["active", "in", [true, false]]], fields: ["id", "name", "amount", "type_tax_use"], limit: 2000 });
     const dom = [["date", ">=", ym + "-01"], ["date", "<=", lastDay(ym)], ["tax_ids", "!=", false], ["parent_state", "!=", "cancel"]];
-    const fields = ["id", "debit", "credit", "tax_ids", "product_id", "account_id", "parent_state"];
+    const fields = ["id", "debit", "credit", "tax_ids", "product_id", "account_id", "parent_state", "move_id"];
     const lines = []; let last = 0;
     for (let i = 0; i < 500; i++) {
       const r = await call("account.move.line", { domain: [...dom, ["id", ">", last]], fields, limit: 2000, order: "id" });
@@ -218,6 +228,18 @@ async function load(X) {
     }
     if (gen !== M.gen) return;
     M.res = { ...summarize(lines, taxes), month: ym };
+    // IGL-Rechnungen: Datum, Land, UID des Kunden (nur hier in der App sichtbar, für den Nachweis)
+    if (M.res.igl.length) try {
+      prog("IGL-Rechnungen …");
+      const mv = await call("account.move", { domain: [["id", "in", M.res.igl.map(e => e.id)]], fields: ["id", "name", "invoice_date", "partner_id", "fiscal_position_id", "move_type"], limit: 500 }); if (gen !== M.gen) return;
+      const pids = [...new Set(mv.map(m => idOf(m.partner_id)).filter(Boolean))];
+      const pa = pids.length ? await call("res.partner", { domain: [["id", "in", pids]], fields: ["id", "name", "vat", "country_id", "is_company"], limit: 500 }) : []; if (gen !== M.gen) return;
+      const PM = new Map(pa.map(p => [+p.id, p])), MM = new Map(mv.map(m => [+m.id, m]));
+      for (const e of M.res.igl) { const m = MM.get(e.id) || {}, p = PM.get(idOf(m.partner_id)) || {};
+        Object.assign(e, { date: m.invoice_date || "", typ: m.move_type || "", kunde: p.name || nameOf(m.partner_id), uid: p.vat || "", land: nameOf(p.country_id), firma: !!p.is_company, fp: nameOf(m.fiscal_position_id) });
+        e.warn = [!e.uid && "keine UID", /^(AT|Österreich|Austria)/i.test(e.land) || /^AT/i.test(e.uid) ? "Kunde in Österreich" : "", !e.firma && "keine Firma"].filter(Boolean); }
+    } catch (e) { if (gen !== M.gen) return; M.res.iglErr = String(e.message || e).slice(0, 200); }
+    M.web = String(c.url || "").replace(/\/api\/.*$/, "").replace(/\/+$/, "");
     // Kassenartikel mit UST_0 (nur Artikel, Menge, Netto; keine Kunden)
     M.posArt = null; M.posErr = "";
     const u0 = taxes.filter(t => taxClass(t).k === "u0").map(t => +t.id);
@@ -250,6 +272,10 @@ async function xlsx(X) {
   if (s.warn.length) { D.push([], ["Hinweise"]); for (const w of s.warn) D.push([w]); }
   const ws2 = XL.utils.aoa_to_sheet(D); ws2["!cols"] = [{ wch: 60 }, { wch: 8 }, { wch: 14 }, { wch: 14 }];
   const wb = XL.utils.book_new(); XL.utils.book_append_sheet(wb, ws, "Tabelle1"); XL.utils.book_append_sheet(wb, ws2, "etron-Details");
+  if (s.igl?.length) { const I = [["Innergemeinschaftliche Lieferungen " + monthName(s.month)], [], ["Rechnung", "Datum", "Kunde", "Land", "UID Kunde", "Netto", "Hinweis"]];
+    for (const e of s.igl) I.push([e.name, (e.date || "").split("-").reverse().join("."), e.kunde || "", e.land || "", e.uid || "", e.netto, (e.warn || []).join(", ")]);
+    I.push([], ["Summe", "", "", "", "", r2(s.igl.reduce((t, e) => t + e.netto, 0))]);
+    const ws3 = XL.utils.aoa_to_sheet(I); ws3["!cols"] = [{ wch: 16 }, { wch: 11 }, { wch: 36 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 30 }]; XL.utils.book_append_sheet(wb, ws3, "IGL"); }
   XL.writeFile(wb, monthName(s.month) + ".xlsx");
   X.toast("Excel erstellt: " + monthName(s.month) + ".xlsx");
 }
