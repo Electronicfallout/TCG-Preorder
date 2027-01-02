@@ -45,7 +45,10 @@ const CM_OK = {};
 const cmCat = async (what, game) => { const r = await fetch(cmUrlOf({ what, game }), { credentials: 'omit', signal: AbortSignal.timeout(120e3) }); if (!r.ok) throw new Error('Katalog HTTP ' + r.status); const p = (await r.json()).products; if (!Array.isArray(p)) throw new Error('Katalog unlesbar'); return p.map((x) => +x.idProduct); };
 function cmOkSet(game) {
   const c = CM_OK[game]; if (c && Date.now() - c.t < 6 * 3600e3) return c.p;
-  const p = (async () => { const [z, n, s] = await Promise.all([cmCat('zubehoer', 1), cmCat('nonsingles', game), cmCat('singles', game)]); if (z.length < 1000 || s.length < 100) throw new Error('Katalog unvollständig'); const S = new Set(s); return new Set(z.concat(n).filter((i) => i > 0 && !S.has(i))); })();
+  const p = (async () => {
+    // 1.72: „Spiel 99“ = spielunabhängiges Zubehör, dafür gibt es bei Cardmarket nur den Zubehör-Katalog
+    if (game === 99) { const z = await cmCat('zubehoer', 1); if (z.length < 1000) throw new Error('Katalog unvollständig'); return new Set(z.filter((i) => i > 0)); }
+    const [z, n, s] = await Promise.all([cmCat('zubehoer', 1), cmCat('nonsingles', game), cmCat('singles', game)]); if (z.length < 1000 || s.length < 100) throw new Error('Katalog unvollständig'); const S = new Set(s); return new Set(z.concat(n).filter((i) => i > 0 && !S.has(i))); })();
   CM_OK[game] = { t: Date.now(), p }; p.catch(() => { delete CM_OK[game]; }); return p;
 }
 // Eine frisch gelesene Listung freigeben? 'ok' oder der Grund, warum nicht
