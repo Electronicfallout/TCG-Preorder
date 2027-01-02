@@ -15,9 +15,9 @@ const ANY = ["active", "in", [true, false]];
 export const REASONS = { guthaben: "Guthaben (Gutschein, E-Wallet, Gutschrift)", app: "Kunde in unserer App", auftrag: "Auftrag", rechnung: "Rechnung oder offene Buchung", kasse: "Kassenbeleg", lieferung: "Lieferung", sonst: "sonstiger Eintrag in etron",
   einkauf: "Lieferant oder Ankauf", firma: "Firma", gpsr: "Hersteller oder verantwortliche Person (GPSR)", mitarbeiter: "Mitarbeiter", webshop: "Webshop-Konto", cm: "Cardmarket-Name", neu: "neue Adresse seit dem Livegang", hand: "von dir auf „Bleibt“ gesetzt" };
 
-// [Grund, Anzeige bei fehlendem Leserecht, Modell, Kontaktfelder, Zusatzbedingung, Pflicht]
+// [Grund, Anzeige bei fehlendem Leserecht, Modell, Kontaktfelder, Zusatzbedingung, Pflicht]. Archivierte Einträge zählen überall mit (siehe hasActive)
 export const SOURCES = [
-  ["guthaben", "Guthaben", "loyalty.card", ["partner_id"], [["points", "!=", 0], ANY], true],
+  ["guthaben", "Guthaben", "loyalty.card", ["partner_id"], [["points", "!=", 0]], true],
   ["auftrag", "Aufträge", "sale.order", ["partner_id", "partner_invoice_id", "partner_shipping_id"], [], true],
   ["rechnung", "Rechnungen", "account.move", ["partner_id", "partner_shipping_id"], [], true],
   ["rechnung", "Buchungen", "account.move.line", ["partner_id"], [], true],
@@ -25,7 +25,7 @@ export const SOURCES = [
   ["lieferung", "Lieferungen", "stock.picking", ["partner_id", "owner_id"], [], true],
   ["einkauf", "Einkaufsbestellungen", "purchase.order", ["partner_id"], [], true],
   ["einkauf", "Lieferanten bei Artikeln", "product.supplierinfo", ["partner_id"], [], true],
-  ["gpsr", "Hersteller und GPSR bei Artikeln", "product.template", ["manufacturer_id", "responsible_partner_id", "product_provider_id"], [ANY], true],
+  ["gpsr", "Hersteller und GPSR bei Artikeln", "product.template", ["manufacturer_id", "responsible_partner_id", "product_provider_id"], [], true],
   ["rechnung", "Zahlungen", "account.payment", ["partner_id"], [], false],
   ["rechnung", "Online-Zahlungen", "payment.transaction", ["partner_id"], [], false],
   ["rechnung", "Gespeicherte Zahlungsarten", "payment.token", ["partner_id"], [], false],
@@ -33,15 +33,15 @@ export const SOURCES = [
   ["lieferung", "Eigentümer von Lagerware", "stock.quant", ["owner_id"], [], false],
   ["webshop", "Benutzer", "res.users", ["partner_id"], [], false],
   ["webshop", "Webshop-Merkliste", "product.wishlist", ["partner_id"], [], false],
-  ["mitarbeiter", "Mitarbeiter", "hr.employee.public", ["work_contact_id", "address_id"], [ANY], false],
-  ["mitarbeiter", "Mitarbeiter (Privatadresse)", "hr.employee", ["address_home_id", "work_contact_id"], [ANY], false],
+  ["mitarbeiter", "Mitarbeiter", "hr.employee.public", ["work_contact_id", "address_id"], [], false],
+  ["mitarbeiter", "Mitarbeiter (Privatadresse)", "hr.employee", ["address_home_id", "work_contact_id"], [], false],
   ["sonst", "Reparaturen", "repair.order", ["partner_id"], [], false],
-  ["sonst", "Verkaufschancen", "crm.lead", ["partner_id"], [ANY], false],
+  ["sonst", "Verkaufschancen", "crm.lead", ["partner_id"], [], false],
   ["sonst", "Kalender", "calendar.attendee", ["partner_id"], [], false],
   ["sonst", "Kassa-Knöpfe", "onr_pos.panel_button", ["customer_id"], [], false],
-  ["sonst", "Lager", "stock.warehouse", ["partner_id"], [ANY], false],
+  ["sonst", "Lager", "stock.warehouse", ["partner_id"], [], false],
   ["firma", "Eigene Firma", "res.company", ["partner_id"], [], false],
-  ["sonst", "Versandarten", "delivery.carrier", ["sender_address_id", "pickup_address_id"], [ANY], false],
+  ["sonst", "Versandarten", "delivery.carrier", ["sender_address_id", "pickup_address_id"], [], false],
 ];
 const PF = ["id", "name", "firstname", "lastname", "ref", "phone", "mobile", "email", "zip", "city", "create_date", "is_company", "parent_id", "supplier_rank", "manufacturer_rank", "partner_share", "employee", "user_ids", "active"];
 
@@ -71,6 +71,10 @@ async function readAll(X, c, model, domain, fields, stop) { const out = []; let 
     const r = X.ewList(await X.ewCall(c, "GET", `/search_read/${model}`, { domain: [...domain, ["id", ">", last]], fields, limit: 1000, order: "id" }));
     if (!r.length) return out; out.push(...r); const n = Math.max(...r.map(x => +x.id)); if (!(n > last)) throw new Error(`etron liefert ${model} nicht weiter`); last = n; }
   throw new Error(`zu viele Einträge in ${model}`); }
+const fieldsOf = async (X, c, model) => { const r = await X.ewCall(c, "POST", `/call/${model}/fields_get`, null, { args: [], kwargs: { attributes: ["type"] } }), F = r?.result ?? r ?? {}; if (!F.id) throw new Error(`Felder von ${model} nicht lesbar`); return F; };
+// „Nur eigene Dokumente“ würde fremde Aufträge und Rechnungen still weglassen: dann lieber sperren
+const SEE_ALL = "sales_team.group_sale_salesman_all_leads";
+async function seesAll(X, c) { try { const r = await X.ewCall(c, "POST", "/call/res.users/has_group", null, { args: [SEE_ALL], kwargs: {} }); return (r?.result ?? r) === true; } catch (e) { X.dlog("WARN", "Alte Kunden: Rechte nicht lesbar: " + String(e.message || e).slice(0, 200)); return false; } }
 const orDom = (fields, ids) => [...Array(fields.length - 1).fill("|"), ...fields.map(f => [f, "in", ids])];
 
 // Hauptkontakte prüfen. Liefert je Kontakt: Unteradressen und Grund (leer = kann archiviert werden); miss = nicht lesbare Prüfungen
@@ -81,17 +85,17 @@ export async function evaluate(X, c, mains, { fields, say = () => {}, stop } = {
   while (level.length) { const next = []; say("Lese Unteradressen …");
     for (const part of chunks(level, CH)) for (const k of await readAll(X, c, "res.partner", [["parent_id", "in", part], ANY], fields, stop)) { const id = +k.id, r = root.get(m2o(k.parent_id)); if (!r || root.has(id)) continue; root.set(id, r); info.get(r).kids.push(k); next.push(id); }
     level = next; }
-  const app = X.appCustomers(), ix = appIndex(app); if (!app.length) lock.push("Kunden unserer App");
+  const app = X.appCustomers(), ix = appIndex(app); if (!app.length) lock.push("Kunden unserer App"); if (!await seesAll(X, c)) lock.push("alle Aufträge (der API-Benutzer braucht in etron bei Verkauf „Alle Dokumente“)");
   for (const e of info.values()) for (const p of [e.p, ...e.kids]) e.why ||= ownReason(p, ix);
   for (const [i, [why, label, model, flds, extra, must]] of SOURCES.entries()) {
     const ids = [...root].filter(([, r]) => !info.get(r).why).map(([id]) => id); let ok = true;
     say(`Prüfe ${label} … (${i + 1}/${SOURCES.length})`);
-    try { for (const part of chunks(ids, Math.floor(CH / flds.length))) for (const r of await readAll(X, c, model, [...extra, ...orDom(flds, part)], ["id", ...flds], stop)) for (const f of flds) { const e = info.get(root.get(m2o(r[f]))); if (e) e.why ||= why; } }
+    try { const hasActive = ids.length && (await fieldsOf(X, c, model)).active; for (const part of chunks(ids, Math.floor(CH / flds.length))) for (const r of await readAll(X, c, model, [...extra, ...(hasActive ? [ANY] : []), ...orDom(flds, part)], ["id", ...flds], stop)) for (const f of flds) { const e = info.get(root.get(m2o(r[f]))); if (e) e.why ||= why; } }
     catch (e) { if (stop?.()) throw new Error("Abgebrochen."); ok = false; X.dlog("WARN", `Alte Kunden: ${label} nicht lesbar: ${String(e.message || e).slice(0, 200)}`); }
     if (!ok) (must ? lock : miss).push(label); }
   return { info, miss, lock };
 }
-async function partnerFields(X, c) { const fg = await X.ewCall(c, "POST", "/call/res.partner/fields_get", null, { args: [], kwargs: { attributes: ["type"] } }); const F = fg?.result ?? fg ?? {};
+async function partnerFields(X, c) { const F = await fieldsOf(X, c, "res.partner");
   const f = PF.filter(k => F[k]); for (const k of ["create_date", "is_company", "parent_id", "supplier_rank", "partner_share", "user_ids", "ref"]) if (!f.includes(k)) throw new Error(`etron liefert das Feld „${k}“ nicht, Prüfung nicht möglich.`); return f; }
 async function findTag(X, c) { const r = X.ewList(await X.ewCall(c, "GET", "/search_read/res.partner.category", { domain: [["name", "=", TAG], ANY], fields: ["id", "name"], limit: 5 })); return +r[0]?.id || 0; }
 const idOf = r => { const v = r?.result ?? r; if (typeof v === "number") return v; if (Array.isArray(v)) return idOf(v[0]); if (v && typeof v === "object") return idOf(v.id ?? v.data); return parseInt(v, 10) || 0; };
@@ -148,7 +152,7 @@ async function load(X, opt) { const c = await conf(X); opt.say("Lese alte Kunden
 
 export function renderEtAlt(app, X) {
   const { esc } = X, $ = s => app.querySelector(s);
-  if (!X.isBoss()) { D = fresh(); app.innerHTML = `<div class="panel"><h1>Alte Kunden</h1><p class="muted">Diese Seite kann nur Tommy (TU, mit PIN) öffnen.</p></div>`; return; }
+  if (!X.isBoss()) { D.stop = true; if (!D.busy) D = fresh(); else D.wipe = true; app.innerHTML = `<div class="panel"><h1>Alte Kunden</h1><p class="muted">Diese Seite kann nur Tommy (TU, mit PIN) öffnen.</p></div>`; return; }
   if (!X.etronOn()) { app.innerHTML = `<div class="panel"><h1>Alte Kunden</h1><p class="bad">Die Chrome-Erweiterung für etron wurde nicht gefunden.</p><p class="muted">Einstellungen → etron-Schnittstelle zeigt, was fehlt.</p></div>`; X.extCheck().then(v => v && X.rerender()); return; }
   const keep = keepSet(X), raw = D.q.trim().toLowerCase(), q = norm(D.q), probe = !probeOk(X), max = probe ? PROBE_MAX : MAX, A = D.tab === "archiv", dis = D.busy ? "disabled" : "";
   const open = (D.rows || []).filter(e => !keep.has(+e.p.id)), src = A ? D.arch || [] : open, vis = src.filter(e => [e.p, ...e.kids].some(p => hit(p, q, raw))), shown = vis.slice(0, MAX), sel = A ? D.selA : D.sel;
@@ -176,7 +180,7 @@ export function renderEtAlt(app, X) {
     ${stays.length ? `<h2>Bleiben (Suche)</h2><table style="width:auto"><tbody>${stays.slice(0, 20).map(e => `<tr><td>${esc(nameOf(e.p))}</td><td class="muted">${esc(REASONS[e.why])}</td></tr>`).join("")}</tbody></table>${stays.length > 20 ? `<p class="muted">${stays.length - 20} weitere, bitte genauer suchen.</p>` : ""}` : ""}</div>` : ""}</div>`;
 
   const run = async f => { if (D.busy) return; const me = D; me.err = me.msg = ""; me.warn = me.stop = false; me.busy = "Verbinde mit etron …"; X.rerender();
-    try { await f({ say: t => { me.busy = t; X.rerender(); }, stop: () => me.stop }); } catch (e) { me.err = String(e.message || e); X.dlog("ERROR", "Alte Kunden: " + me.err.slice(0, 300)); } finally { me.busy = ""; X.rerender(); } };
+    try { await f({ say: t => { me.busy = t; X.rerender(); }, stop: () => me.stop }); } catch (e) { me.err = String(e.message || e); X.dlog("ERROR", "Alte Kunden: " + me.err.slice(0, 300)); } finally { me.busy = ""; if (me.wipe && D === me) D = fresh(); X.rerender(); } };
   const on = (s, f) => { const b = $(s); if (b) b.onclick = f; }, tab = t => () => { D.tab = t; D.ask = null; D.q = ""; D.msg = D.err = ""; X.rerender(); };
   const loadA = async () => { const c = await conf(X); D.arch = (await archived(X, c, D.fields)).sort(byName); D.selA = new Set(); };
   on("#ea-t1", tab("liste")); on("#ea-t2", tab("archiv"));
