@@ -3,14 +3,18 @@
 // Einzelkarten sind ausgeschlossen: Zeilen kommen nur aus den öffentlichen Katalogen „Zubehör“ und „Sealed“; die Erweiterung prüft das beim Löschen noch einmal selbst.
 import { work, extFile, fullExport, canStore } from "./stockauto.js";
 
-export const UNL_EXT = "1.64";
+export const UNL_EXT = "1.64", UNL_DEL_EXT = "1.72"; // Löschen erst ab 1.72: ältere Versionen sperren Zubehör (Spiel 99)
 const ALL_GAMES = [1, 3, 6, 18, 19, 22, 16, 21, 17, 13, 8, 24, 25, 9, 10, 7, 20, 23, 15, 12, 5, 2];
+// Cardmarket führt spielunabhängiges Zubehör als „Spiel 99“. Dafür gibt es nur den Zubehör-Katalog, products_singles_99/nonsingles_99 existieren nicht (HTTP 403).
+const ACC_GAME = 99;
 const MAX_AGE = 12 * 3600e3, CHUNK = 50;
 const arr = (j, k) => { const v = j && j[k]; return Array.isArray(v) ? v : v ? [v] : []; };
 const TYPE = { z: "Zubehör", s: "Sealed" };
 const LANG = { 1: "Englisch", 2: "Französisch", 3: "Deutsch", 4: "Spanisch", 5: "Italienisch", 6: "Chinesisch (vereinfacht)", 7: "Japanisch", 8: "Portugiesisch", 9: "Russisch", 10: "Koreanisch", 11: "Chinesisch (traditionell)" };
 
 // ---------- reine Helfer (ohne etron/Cardmarket testbar)
+// Welche Kataloge braucht die Liste? Zubehör immer, dazu je Spiel Einzelkarten + Sealed
+export const catJobs = raw => [["zubehoer", 1], ...(raw.noGame ? [...new Set([...ALL_GAMES, ...raw.games])] : raw.games).filter(g => g !== ACC_GAME).flatMap(g => [["singles", g], ["nonsingles", g]])];
 const clean = n => String(n || "").replace(/""/g, '"').replace(/\s+/g, " ").trim();
 // Schreibweise egal: nur Buchstaben und Ziffern, ohne „(Version 1)“/„(V.1)“ am Ende
 const loose = n => clean(n).replace(/\s*\((?:V\.\s?\d+|Version \d+)\)\s*$/i, "").normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -61,10 +65,10 @@ async function load(X, E) {
   const bad = async why => { await x.bad(); throw new Error(`Bestandsliste unbrauchbar (${mb}): ${why}. Ein neuer Versuch geht frühestens eine Stunde nach der letzten Anforderung.`); };
   if (raw.err) await bad(raw.err); if (x.ref ? raw.total < x.ref * 0.8 : raw.size < 2e6) await bad("viel zu klein");
   // Kataloge: Zubehör und je Spiel Sealed + Einzelkarten. Fehlt einer der nötigen Kataloge, wird abgebrochen.
-  const need = raw.noGame ? ALL_GAMES : raw.games, jobs = [["zubehoer", 1], ...need.flatMap(g => [["singles", g], ["nonsingles", g]])], miss = new Set();
+  const jobs = catJobs(raw), miss = new Set();
   for (let i = 0; i < jobs.length; i++) { say(`Produktkataloge laden … ${i + 1}/${jobs.length}`); const [what, game] = jobs[i]; if (miss.has(game)) continue;
     // Spiele, die nicht sicher in der Liste vorkommen, dürfen fehlen (ihre Listungen landen dann unter „Nicht zuordenbar“)
-    try { await work("fullCat", { what, game, b64: (await extFile(X, { what, game })).b64 }); } catch (e) { if (what === "zubehoer" || game === 1 || raw.games.includes(game)) throw e; miss.add(game); X.dlog("WARN", `Cardmarket nicht verknüpft: Katalog ${what} ${game}: ${e.message || e}`); } }
+    try { await work("fullCat", { what, game, b64: (await extFile(X, { what, game })).b64 }); } catch (e) { if (what === "zubehoer" || game === 1 || raw.games.includes(game)) throw new Error(`Produktkatalog ${what === "zubehoer" ? "Zubehör" : `${what === "singles" ? "Einzelkarten" : "Sealed"} ${gameName(game)}`}: ${e.message || e}`); miss.add(game); X.dlog("WARN", `Cardmarket nicht verknüpft: Katalog ${what} ${game}: ${e.message || e}`); } }
   const r = await work("fullOpen", { links: links.filter(l => l.active).map(l => l.name) });
   if (!r.singles) await bad("keine Einzelkarten enthalten");
   if (!r.rows.length) throw new Error(`In der Bestandsliste (${mb}, ${raw.total.toLocaleString("de-AT")} Stück) stehen nur Einzelkarten, kein Zubehör und kein Sealed. Cardmarket liefert das über diesen Weg nicht. Bitte Claude Bescheid geben.`);
@@ -75,7 +79,7 @@ async function load(X, E) {
 }
 
 // ---------- Excel
-const gameName = g => ({ 1: "Magic", 2: "World of Warcraft", 3: "Yu-Gi-Oh!", 6: "Pokémon", 13: "Dragon Ball Super", 16: "Flesh and Blood", 17: "Digimon", 18: "One Piece", 19: "Lorcana", 21: "Star Wars: Unlimited", 22: "Riftbound" }[g] || "Spiel " + g);
+const gameName = g => ({ 1: "Magic", 2: "World of Warcraft", 3: "Yu-Gi-Oh!", 6: "Pokémon", 13: "Dragon Ball Super", 16: "Flesh and Blood", 17: "Digimon", 18: "One Piece", 19: "Lorcana", 21: "Star Wars: Unlimited", 22: "Riftbound", 99: "Zubehör (alle Spiele)" }[g] || "Spiel " + g);
 const lang = r => r.lang || LANG[r.idLanguage] || "";
 const order = (a, b) => a.type.localeCompare(b.type) * -1 || a.game - b.game || a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name);
 export function sheets(R) {
@@ -148,15 +152,16 @@ const picked = () => (U.res?.cmp || []).filter(r => r.st !== "ok" && U.on.has(r.
 export function unlHtml(X, E) {
   const s = X.esc, dis = U.busy ? "disabled" : "", n = v => v.toLocaleString("de-AT");
   if (!X.isBoss()) return `<p class="muted">Nur für Tommy (mit PIN angemeldet).</p>`;
-  const ext = X.extVer(), low = !ext || ext === "true" || E.verLess(ext, UNL_EXT), dbx = canStore(X);
+  const ext = X.extVer(), low = !ext || ext === "true" || E.verLess(ext, UNL_EXT), dbx = canStore(X), oldDel = !low && E.verLess(ext, UNL_DEL_EXT);
   let h = `<div class="note">Alles Zubehör und Sealed, das auf Cardmarket gelistet ist, aber in etron keinen Hersteller-Link hat. Einzelkarten sind ausgeschlossen. Zuerst die Excel-Datei ansehen, gelöscht wird erst danach auf deinen Klick mit PIN.</div>
-    ${low ? `<div class="note bad">Dafür braucht es die Chrome-Erweiterung ab Version ${UNL_EXT} (jetzt: ${s(ext && ext !== "true" ? ext : "unbekannt")}). <a href="download/erweiterung-${UNL_EXT}.zip">ZIP ${UNL_EXT} herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}${dbx ? "" : `<div class="note bad">Dafür muss die App mit der Dropbox verbunden sein.</div>`}
+    ${low ? `<div class="note bad">Dafür braucht es die Chrome-Erweiterung ab Version ${UNL_EXT} (jetzt: ${s(ext && ext !== "true" ? ext : "unbekannt")}). <a href="download/erweiterung-${UNL_DEL_EXT}.zip">ZIP ${UNL_DEL_EXT} herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>` : ""}${dbx ? "" : `<div class="note bad">Dafür muss die App mit der Dropbox verbunden sein.</div>`}
     <div class="row" style="gap:8px;margin:6px 0;flex-wrap:wrap"><button class="sm ${U.res ? "" : "pri"}" id="cu-load" ${dis || (low || !dbx ? "disabled" : "")}>${U.res ? "↻ Liste neu erstellen" : "Liste erstellen"}</button>${U.res ? `<button class="sm ${U.excel ? "" : "pri"}" id="cu-xls" ${dis}>Excel herunterladen</button>` : ""}${U.busy ? `<span class="muted">${s(U.busy)}</span><button class="sm" id="cu-stop" ${U.stop ? "disabled" : ""} ${/Listung|Löschen|Kontrolle|Sicherung/.test(U.busy) ? "" : "hidden"}>Anhalten</button>` : U.res ? "" : `<span class="muted">Dauert ein paar Minuten, solange bitte auf dieser Seite bleiben. Geht einmal pro Stunde.</span>`}</div>
     ${U.err ? `<div class="note bad">${s(U.err)}</div>` : ""}${U.note ? `<div class="note"><b>${s(U.note)}</b></div>` : ""}${U.log.length ? `<details class="note" open><summary>${U.log.length} nicht gelöscht</summary><ul>${U.log.slice(0, 200).map(t => `<li>${s(t)}</li>`).join("")}</ul></details>` : ""}`;
   if (!U.res) return h;
-  const R = U.res, z = rowsOf("z"), se = rowsOf("s"), u = rowsOf("u"), V = rowsOf(U.show), P = picked(), cf = U.confirm, cfL = cf ? R.cmp.filter(r => cf.ids.includes(r.id)) : [], act = !dis && !low && !R.noId && U.excel && fresh();
+  const R = U.res, z = rowsOf("z"), se = rowsOf("s"), u = rowsOf("u"), V = rowsOf(U.show), P = picked(), cf = U.confirm, cfL = cf ? R.cmp.filter(r => cf.ids.includes(r.id)) : [], act = !dis && !low && !oldDel && !R.noId && U.excel && fresh();
+  if (oldDel) h += `<div class="note bad">Liste und Excel gehen schon. Zum <b>Löschen</b> braucht es die Chrome-Erweiterung ab Version ${UNL_DEL_EXT} (jetzt: ${s(ext)}). <a href="download/erweiterung-${UNL_DEL_EXT}.zip">ZIP ${UNL_DEL_EXT} herunterladen</a>, den Inhalt in den Dropbox-Ordner <span class="mono">erweiterung</span> kopieren (alte Dateien ersetzen), dann in <span class="mono">chrome://extensions</span> bei der Erweiterung auf ↻ klicken und die App neu laden.</div>`;
   h += `<p>Stand ${time(U.at)} (${s(R.mb)}): <b>${z.length + se.length} Listungen mit ${n(sum(z) + sum(se))} Stück ohne Link in etron</b>, dazu ${u.length} unsichere. Verknüpft: ${n(R.cmp.filter(r => r.st === "ok").length)}, davon ${R.diff.length} Artikel mit anderer Menge als in etron (Blatt „Menge weicht ab“).</p>
-    <p class="muted">Enthaltene Spiele: ${s(R.games.map(gameName).join(", "))}</p>${R.games.every(g => g === 1) ? `<div class="note bad">Cardmarket hat nur Magic geliefert. Andere Spiele fehlen in dieser Liste, auch im Blatt „Verknüpft, nicht gelistet“.</div>` : ""}
+    <p class="muted">Enthaltene Spiele: ${s(R.games.map(gameName).join(", "))}</p>${R.games.every(g => g === 1 || g === ACC_GAME) ? `<div class="note bad">Cardmarket hat außer Zubehör nur Magic geliefert. Andere Spiele fehlen in dieser Liste, auch im Blatt „Verknüpft, nicht gelistet“.</div>` : ""}
     ${R.noId ? `<div class="note bad">Cardmarket liefert in der Liste keine Listungsnummern, löschen geht damit nicht.</div>` : ""}${R.unknown.length ? `<p class="muted">${R.unknown.length} Listungen stehen in keinem Cardmarket-Katalog (Blatt „Nicht zuordenbar“), sie bleiben unberührt.</p>` : ""}${R.conds ? `<p class="muted">${R.conds} weitere Listungen haben einen Kartenzustand und sind deshalb ausgeschlossen, obwohl sie in keinem Einzelkarten-Katalog stehen.</p>` : ""}
     <div class="row" style="gap:6px;flex-wrap:wrap">${[["z", "Zubehör", z], ["s", "Sealed", se], ["u", "Unsicher", u]].map(([k, t, L]) => `<button class="sm ${U.show === k ? "pri" : ""}" data-cushow="${k}">${t} (${L.length})</button>`).join("")}<span style="flex:1"></span><button class="sm" id="cu-on" ${dis}>Alle hier auswählen</button><button class="sm" id="cu-off" ${dis}>Alle hier abwählen</button></div>
     ${U.show === "s" ? `<p class="muted">Sealed ist nicht vorausgewählt: Hier können Artikel dabei sein, die du absichtlich von Hand mit kleiner Menge gelistet hast.</p>` : ""}
